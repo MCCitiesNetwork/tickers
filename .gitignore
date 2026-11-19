@@ -1,0 +1,14 @@
+# Reference material kept locally, not part of this project
+admin360-reloaded-master/
+feature-review.html
+
+# One-off data importer (kept local on purpose)
+importer/
+
+# Build output and IDE files
+build/
+.gradle/
+.idea/
+*.iml
+run/
+.DS_Store
