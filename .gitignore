@@ -12,3 +12,6 @@ build/
 *.iml
 run/
 .DS_Store
+
+# Help-menu mockup (local reference only)
+support.json
