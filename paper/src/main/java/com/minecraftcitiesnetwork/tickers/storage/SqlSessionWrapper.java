@@ -9,6 +9,18 @@ public interface SqlSessionWrapper extends Closeable {
 
     @NotNull SqlSession session();
 
+    @NotNull TicketMapper ticketMapper();
+
+    @NotNull TicketHandlerMapper ticketHandlerMapper();
+
+    @NotNull TicketResolutionMapper ticketResolutionMapper();
+
+    @NotNull TicketReportMapper ticketReportMapper();
+
+    @NotNull CooldownMapper cooldownMapper();
+
+    @NotNull PlayerProfileMapper playerProfileMapper();
+
     @Override
     void close();
 }

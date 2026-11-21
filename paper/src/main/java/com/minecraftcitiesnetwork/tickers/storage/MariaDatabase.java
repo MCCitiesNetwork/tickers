@@ -37,6 +37,12 @@ public final class MariaDatabase implements Closeable {
         // The handler must be registered before any mapper: MyBatis has no built-in UUID handler.
         configuration.getTypeHandlerRegistry().register(UUID.class, UUIDAsBin16Handler.class);
         configuration.getTypeHandlerRegistry().register(UUID.class, JdbcType.OTHER, UUIDAsBin16Handler.class);
+        configuration.addMapper(MariaTicketMapper.class);
+        configuration.addMapper(MariaTicketHandlerMapper.class);
+        configuration.addMapper(MariaTicketResolutionMapper.class);
+        configuration.addMapper(MariaTicketReportMapper.class);
+        configuration.addMapper(MariaCooldownMapper.class);
+        configuration.addMapper(MariaPlayerProfileMapper.class);
         this.sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
     }
 
