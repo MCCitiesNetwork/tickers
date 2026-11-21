@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.storage;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.apache.ibatis.annotations.Arg;
@@ -49,4 +50,20 @@ public interface MariaTicketResolutionMapper extends TicketResolutionMapper {
             FROM TicketResolution
             """)
     int countFinished();
+
+    @Override
+    @Select("""
+            SELECT ticketId, outcome, finishedTime, finishedByUuid, rejectReason
+            FROM TicketResolution
+            ORDER BY finishedTime DESC, ticketId DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    @ConstructorArgs({
+            @Arg(column = "ticketId", javaType = long.class),
+            @Arg(column = "outcome", javaType = String.class),
+            @Arg(column = "finishedTime", javaType = Instant.class),
+            @Arg(column = "finishedByUuid", javaType = UUID.class),
+            @Arg(column = "rejectReason", javaType = String.class)
+    })
+    @NotNull List<TicketResolutionEntity> selectFinishedPage(@Param("offset") int offset, @Param("limit") int limit);
 }

@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.storage;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.jetbrains.annotations.NotNull;
 
@@ -14,4 +15,7 @@ public interface TicketResolutionMapper {
     int countFinishedSince(@NotNull Instant since);
 
     int countFinished();
+
+    /** Finished tickets, newest first. */
+    @NotNull List<TicketResolutionEntity> selectFinishedPage(int offset, int limit);
 }
