@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.api;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import org.jetbrains.annotations.NotNull;
@@ -42,6 +43,16 @@ public interface TicketsApi {
      */
     @NotNull CompletableFuture<List<ProfileView>> offlineStaffLastOn(@NotNull String serverId,
                                                                     @NotNull Optional<String> tier);
+
+    /** The server a player is on right now; empty when they are not on the network, or it cannot be told. */
+    @NotNull CompletableFuture<Optional<String>> serverOf(@NotNull UUID player);
+
+    /**
+     * The staff on this server who are on duty. Main thread only.
+     *
+     * @param tier only staff of this tier, when given
+     */
+    @NotNull Set<UUID> onlineStaffHere(@NotNull Optional<String> tier);
 
     /** Whether a staff member is taking tickets. Answered from memory. */
     boolean isOnDuty(@NotNull UUID staff);

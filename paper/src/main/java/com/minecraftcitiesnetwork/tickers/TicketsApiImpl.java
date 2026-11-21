@@ -15,6 +15,7 @@ import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.name.Names;
 import com.minecraftcitiesnetwork.tickers.name.SwappableNameResolver;
 import com.minecraftcitiesnetwork.tickers.network.Presence;
+import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
 import com.minecraftcitiesnetwork.tickers.shop.PointsService;
 import com.minecraftcitiesnetwork.tickers.stats.StaffStats;
 import com.minecraftcitiesnetwork.tickers.stats.StatsService;
@@ -26,7 +27,9 @@ import com.minecraftcitiesnetwork.tickers.transcript.TranscriptService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -60,6 +63,8 @@ public final class TicketsApiImpl implements TicketsApi {
     private final Clock clock;
     private final Executor dbExecutor;
     private final Logger logger;
+    /** The presence entry of every player on this server. Main thread only. */
+    private final Supplier<Map<UUID, PresenceEntry>> localPresence;
 
     public TicketsApiImpl(@NotNull String serverId, @NotNull TicketRepository repository,
                           @NotNull ProfileStore profiles, @NotNull Presence presence,
@@ -67,7 +72,8 @@ public final class TicketsApiImpl implements TicketsApi {
                           @NotNull ChatReturnStore chatReturns, @NotNull StatsService stats,
                           @NotNull PointsService points, @NotNull BooleanSupplier shopEnabled,
                           @NotNull Predicate<UUID> onDuty, @NotNull AtomicReference<TicketSettings> settings,
-                          @NotNull Clock clock, @NotNull Executor dbExecutor, @NotNull Logger logger) {
+                          @NotNull Clock clock, @NotNull Executor dbExecutor, @NotNull Logger logger,
+                          @NotNull Supplier<Map<UUID, PresenceEntry>> localPresence) {
         this.serverId = serverId;
         this.repository = repository;
         this.profiles = profiles;
@@ -83,6 +89,7 @@ public final class TicketsApiImpl implements TicketsApi {
         this.clock = clock;
         this.dbExecutor = dbExecutor;
         this.logger = logger;
+        this.localPresence = localPresence;
     }
 
     @Override
@@ -145,6 +152,22 @@ public final class TicketsApiImpl implements TicketsApi {
 
     private static @NotNull ProfileView view(@NotNull Profile profile) {
         return new ProfileView(profile.uuid(), profile.name(), profile.lastServer(), profile.staff(), profile.tier());
+    }
+
+    @Override
+    public @NotNull CompletableFuture<Optional<String>> serverOf(@NotNull UUID player) {
+        return async("find a player's server", () -> this.presence.of(player).map(PresenceEntry::server));
+    }
+
+    @Override
+    public @NotNull Set<UUID> onlineStaffHere(@NotNull Optional<String> tier) {
+        Set<UUID> staff = new HashSet<>();
+        this.localPresence.get().forEach((player, entry) -> {
+            if (entry.staff() && entry.onDuty() && (tier.isEmpty() || tier.equals(entry.tier()))) {
+                staff.add(player);
+            }
+        });
+        return staff;
     }
 
     @Override

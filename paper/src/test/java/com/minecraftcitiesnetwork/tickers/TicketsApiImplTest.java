@@ -11,6 +11,7 @@ import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.name.ProfileNameResolver;
 import com.minecraftcitiesnetwork.tickers.name.SwappableNameResolver;
 import com.minecraftcitiesnetwork.tickers.network.FakePresence;
+import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
 import com.minecraftcitiesnetwork.tickers.shop.PointsService;
 import com.minecraftcitiesnetwork.tickers.stats.StatsService;
 import com.minecraftcitiesnetwork.tickers.storage.AbstractDatabaseTest;
@@ -61,6 +62,7 @@ class TicketsApiImplTest extends AbstractDatabaseTest {
     private ProfileStore profiles;
     private TicketsApiImpl api;
     private boolean shopOn = true;
+    private Map<UUID, PresenceEntry> local = Map.of();
 
     @BeforeEach
     void setUp() {
@@ -76,7 +78,8 @@ class TicketsApiImplTest extends AbstractDatabaseTest {
                 new StatsService(new StatsStore(database), this.settings, clock, Runnable::run, logger),
                 new PointsService(new PointsStore(database), new AtomicReference<>(TestShops.shipped()), clock,
                         Runnable::run, logger),
-                () -> this.shopOn, staff -> !this.offDuty.contains(staff), this.settings, clock, Runnable::run, logger);
+                () -> this.shopOn, staff -> !this.offDuty.contains(staff), this.settings, clock, Runnable::run, logger,
+                () -> this.local);
     }
 
     private long handled() {
@@ -172,6 +175,24 @@ class TicketsApiImplTest extends AbstractDatabaseTest {
 
         Assertions.assertEquals(Set.of(here, moderator), Set.copyOf(all));
         Assertions.assertEquals(List.of(moderator), moderators);
+    }
+
+    @Test
+    void onlineStaffHereAreOnDutyStaffOfTheTierAndServerOfReadsPresence() {
+        UUID helper = UUID.randomUUID();
+        UUID moderator = UUID.randomUUID();
+        UUID away = UUID.randomUUID();
+        UUID player = UUID.randomUUID();
+        this.local = Map.of(helper, new PresenceEntry("lobby", true, Optional.of("helper"), true),
+                moderator, new PresenceEntry("lobby", true, Optional.of("moderator"), true),
+                away, new PresenceEntry("lobby", true, Optional.of("moderator"), false),
+                player, new PresenceEntry("lobby", false, Optional.empty(), true));
+        this.presence.online(player, "survival");
+
+        Assertions.assertEquals(Set.of(helper, moderator), this.api.onlineStaffHere(Optional.empty()));
+        Assertions.assertEquals(Set.of(moderator), this.api.onlineStaffHere(Optional.of("moderator")));
+        Assertions.assertEquals(Optional.of("survival"), this.api.serverOf(player).join());
+        Assertions.assertEquals(Optional.empty(), this.api.serverOf(helper).join());
     }
 
     @Test

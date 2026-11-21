@@ -1,0 +1,43 @@
+# Sends ticket notifications through player-notifications, so each person chooses how every kind
+# reaches them (in game, Discord DM, ...) with /notifications.
+#
+# Each server sends only to the people it is responsible for: those who are on it, and those who
+# are offline and were last on it. Between them the servers reach everyone exactly once.
+
+# A "new ticket" notification stops mattering once the ticket is claimed. It is removed then, and
+# otherwise expires after this many seconds.
+new-ticket-expiry-seconds: 3600
+
+# What each notification says (MiniMessage). Values in <angle brackets> are filled in as plain text.
+#   <id> <owner> <staff> <category> <description> <reason> <tier> <minutes> <position>
+texts:
+  opened:
+    title: '<light_purple>New ticket'
+    body: '<gold><owner></gold> <white>opened a ticket: <gray><description>'
+  escalation-wanted:
+    title: '<gold>Escalation needed'
+    body: '<gold><staff></gold> <white>needs someone to take over <gold><owner></gold>''s ticket.'
+  escalated:
+    title: '<gold>Ticket escalated to you'
+    body: '<gold><staff></gold> <white>passed <gold><owner></gold>''s ticket up to you.'
+  claimed:
+    title: '<green>Your ticket was claimed'
+    body: '<gold><staff></gold> <white>is now helping you.'
+  held:
+    title: '<yellow>Ticket on hold'
+    body: '<white>Ticket #<id> is on hold for up to <minutes> minutes because someone disconnected.'
+  requeued:
+    title: '<yellow>Your ticket is back in the queue'
+    body: '<white>You are #<position> in the queue.'
+  closed:
+    title: '<green>Your ticket was resolved'
+    body: '<gold><staff></gold> <white>marked your ticket as resolved.'
+  dropped:
+    title: '<red>Your ticket was dropped'
+    body: '<gold><staff></gold> <white>dropped your ticket.'
+  rejected:
+    title: '<red>Your ticket was not accepted'
+    body: '<white>Reason: <gray><reason>'
+  removed:
+    title: '<red>Your ticket was removed'
+    body: '<white>Your ticket was removed by staff.'

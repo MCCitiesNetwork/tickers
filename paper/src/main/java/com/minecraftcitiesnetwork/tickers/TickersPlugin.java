@@ -247,7 +247,8 @@ public final class TickersPlugin extends JavaPlugin {
                 dbExec, getLogger());
         TicketsApiImpl ticketsApi = new TicketsApiImpl(network.serverId(), repository, profiles, redisPresence, names,
                 transcripts, new ChatReturnStore(mariaDatabase), statsService, pointsService,
-                () -> this.shop.get().enabled(), dutyCache::isOnDuty, this.settings, clock, dbExec, getLogger());
+                () -> this.shop.get().enabled(), dutyCache::isOnDuty, this.settings, clock, dbExec, getLogger(),
+                () -> localPresence(network.serverId(), dutyCache));
         this.api = ticketsApi;
         getServer().getServicesManager().register(TicketsApi.class, ticketsApi, this, ServicePriority.Normal);
         HistoryDialogs historyDialogs = new HistoryDialogs(renderer, statsService, details, names, statsReplies,

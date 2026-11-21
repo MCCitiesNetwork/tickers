@@ -1,0 +1,5 @@
+module-name: notifications
+entry-class: com.minecraftcitiesnetwork.tickers.notifications.NotificationsModule
+author: Technofied
+expected-plugin-class: com.minecraftcitiesnetwork.tickers.TickersPlugin
+reloadable: true
