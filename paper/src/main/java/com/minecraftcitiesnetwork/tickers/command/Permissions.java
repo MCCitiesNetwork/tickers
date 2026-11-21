@@ -6,6 +6,30 @@ public final class Permissions {
     /** Marks a player as staff: they receive staff alerts and may be given tickets. */
     public static final String STAFF = "tickers.staff";
 
+    public static final String OPEN = "tickers.command.open";
+    public static final String REPORT = "tickers.command.report";
+    public static final String CANCEL = "tickers.command.cancel";
+    public static final String STATUS = "tickers.command.status";
+    public static final String STATS = "tickers.command.stats";
+    public static final String HELP = "tickers.command.help";
+    public static final String ABOUT = "tickers.command.about";
+
+    public static final String LIST = "tickers.command.list";
+    public static final String NEXT = "tickers.command.next";
+    public static final String SELECT = "tickers.command.select";
+    public static final String INFO = "tickers.command.info";
+    public static final String TP = "tickers.command.tp";
+    public static final String FLY = "tickers.command.fly";
+    public static final String DROP = "tickers.command.drop";
+    public static final String CLOSE = "tickers.command.close";
+    public static final String REJECT = "tickers.command.reject";
+    public static final String RELOAD = "tickers.command.reload";
+
+    /** Every player action. */
+    public static final String PLAYER_ALL = "tickers.player.*";
+    /** Every staff action, and being staff. */
+    public static final String STAFF_ALL = "tickers.staff.*";
+
     private Permissions() {
     }
 }

@@ -6,4 +6,84 @@ description: Network-wide support tickets.
 authors: [Technofied]
 
 # Every permission is declared here with a description and a default.
-permissions: {}
+permissions:
+  tickers.staff:
+    description: Counts as staff. Receives staff alerts and may be given tickets.
+    default: op
+  tickers.command.open:
+    description: Open the help menu and help tickets with /ticket.
+    default: true
+  tickers.command.report:
+    description: Report a player with /ticket report.
+    default: true
+  tickers.command.cancel:
+    description: Cancel your own waiting ticket with /ticket cancel.
+    default: true
+  tickers.command.status:
+    description: Check your ticket with /ticket status.
+    default: true
+  tickers.command.stats:
+    description: See ticket statistics with /ticket stats.
+    default: true
+  tickers.command.help:
+    description: See the command list with /ticket help.
+    default: true
+  tickers.command.about:
+    description: See the plugin version with /ticket about.
+    default: true
+  tickers.command.list:
+    description: View the ticket queue with /ticket list.
+    default: op
+  tickers.command.next:
+    description: Take the next ticket with /ticket next.
+    default: op
+  tickers.command.select:
+    description: Take a named player's ticket with /ticket select.
+    default: op
+  tickers.command.info:
+    description: View the ticket you are handling with /ticket info.
+    default: op
+  tickers.command.tp:
+    description: Go to the owner of the ticket you are handling with /ticket tp.
+    default: op
+  tickers.command.fly:
+    description: Toggle flight with /ticket fly.
+    default: op
+  tickers.command.drop:
+    description: Drop the ticket you are handling with /ticket drop.
+    default: op
+  tickers.command.close:
+    description: Close the ticket you are handling with /ticket close.
+    default: op
+  tickers.command.reject:
+    description: Reject a waiting ticket with /ticket reject.
+    default: op
+  tickers.command.reload:
+    description: Reload settings and messages with /ticket reload.
+    default: op
+  tickers.player.*:
+    description: Every player action.
+    default: true
+    children:
+      tickers.command.open: true
+      tickers.command.report: true
+      tickers.command.cancel: true
+      tickers.command.status: true
+      tickers.command.stats: true
+      tickers.command.help: true
+      tickers.command.about: true
+  tickers.staff.*:
+    description: Every staff action, and being staff.
+    default: op
+    children:
+      tickers.staff: true
+      tickers.command.list: true
+      tickers.command.next: true
+      tickers.command.select: true
+      tickers.command.info: true
+      tickers.command.tp: true
+      tickers.command.fly: true
+      tickers.command.drop: true
+      tickers.command.close: true
+      tickers.command.reject: true
+      tickers.command.reload: true

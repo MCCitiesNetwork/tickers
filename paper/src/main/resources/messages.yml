@@ -47,8 +47,7 @@ help:
   already-open: '<prefix> <red>You already have a ticket that is <gold><stage></gold>.</red> <gray>Use <yellow>/ticket status</yellow>.'
 
 report:
-  # <reported>
-  already-open: '<prefix> <red>You already have an open report about <gold><reported></gold>.'
+  already-open: '<prefix> <red>You already have an open report about that player.'
   self: '<prefix> <red>You cannot report yourself.'
   # <reported>
   reported-line: '<gray>Reported: <gold><reported>'
