@@ -36,9 +36,10 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 | `type` | The sealed `TicketType` with `HelpType` and `ReportType` |
 | `name` | `NameResolver`: names are looked up, never stored on tickets |
 | `network` | Redis: presence, `AwayTracker`, the cross-server event bus, and `EventDelivery` |
-| `player` | Staff effects, join and quit handling, the presence heartbeat, `DutyDelivery` |
+| `player` | Staff effects, join and quit handling, the presence heartbeat, `DutyDelivery`, tiers, and moving staff between servers (`Mover`, `ReturnService`, `ArrivalListener`) |
 | `sweep` | `NetworkSweeper` and the pure `SweepPlanner`: holds, reminders, requeues, duty expiry |
 | `duty` | `DutyService` and `DutyCache`: staff going off duty for a set time |
+| `collab` | `CollaborationService` (transfer, helpers, escalation) and `MentorService` |
 | `dialog` | Pure dialog models and builders, plus `DialogRenderer` and the dialog flows |
 | `command` | `/ticket`, `TicketReplies`, `StatsReplies`, `Permissions` |
 
@@ -53,8 +54,21 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   read" instead of matching no rows. `twoConcurrentClaimsOnOneTicketHaveExactlyOneWinner` repeats
   25 times to catch it.
 - **Publish an event only when the change won.** That is what makes an event happen once on the
-  network. `TicketService` does this for what people do, `NetworkSweeper` for what time does, and
-  `DutyService` for duty; do not publish from anywhere else.
+  network. `TicketService` and `CollaborationService` do this for what people do, `NetworkSweeper`
+  for what time does, and `DutyService` for duty; do not publish from anywhere else.
+- **A change that adds handler rows without moving the stage locks the ticket first**
+  (`TicketMapper.lockStage`, used by `transfer` and `joinAsHelper`). Otherwise a finish running
+  at the same time would not see the new row, and would leave an active handler on a finished
+  ticket.
+- **Staff are moved with transfer packets, not a proxy.** `Mover` writes where they should end
+  up to Redis (`Arrivals`), then sends their client to the other server, whose `ArrivalListener`
+  teleports them a tick after they join. Every server needs `accepts-transfers=true` in
+  `server.properties` and must be listed in every server's `network.yml`.
+- **Staff are offered the way back, never moved back.** The return point is saved before a
+  ticket first moves them (`saveIfAbsent`) and cleared when they claim their next ticket.
+- **The actor's own server handles the actor.** A command starts or stops effects for the player
+  who ran it. `EventDelivery` does it only for staff who did nothing themselves: the new lead of
+  a transfer (`handlingStarted`) and anyone released (`handlingEnded`, from the `released` data).
 - **Every server runs the sweeper** (every 5 seconds), so anything it does must be a conditional
   change: a stage change through `TicketTransitions`, `claimNotice` for a reminder,
   `deleteIfExpired` for duty. Never "read, decide, then write unconditionally".
@@ -138,6 +152,10 @@ it with the same jar.
 - Piece 2 (stats and shop) is built. Live checks: `docs/verification/piece-2-stats-and-shop.md`.
 - Closing a ticket finishes it as `RESOLVED`. Resolving and rejecting earn shop points.
 - Piece 3 (resilience) is built. Live checks: `docs/verification/piece-3-resilience.md`.
+- Piece 4 (collaboration) is built. Live checks: `docs/verification/piece-4-collaboration.md`.
+  Almost all of it needs two staff and two servers, so it is mostly unverified live.
+- Staff tiers are in `tiers.yml`, lowest first. The three shipped tier permissions default to
+  `false`, so operators are in no tier until given one. Mentors are set with `/ticket mentor`.
 - Tuning holds: `hold.grace-seconds`, `hold.notice-seconds` and `away-debounce-seconds` in
   `settings.yml`. The sweep interval and the settle time are constants (`SWEEP_TICKS`,
   `RedisPresence.DEFAULT_SETTLE`).
