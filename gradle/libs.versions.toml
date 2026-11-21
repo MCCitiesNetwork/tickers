@@ -14,6 +14,8 @@ checkstyle = "14.4.0"
 shadow = "9.3.1"
 run-paper = "3.0.2"
 namebook = "1.0.1-SNAPSHOT"
+placeholderapi = "2.11.6"
+gson = "2.13.1"
 
 [libraries]
 shadow-gradle-plugin = { module = "com.gradleup.shadow:shadow-gradle-plugin", version.ref = "shadow" }
@@ -32,6 +34,8 @@ testcontainers-mariadb = { module = "org.testcontainers:testcontainers-mariadb",
 testcontainers-junit = { module = "org.testcontainers:testcontainers-junit-jupiter", version.ref = "testcontainers" }
 
 namebook-api = { module = "com.minecraftcitiesnetwork:namebook-api", version.ref = "namebook" }
+placeholderapi = { module = "me.clip:placeholderapi", version.ref = "placeholderapi" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 
 [plugins]
 run-paper = { id = "xyz.jpenilla.run-paper", version.ref = "run-paper" }

@@ -4,3 +4,5 @@ enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 include("api", "paper")
 include("modules:namebook")
+include("modules:placeholders")
+include("modules:webhooks")

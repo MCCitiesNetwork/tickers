@@ -1,0 +1,5 @@
+module-name: placeholders
+entry-class: com.minecraftcitiesnetwork.tickers.placeholders.PlaceholdersModule
+author: Technofied
+expected-plugin-class: com.minecraftcitiesnetwork.tickers.TickersPlugin
+reloadable: true

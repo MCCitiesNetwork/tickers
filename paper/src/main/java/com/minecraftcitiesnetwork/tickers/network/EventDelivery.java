@@ -168,7 +168,8 @@ public final class EventDelivery {
                 releaseHelpers(message, ownerName);
                 send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_CLOSED_OWNER,
                         MessageContainer.value("staff", staffName)));
-                this.firer.accept(new TicketClosedEvent(ticket, message.actor(), local));
+                this.firer.accept(new TicketClosedEvent(ticket, message.actor(), local,
+                        message.uuids(TicketEventMessage.CREDITED)));
             }
             case CANCELLED -> this.firer.accept(new TicketCancelledEvent(ticket, message.actor(), local));
             case POINTS_EARNED -> {

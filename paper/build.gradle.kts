@@ -17,7 +17,7 @@ val moduleJars: Configuration by configurations.creating {
     isCanBeResolved = true
 }
 
-val moduleNames = listOf("namebook")
+val moduleNames = listOf("namebook", "placeholders", "webhooks")
 
 dependencies {
     moduleNames.forEach {

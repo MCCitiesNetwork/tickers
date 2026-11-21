@@ -1,0 +1,25 @@
+# Posts ticket events to Discord webhooks. Each event is posted once, by the server it happened on.
+#
+# webhooks: any number, each with a url and the events it wants. An empty url turns that one off.
+# Events: opened, claimed, cancelled, rejected, dropped, closed, removed, transferred, escalated.
+webhooks:
+  staff-log:
+    url: ""
+    events: [opened, claimed, transferred, closed, dropped, rejected, escalated]
+
+# What is posted for each event: the JSON body Discord expects. Placeholders are filled in and
+# escaped for you, so a description with quotes or new lines cannot break the JSON.
+#   <id> <owner> <staff> <category> <type> <description> <server>
+#   <reason>      rejected only
+#   <from> <to>   transferred and escalated
+#   <tier>        escalated only
+templates:
+  opened: '{"embeds":[{"title":"Ticket #<id> opened","description":"<description>","color":10181046,"fields":[{"name":"Player","value":"<owner>","inline":true},{"name":"Category","value":"<category>","inline":true},{"name":"Server","value":"<server>","inline":true}]}]}'
+  claimed: '{"embeds":[{"title":"Ticket #<id> claimed","color":16766720,"fields":[{"name":"Player","value":"<owner>","inline":true},{"name":"Handled by","value":"<staff>","inline":true}]}]}'
+  cancelled: '{"embeds":[{"title":"Ticket #<id> cancelled","color":9807270,"fields":[{"name":"Player","value":"<owner>","inline":true}]}]}'
+  rejected: '{"embeds":[{"title":"Ticket #<id> rejected","description":"<reason>","color":15158332,"fields":[{"name":"Player","value":"<owner>","inline":true},{"name":"Rejected by","value":"<staff>","inline":true}]}]}'
+  dropped: '{"embeds":[{"title":"Ticket #<id> dropped","color":15158332,"fields":[{"name":"Player","value":"<owner>","inline":true},{"name":"Dropped by","value":"<staff>","inline":true}]}]}'
+  closed: '{"embeds":[{"title":"Ticket #<id> resolved","color":3066993,"fields":[{"name":"Player","value":"<owner>","inline":true},{"name":"Resolved by","value":"<staff>","inline":true}]}]}'
+  removed: '{"embeds":[{"title":"Ticket #<id> removed","color":9807270,"fields":[{"name":"Player","value":"<owner>","inline":true},{"name":"Removed by","value":"<staff>","inline":true}]}]}'
+  transferred: '{"embeds":[{"title":"Ticket #<id> transferred","color":3447003,"fields":[{"name":"Player","value":"<owner>","inline":true},{"name":"From","value":"<from>","inline":true},{"name":"To","value":"<to>","inline":true}]}]}'
+  escalated: '{"embeds":[{"title":"Ticket #<id> escalated to <tier>","color":15105570,"fields":[{"name":"Player","value":"<owner>","inline":true},{"name":"From","value":"<from>","inline":true},{"name":"To","value":"<to>","inline":true}]}]}'

@@ -1,0 +1,6 @@
+# How often, in seconds, the numbers behind the placeholders are read from the database.
+# A placeholder itself never touches the database: it shows the last numbers read.
+refresh-seconds: 30
+
+# How many places of the leaderboard are kept for %tickers_top_<n>_name% and %tickers_top_<n>_total%.
+top-size: 10

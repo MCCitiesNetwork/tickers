@@ -1,0 +1,5 @@
+module-name: webhooks
+entry-class: com.minecraftcitiesnetwork.tickers.webhooks.WebhooksModule
+author: Technofied
+expected-plugin-class: com.minecraftcitiesnetwork.tickers.TickersPlugin
+reloadable: true
