@@ -73,6 +73,15 @@ permissions:
   tickers.command.duty.others:
     description: Take another staff member off duty with /ticket duty off <player> <time>.
     default: op
+  tickers.tier.helper:
+    description: Places a staff member in the helper tier (see tiers.yml).
+    default: false
+  tickers.tier.moderator:
+    description: Places a staff member in the moderator tier (see tiers.yml).
+    default: false
+  tickers.tier.admin:
+    description: Places a staff member in the admin tier (see tiers.yml).
+    default: false
   tickers.command.reload:
     description: Reload settings and messages with /ticket reload.
     default: op

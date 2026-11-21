@@ -12,6 +12,8 @@ import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
 import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
 import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.config.Tier;
+import com.minecraftcitiesnetwork.tickers.config.TierSettings;
 import com.minecraftcitiesnetwork.tickers.dialog.DialogRenderer;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuDialogs;
@@ -39,6 +41,7 @@ import com.minecraftcitiesnetwork.tickers.player.Handling;
 import com.minecraftcitiesnetwork.tickers.player.PresenceHeartbeat;
 import com.minecraftcitiesnetwork.tickers.player.ProfileListener;
 import com.minecraftcitiesnetwork.tickers.player.StaffEffects;
+import com.minecraftcitiesnetwork.tickers.player.TierResolver;
 import com.minecraftcitiesnetwork.tickers.shop.PointsService;
 import com.minecraftcitiesnetwork.tickers.stats.StatsService;
 import com.minecraftcitiesnetwork.tickers.storage.DutyStore;
@@ -91,6 +94,7 @@ public final class TickersPlugin extends JavaPlugin {
     private final AtomicReference<TicketSettings> settings = new AtomicReference<>();
     private final AtomicReference<HelpMenuSettings> menu = new AtomicReference<>();
     private final AtomicReference<ShopSettings> shop = new AtomicReference<>();
+    private final AtomicReference<TierSettings> tiers = new AtomicReference<>();
 
     private @Nullable ExecutorState executors;
     private @Nullable MariaDatabase database;
@@ -111,6 +115,7 @@ public final class TickersPlugin extends JavaPlugin {
             this.settings.set(files.load("settings", TicketSettings.class));
             this.menu.set(HelpMenuSettings.read(files.load("help-menu")));
             this.shop.set(ShopSettings.read(files.load("shop")));
+            this.tiers.set(TierSettings.read(files.load("tiers")));
             messages.reload(bundled);
         } catch (IOException | RuntimeException ex) {
             disable("Could not load the settings; disabling.", ex);
@@ -186,7 +191,7 @@ public final class TickersPlugin extends JavaPlugin {
 
         getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, redisPresence,
                 service::waitingCount, service::current, effects, messages.container(), this.settings,
-                network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty), this);
+                network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers), this);
         getServer().getScheduler().runTaskTimer(this,
                 new PresenceHeartbeat(redisPresence, () -> localPresence(network.serverId(), dutyCache), dbExec),
                 HEARTBEAT_TICKS, HEARTBEAT_TICKS);
@@ -206,7 +211,8 @@ public final class TickersPlugin extends JavaPlugin {
         HistoryDialogs historyDialogs = new HistoryDialogs(renderer, statsService, details, names, statsReplies,
                 replies, mainThread);
 
-        Reloader reloader = new Reloader(files, messages, this.settings, this.menu, this.shop, bundled, getLogger());
+        Reloader reloader = new Reloader(files, messages, this.settings, this.menu, this.shop, this.tiers,
+                bundled, getLogger());
         TicketCommand.Dependencies commandDependencies = new TicketCommand.Dependencies(service, details, replies,
                 menus, queues, handling, names,
                 () -> CompletableFuture.supplyAsync(() -> {
@@ -259,7 +265,9 @@ public final class TickersPlugin extends JavaPlugin {
         Map<UUID, PresenceEntry> entries = new HashMap<>();
         for (Player player : getServer().getOnlinePlayers()) {
             boolean staff = player.hasPermission(Permissions.STAFF);
-            entries.put(player.getUniqueId(), new PresenceEntry(serverId, staff, Optional.empty(),
+            Optional<String> tier = staff
+                    ? TierResolver.tierOf(this.tiers.get(), player::hasPermission).map(Tier::id) : Optional.empty();
+            entries.put(player.getUniqueId(), new PresenceEntry(serverId, staff, tier,
                     !staff || duty.isOnDuty(player.getUniqueId())));
         }
         return entries;

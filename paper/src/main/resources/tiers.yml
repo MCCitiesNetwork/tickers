@@ -1,0 +1,21 @@
+# Staff tiers, lowest first. A ticket is escalated to the tier after its handler's.
+#
+#   id:         stored and shown in logs; keep it once chosen.
+#   name:       how the tier is shown to players (MiniMessage).
+#   permission: staff holding it are in the tier. Someone holding several is in the highest.
+#
+# The three permissions below are declared by the plugin and are off by default, even for
+# operators: give them through your permissions plugin. If you add a tier with a permission of
+# your own, operators hold it automatically unless your permissions plugin says otherwise.
+#
+# An empty list turns escalation off.
+tiers:
+  - id: helper
+    name: '<green>Helper'
+    permission: tickers.tier.helper
+  - id: moderator
+    name: '<aqua>Moderator'
+    permission: tickers.tier.moderator
+  - id: admin
+    name: '<red>Admin'
+    permission: tickers.tier.admin

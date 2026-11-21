@@ -4,6 +4,8 @@ import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContai
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.config.Tier;
+import com.minecraftcitiesnetwork.tickers.config.TierSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.network.Presence;
 import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
@@ -45,6 +47,7 @@ public final class ProfileListener implements Listener {
     private final Executor ioExecutor;
     private final Executor mainThread;
     private final Predicate<UUID> onDuty;
+    private final AtomicReference<TierSettings> tiers;
 
     /**
      * @param recordProfile blocking: stores the profile
@@ -58,7 +61,7 @@ public final class ProfileListener implements Listener {
                            @NotNull StaffEffects effects, @NotNull MessageContainer messages,
                            @NotNull AtomicReference<TicketSettings> settings, @NotNull String serverId,
                            @NotNull Clock clock, @NotNull Executor ioExecutor, @NotNull Executor mainThread,
-                           @NotNull Predicate<UUID> onDuty) {
+                           @NotNull Predicate<UUID> onDuty, @NotNull AtomicReference<TierSettings> tiers) {
         this.recordProfile = recordProfile;
         this.presence = presence;
         this.waitingCount = waitingCount;
@@ -71,13 +74,16 @@ public final class ProfileListener implements Listener {
         this.ioExecutor = ioExecutor;
         this.mainThread = mainThread;
         this.onDuty = onDuty;
+        this.tiers = tiers;
     }
 
     @EventHandler
     public void onJoin(@NotNull PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        joined(player.getUniqueId(), player.getName(), player.hasPermission(Permissions.STAFF),
-                new BukkitPlayerState(player));
+        boolean staff = player.hasPermission(Permissions.STAFF);
+        Optional<String> tier = staff
+                ? TierResolver.tierOf(this.tiers.get(), player::hasPermission).map(Tier::id) : Optional.empty();
+        joined(player.getUniqueId(), player.getName(), staff, tier, new BukkitPlayerState(player));
     }
 
     @EventHandler
@@ -86,12 +92,12 @@ public final class ProfileListener implements Listener {
     }
 
     // Plain values in, so a test needs no event and no Player.
-    void joined(@NotNull UUID player, @NotNull String name, boolean staff, @NotNull PlayerState state) {
+    void joined(@NotNull UUID player, @NotNull String name, boolean staff, @NotNull Optional<String> tier,
+                @NotNull PlayerState state) {
         Profile profile = new Profile(player, name, this.serverId,
-                this.clock.instant().truncatedTo(ChronoUnit.SECONDS), staff, Optional.empty());
+                this.clock.instant().truncatedTo(ChronoUnit.SECONDS), staff, tier);
         // Players who are not staff always count as on duty: the flag only means something for staff.
-        PresenceEntry entry = new PresenceEntry(this.serverId, staff, Optional.empty(),
-                !staff || this.onDuty.test(player));
+        PresenceEntry entry = new PresenceEntry(this.serverId, staff, tier, !staff || this.onDuty.test(player));
         this.ioExecutor.execute(() -> {
             this.recordProfile.accept(profile);
             this.presence.touch(player, entry);

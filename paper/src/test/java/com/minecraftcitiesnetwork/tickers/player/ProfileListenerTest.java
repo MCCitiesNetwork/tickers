@@ -3,6 +3,7 @@ package com.minecraftcitiesnetwork.tickers.player;
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
+import com.minecraftcitiesnetwork.tickers.config.TestTiers;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
@@ -42,14 +43,23 @@ class ProfileListenerTest {
         return new ProfileListener(this.recorded::add, this.presence,
                 () -> CompletableFuture.completedFuture(this.waiting),
                 staff -> CompletableFuture.completedFuture(this.leading), this.effects, this.messages, this.settings,
-                "lobby", Clock.fixed(NOW, ZoneOffset.UTC), Runnable::run, Runnable::run, staff -> this.onDuty);
+                "lobby", Clock.fixed(NOW, ZoneOffset.UTC), Runnable::run, Runnable::run, staff -> this.onDuty,
+                new AtomicReference<>(TestTiers.shipped()));
+    }
+
+    @Test
+    void aStaffMembersTierIsRecordedInTheirProfileAndTheirPresence() {
+        listener().joined(this.player, "Steve", true, Optional.of("moderator"), this.state);
+
+        Assertions.assertEquals(Optional.of("moderator"), this.recorded.getFirst().tier());
+        Assertions.assertEquals(Optional.of("moderator"), this.presence.of(this.player).orElseThrow().tier());
     }
 
     @Test
     void aStaffMemberWhoJoinsWhileOffDutyIsPresentButOffDuty() {
         this.onDuty = false;
 
-        listener().joined(this.player, "Steve", true, this.state);
+        listener().joined(this.player, "Steve", true, Optional.empty(), this.state);
 
         Assertions.assertEquals(Optional.of(new PresenceEntry("lobby", true, Optional.empty(), false)),
                 this.presence.of(this.player));
@@ -58,7 +68,7 @@ class ProfileListenerTest {
 
     @Test
     void joiningRecordsTheProfileAndPresence() {
-        listener().joined(this.player, "Steve", true, this.state);
+        listener().joined(this.player, "Steve", true, Optional.empty(), this.state);
 
         Assertions.assertEquals(List.of(new Profile(this.player, "Steve", "lobby", NOW, true, Optional.empty())),
                 this.recorded);
@@ -70,7 +80,7 @@ class ProfileListenerTest {
     void staffAreToldHowManyTicketsAreWaitingOnJoin() {
         this.waiting = 3;
 
-        listener().joined(this.player, "Mod", true, this.state);
+        listener().joined(this.player, "Mod", true, Optional.empty(), this.state);
 
         Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_JOIN_NOTICE_MANY,
                 MessageContainer.value("count", "3"))), this.state.received);
@@ -79,9 +89,9 @@ class ProfileListenerTest {
     @Test
     void oneWaitingTicketUsesTheSingularWordingAndNoneSaysSo() {
         this.waiting = 1;
-        listener().joined(this.player, "Mod", true, this.state);
+        listener().joined(this.player, "Mod", true, Optional.empty(), this.state);
         this.waiting = 0;
-        listener().joined(this.player, "Mod", true, this.state);
+        listener().joined(this.player, "Mod", true, Optional.empty(), this.state);
 
         Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_JOIN_NOTICE_ONE),
                 this.messages.messageFor(MessageKeys.ALERT_JOIN_NOTICE_NONE)), this.state.received);
@@ -91,7 +101,7 @@ class ProfileListenerTest {
     void playersWhoAreNotStaffAreToldNothing() {
         this.waiting = 3;
 
-        listener().joined(this.player, "Steve", false, this.state);
+        listener().joined(this.player, "Steve", false, Optional.empty(), this.state);
 
         Assertions.assertTrue(this.state.received.isEmpty());
     }
@@ -101,7 +111,7 @@ class ProfileListenerTest {
         this.settings.set(TestSettings.with("join-notice", false));
         this.waiting = 3;
 
-        listener().joined(this.player, "Mod", true, this.state);
+        listener().joined(this.player, "Mod", true, Optional.empty(), this.state);
 
         Assertions.assertTrue(this.state.received.isEmpty());
     }
@@ -111,7 +121,7 @@ class ProfileListenerTest {
         this.leading = Optional.of(TestEvents.waitingTicket(UUID.randomUUID()));
         this.settings.set(TestSettings.with("join-notice", false));
 
-        listener().joined(this.player, "Mod", true, this.state);
+        listener().joined(this.player, "Mod", true, Optional.empty(), this.state);
 
         Assertions.assertTrue(this.state.isInvulnerable());
     }
@@ -119,7 +129,7 @@ class ProfileListenerTest {
     @Test
     void leavingRemovesPresence() {
         ProfileListener listener = listener();
-        listener.joined(this.player, "Steve", false, this.state);
+        listener.joined(this.player, "Steve", false, Optional.empty(), this.state);
 
         listener.left(this.player);
 
