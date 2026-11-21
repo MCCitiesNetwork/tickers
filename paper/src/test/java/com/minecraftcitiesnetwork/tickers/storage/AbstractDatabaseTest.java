@@ -19,7 +19,8 @@ public abstract class AbstractDatabaseTest {
 
     /** Children first. Each piece adds its tables here. */
     private static final List<String> TABLES = List.of("TicketHandler", "TicketResolution", "TicketReport",
-            "Ticket", "Cooldown", "PlayerProfile");
+            "TicketFeedback", "TicketCredit", "StatsReset", "ShopBalance", "PointLedger", "Ticket", "Cooldown",
+            "PlayerProfile");
 
     @SuppressWarnings("resource")
     protected static final MariaDBContainer CONTAINER = new MariaDBContainer("mariadb:11.7")

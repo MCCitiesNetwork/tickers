@@ -36,6 +36,31 @@ public record MariaSqlSession(@NotNull SqlSession session) implements SqlSession
     }
 
     @Override
+    public @NotNull TicketFeedbackMapper ticketFeedbackMapper() {
+        return this.session.getMapper(MariaTicketFeedbackMapper.class);
+    }
+
+    @Override
+    public @NotNull TicketCreditMapper ticketCreditMapper() {
+        return this.session.getMapper(MariaTicketCreditMapper.class);
+    }
+
+    @Override
+    public @NotNull StatsResetMapper statsResetMapper() {
+        return this.session.getMapper(MariaStatsResetMapper.class);
+    }
+
+    @Override
+    public @NotNull ShopBalanceMapper shopBalanceMapper() {
+        return this.session.getMapper(MariaShopBalanceMapper.class);
+    }
+
+    @Override
+    public @NotNull PointLedgerMapper pointLedgerMapper() {
+        return this.session.getMapper(MariaPointLedgerMapper.class);
+    }
+
+    @Override
     public void close() {
         this.session.close();
     }
