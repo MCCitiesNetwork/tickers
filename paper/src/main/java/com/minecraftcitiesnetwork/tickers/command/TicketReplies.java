@@ -9,6 +9,8 @@ import com.minecraftcitiesnetwork.tickers.duty.DutyResult;
 import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.Names;
+import com.minecraftcitiesnetwork.tickers.player.MoveResult;
+import com.minecraftcitiesnetwork.tickers.player.ReturnResult;
 import com.minecraftcitiesnetwork.tickers.ticket.CancelResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
@@ -162,6 +164,33 @@ public final class TicketReplies {
             case StatusResult.StaffLeading leading -> message(MessageKeys.STATUS_STAFF_LEADING,
                     owner(leading.ticket(), names));
             case StatusResult.StaffIdle ignored -> message(MessageKeys.STATUS_STAFF_IDLE);
+        };
+    }
+
+    /** The reply to a staff member asking to be taken to a ticket's owner. */
+    public @NotNull Component moved(@NotNull MoveResult result, @NotNull String ownerName) {
+        TagResolver owner = MessageContainer.value("owner", ownerName);
+        return switch (result) {
+            case MoveResult.Teleported ignored -> message(MessageKeys.HANDLING_TELEPORTED, owner);
+            case MoveResult.Transferring transferring -> message(MessageKeys.HANDLING_TRANSFERRING, owner,
+                    MessageContainer.value("server", transferring.server()));
+            case MoveResult.OwnerOffline ignored -> message(MessageKeys.CLAIM_OWNER_OFFLINE, owner);
+            case MoveResult.UnknownServer unknown -> message(MessageKeys.HANDLING_UNKNOWN_SERVER, owner,
+                    MessageContainer.value("server", unknown.server()));
+            case MoveResult.Unavailable ignored -> message(MessageKeys.HANDLING_OWNER_UNKNOWN, owner);
+        };
+    }
+
+    /** The reply to a staff member asking to go back to where they were. */
+    public @NotNull Component returned(@NotNull ReturnResult result) {
+        return switch (result) {
+            case ReturnResult.Returned ignored -> message(MessageKeys.HANDLING_RETURNED);
+            case ReturnResult.Transferring transferring -> message(MessageKeys.HANDLING_RETURNING,
+                    MessageContainer.value("server", transferring.server()));
+            case ReturnResult.NoReturnPoint ignored -> message(MessageKeys.HANDLING_NO_RETURN);
+            case ReturnResult.UnknownServer unknown -> message(MessageKeys.HANDLING_RETURN_UNKNOWN_SERVER,
+                    MessageContainer.value("server", unknown.server()));
+            case ReturnResult.PlaceGone ignored -> message(MessageKeys.HANDLING_RETURN_GONE);
         };
     }
 

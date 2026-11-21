@@ -33,13 +33,18 @@ import com.minecraftcitiesnetwork.tickers.network.AwayTracker;
 import com.minecraftcitiesnetwork.tickers.network.BukkitLocalPlayers;
 import com.minecraftcitiesnetwork.tickers.network.EventDelivery;
 import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
+import com.minecraftcitiesnetwork.tickers.network.RedisArrivals;
 import com.minecraftcitiesnetwork.tickers.network.RedisConnection;
 import com.minecraftcitiesnetwork.tickers.network.RedisEventBus;
 import com.minecraftcitiesnetwork.tickers.network.RedisPresence;
+import com.minecraftcitiesnetwork.tickers.player.ArrivalListener;
+import com.minecraftcitiesnetwork.tickers.player.BukkitMoveTarget;
 import com.minecraftcitiesnetwork.tickers.player.DutyDelivery;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
+import com.minecraftcitiesnetwork.tickers.player.Mover;
 import com.minecraftcitiesnetwork.tickers.player.PresenceHeartbeat;
 import com.minecraftcitiesnetwork.tickers.player.ProfileListener;
+import com.minecraftcitiesnetwork.tickers.player.ReturnService;
 import com.minecraftcitiesnetwork.tickers.player.StaffEffects;
 import com.minecraftcitiesnetwork.tickers.player.TierResolver;
 import com.minecraftcitiesnetwork.tickers.shop.PointsService;
@@ -48,6 +53,7 @@ import com.minecraftcitiesnetwork.tickers.storage.DutyStore;
 import com.minecraftcitiesnetwork.tickers.storage.MariaDatabase;
 import com.minecraftcitiesnetwork.tickers.storage.PointsStore;
 import com.minecraftcitiesnetwork.tickers.storage.ProfileStore;
+import com.minecraftcitiesnetwork.tickers.storage.ReturnPointStore;
 import com.minecraftcitiesnetwork.tickers.storage.StatsStore;
 import com.minecraftcitiesnetwork.tickers.storage.SweepStore;
 import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
@@ -162,8 +168,16 @@ public final class TickersPlugin extends JavaPlugin {
         TicketDetails details = new TicketDetails(repository, types, dbExec);
         TicketReplies replies = new TicketReplies(messages.container(), this.settings, this.menu);
         StaffEffects effects = new StaffEffects(this.settings, messages.container());
-        Handling handling = new Handling(effects, redisPresence, names, messages.container(), this.settings, dbExec,
-                mainThread, getLogger());
+        BukkitMoveTarget moveTarget = new BukkitMoveTarget(getServer(), network.serverId());
+        RedisArrivals arrivals = new RedisArrivals(redisConnection, RedisArrivals.DEFAULT_TTL_SECONDS);
+        ReturnPointStore returnPoints = new ReturnPointStore(mariaDatabase);
+        Mover mover = new Mover(redisPresence, arrivals, returnPoints, network, moveTarget, clock, dbExec, mainThread);
+        ReturnService returns = new ReturnService(arrivals, returnPoints, network, moveTarget, dbExec, mainThread);
+        Handling handling = new Handling(effects, mover, returns, names, replies, this.settings, mainThread,
+                getLogger());
+        // A tick later: a player who has only just joined cannot be teleported yet.
+        getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, dbExec,
+                task -> getServer().getScheduler().runTaskLater(this, task, 1L)), this);
 
         EventDelivery delivery = new EventDelivery(new BukkitLocalPlayers(getServer()), messages.container(), names,
                 this.settings, category -> this.menu.get().categoryLabel(category),

@@ -141,8 +141,6 @@ claim:
   none-online: '<prefix> <gray>No waiting tickets have an owner online right now.'
   # <owner>
   not-waiting: '<prefix> <gold><owner></gold> <red>has no waiting ticket.'
-  # <owner> <server>
-  owner-elsewhere: '<prefix> <gold><owner></gold> <yellow>is on <white><server></white>.'
   # <owner>
   owner-offline: '<prefix> <gold><owner></gold> <yellow>is offline right now.'
 
@@ -156,6 +154,20 @@ handling:
   not-handling: '<prefix> <red>You are not handling a ticket.'
   # <owner>
   teleported: '<prefix> <green>Teleported to <gold><owner></gold>.'
+  # <owner> <server>
+  transferring: '<prefix> <green>Taking you to <gold><owner></gold> on <white><server></white>…'
+  # <owner> <server>
+  unknown-server: '<prefix> <gold><owner></gold> <red>is on <white><server></white>, which this server cannot send you to.</red> <gray>Ask an administrator to add it to network.yml.'
+  # <owner>
+  owner-unknown: '<prefix> <red>Could not find where <gold><owner></gold> is right now.</red> <gray>Try <yellow>/ticket tp</yellow> again in a moment.'
+  return-offer: '<prefix> <click:run_command:''/ticket return''><hover:show_text:''<gray>Go back to where you were before this ticket''><light_purple><b>[Return]</b></light_purple></hover></click> <gray>to where you were before this ticket.'
+  returned: '<prefix> <green>You are back where you were.'
+  # <server>
+  returning: '<prefix> <green>Taking you back to <white><server></white>…'
+  no-return: '<prefix> <gray>There is nowhere to return to.'
+  # <server>
+  return-unknown-server: '<prefix> <red>You were on <white><server></white>, which this server cannot send you to any more.'
+  return-gone: '<prefix> <red>The world you were in no longer exists.'
   # <owner>
   dropped: '<prefix> <gray>You dropped <gold><owner></gold>''s ticket.'
   # <owner>

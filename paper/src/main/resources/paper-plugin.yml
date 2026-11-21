@@ -58,6 +58,9 @@ permissions:
   tickers.command.reject:
     description: Reject a waiting ticket with /ticket reject.
     default: op
+  tickers.command.return:
+    description: Go back to where you were before a ticket moved you, with /ticket return.
+    default: op
   tickers.command.remove:
     description: Remove every ticket a player has with /ticket remove.
     default: op
@@ -138,6 +141,7 @@ permissions:
       tickers.command.close: true
       tickers.command.reject: true
       tickers.command.reload: true
+      tickers.command.return: true
       tickers.command.remove: true
       tickers.command.suspend: true
       tickers.command.duty: true

@@ -1,0 +1,171 @@
+package com.minecraftcitiesnetwork.tickers.player;
+
+import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
+import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
+import com.minecraftcitiesnetwork.tickers.network.Arrival;
+import com.minecraftcitiesnetwork.tickers.network.FakeArrivals;
+import com.minecraftcitiesnetwork.tickers.network.FakePresence;
+import com.minecraftcitiesnetwork.tickers.storage.AbstractDatabaseTest;
+import com.minecraftcitiesnetwork.tickers.storage.ReturnPointStore;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class MoverTest extends AbstractDatabaseTest {
+
+    private static final Place HERE = new Place("lobby", "world", 10.5, 64, -20.5, 90f, 0f);
+
+    private final FakePresence presence = new FakePresence();
+    private final FakeArrivals arrivals = new FakeArrivals();
+    private final FakeMoveTarget target = new FakeMoveTarget();
+    private final NetworkSettings network = new NetworkSettings("lobby", "redis://localhost", "", "",
+            Map.of("lobby", new ServerAddress("lobby.example", 25565),
+                    "survival", new ServerAddress("survival.example", 25566)));
+    private final UUID staff = UUID.randomUUID();
+    private final UUID owner = UUID.randomUUID();
+    private ReturnPointStore points;
+    private Mover mover;
+    private ReturnService returns;
+
+    @BeforeEach
+    void setUp() {
+        this.points = new ReturnPointStore(database);
+        Clock clock = Clock.fixed(Instant.parse("2026-11-21T12:00:00Z"), ZoneOffset.UTC);
+        this.mover = new Mover(this.presence, this.arrivals, this.points, this.network, this.target, clock,
+                Runnable::run, Runnable::run);
+        this.returns = new ReturnService(this.arrivals, this.points, this.network, this.target, Runnable::run,
+                Runnable::run);
+        this.target.places.put(this.staff, HERE);
+    }
+
+    @Test
+    void anOwnerOnThisServerIsTeleportedToDirectlyAndWhereTheStaffMemberStoodIsRemembered() {
+        this.target.local.add(this.owner);
+
+        MoveResult result = this.mover.moveTo(this.staff, this.owner, 7).join();
+
+        Assertions.assertEquals(new MoveResult.Teleported(), result);
+        Assertions.assertEquals(List.of("teleport " + this.staff + " to player " + this.owner), this.target.done);
+        Assertions.assertEquals(Optional.of(HERE), this.points.find(this.staff));
+        Assertions.assertTrue(this.arrivals.waiting.isEmpty());
+    }
+
+    @Test
+    void anOwnerElsewhereSavesAReturnPointWritesAnArrivalAndTransfers() {
+        this.presence.online(this.owner, "survival");
+
+        MoveResult result = this.mover.moveTo(this.staff, this.owner, 7).join();
+
+        Assertions.assertEquals(new MoveResult.Transferring("survival"), result);
+        Assertions.assertEquals(List.of("transfer " + this.staff + " to survival.example:25566"), this.target.done);
+        Assertions.assertEquals(Map.of(this.staff, new Arrival.ToPlayer(7, this.owner)), this.arrivals.waiting);
+        Assertions.assertEquals(Optional.of(HERE), this.points.find(this.staff));
+    }
+
+    @Test
+    void aSecondMoveForTheSameTicketKeepsTheFirstReturnPoint() {
+        this.target.local.add(this.owner);
+        this.mover.moveTo(this.staff, this.owner, 7).join();
+        this.target.places.put(this.staff, new Place("lobby", "world", 500, 70, 500, 0f, 0f));
+
+        this.mover.moveTo(this.staff, this.owner, 7).join();
+
+        Assertions.assertEquals(Optional.of(HERE), this.points.find(this.staff));
+    }
+
+    @Test
+    void aServerMissingFromNetworkYmlIsUnknownServerAndNothingMoves() {
+        this.presence.online(this.owner, "creative");
+
+        Assertions.assertEquals(new MoveResult.UnknownServer("creative"),
+                this.mover.moveTo(this.staff, this.owner, 7).join());
+        Assertions.assertTrue(this.target.done.isEmpty());
+        Assertions.assertTrue(this.arrivals.waiting.isEmpty());
+        Assertions.assertTrue(this.points.find(this.staff).isEmpty());
+    }
+
+    @Test
+    void anOfflineOwnerIsOwnerOffline() {
+        Assertions.assertEquals(new MoveResult.OwnerOffline(), this.mover.moveTo(this.staff, this.owner, 7).join());
+        Assertions.assertTrue(this.target.done.isEmpty());
+        Assertions.assertTrue(this.points.find(this.staff).isEmpty());
+    }
+
+    @Test
+    void whenPresenceCannotBeReadTheStaffMemberIsToldTheOwnerCannotBeFoundNotThatTheyAreOffline() {
+        this.presence.healthy = false;
+
+        Assertions.assertEquals(new MoveResult.Unavailable(), this.mover.moveTo(this.staff, this.owner, 7).join());
+    }
+
+    // --- returning
+
+    @Test
+    void returningOnTheSameServerTeleportsBackAndForgetsThePoint() {
+        this.target.local.add(this.owner);
+        this.mover.moveTo(this.staff, this.owner, 7).join();
+        this.target.done.clear();
+
+        Assertions.assertTrue(this.returns.hasReturnPoint(this.staff).join());
+        Assertions.assertEquals(new ReturnResult.Returned(), this.returns.returnBack(this.staff).join());
+
+        Assertions.assertEquals(List.of("teleport " + this.staff + " to world 10.5"), this.target.done);
+        Assertions.assertFalse(this.returns.hasReturnPoint(this.staff).join());
+        Assertions.assertEquals(new ReturnResult.NoReturnPoint(), this.returns.returnBack(this.staff).join());
+    }
+
+    @Test
+    void returningToAnotherServerWritesAnArrivalAtThePlaceAndTransfers() {
+        Place survival = new Place("survival", "world", 1, 2, 3, 4f, 5f);
+        this.points.saveIfAbsent(this.staff, survival, Instant.parse("2026-11-21T12:00:00Z"));
+
+        Assertions.assertEquals(new ReturnResult.Transferring("survival"), this.returns.returnBack(this.staff).join());
+
+        Assertions.assertEquals(Map.of(this.staff, new Arrival.ToPlace(survival)), this.arrivals.waiting);
+        Assertions.assertEquals(List.of("transfer " + this.staff + " to survival.example:25566"), this.target.done);
+        Assertions.assertTrue(this.points.find(this.staff).isEmpty());
+    }
+
+    @Test
+    void aReturnPointWhoseWorldIsGoneSaysSoAndIsForgotten() {
+        this.points.saveIfAbsent(this.staff, HERE, Instant.parse("2026-11-21T12:00:00Z"));
+        this.target.missingWorlds.add("world");
+
+        Assertions.assertEquals(new ReturnResult.PlaceGone(), this.returns.returnBack(this.staff).join());
+        Assertions.assertTrue(this.points.find(this.staff).isEmpty());
+    }
+
+    // --- arriving
+
+    @Test
+    void anArrivingStaffMemberIsTakenToTheOwnerOrThePlaceOnce() {
+        this.target.local.add(this.owner);
+        ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, Runnable::run, Runnable::run);
+        this.arrivals.put(this.staff, new Arrival.ToPlayer(7, this.owner));
+
+        listener.arrived(this.staff);
+        listener.arrived(this.staff);
+
+        Assertions.assertEquals(List.of("teleport " + this.staff + " to player " + this.owner), this.target.done);
+        this.arrivals.put(this.staff, new Arrival.ToPlace(HERE));
+        listener.arrived(this.staff);
+        Assertions.assertEquals(2, this.target.done.size());
+    }
+
+    @Test
+    void anArrivalWhoseOwnerHasLeftThisServerDoesNothing() {
+        ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, Runnable::run, Runnable::run);
+        this.arrivals.put(this.staff, new Arrival.ToPlayer(7, this.owner));
+
+        listener.arrived(this.staff);
+
+        Assertions.assertTrue(this.target.done.isEmpty());
+    }
+}

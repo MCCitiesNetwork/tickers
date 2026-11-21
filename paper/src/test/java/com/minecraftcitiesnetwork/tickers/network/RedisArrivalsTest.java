@@ -1,0 +1,64 @@
+package com.minecraftcitiesnetwork.tickers.network;
+
+import com.minecraftcitiesnetwork.tickers.player.Place;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.logging.Logger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class RedisArrivalsTest extends AbstractRedisTest {
+
+    private final ExecutorService executor = Executors.newCachedThreadPool();
+    private RedisConnection connection;
+
+    @BeforeEach
+    void setUp() {
+        this.connection = new RedisConnection(settings("lobby"), this.executor, Logger.getLogger("test"));
+        this.connection.client().flushAll();
+    }
+
+    @AfterEach
+    void tearDown() {
+        this.connection.close();
+        this.executor.shutdownNow();
+    }
+
+    @Test
+    void anArrivalIsTakenOnceByAnyServer() {
+        UUID mover = UUID.randomUUID();
+        Arrival arrival = new Arrival.ToPlayer(7, UUID.randomUUID());
+        new RedisArrivals(this.connection, 60).put(mover, arrival);
+
+        // Read by the destination server, which has its own connection in real life.
+        RedisArrivals destination = new RedisArrivals(this.connection, 60);
+        Assertions.assertEquals(Optional.of(arrival), destination.take(mover));
+        Assertions.assertEquals(Optional.empty(), destination.take(mover));
+    }
+
+    @Test
+    void anArrivalAtASavedPlaceKeepsEveryCoordinate() {
+        UUID mover = UUID.randomUUID();
+        Arrival arrival = new Arrival.ToPlace(new Place("lobby", "world_nether", 1.5, 64.0, -3.25, 90.5f, -12.5f));
+        RedisArrivals arrivals = new RedisArrivals(this.connection, 60);
+
+        arrivals.put(mover, arrival);
+
+        Assertions.assertEquals(Optional.of(arrival), arrivals.take(mover));
+    }
+
+    @Test
+    void anArrivalExpires() throws InterruptedException {
+        UUID mover = UUID.randomUUID();
+        RedisArrivals arrivals = new RedisArrivals(this.connection, 1);
+        arrivals.put(mover, new Arrival.ToPlayer(7, UUID.randomUUID()));
+
+        Thread.sleep(1500);
+
+        Assertions.assertEquals(Optional.empty(), arrivals.take(mover));
+    }
+}

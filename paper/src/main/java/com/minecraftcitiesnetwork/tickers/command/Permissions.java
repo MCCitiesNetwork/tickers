@@ -36,6 +36,8 @@ public final class Permissions {
     public static final String POINTS_LOG = "tickers.command.points.log";
     public static final String POINTS_ADJUST = "tickers.command.points.adjust";
 
+    /** Going back to where you were before a ticket moved you. */
+    public static final String RETURN = "tickers.command.return";
     /** Removing every ticket a player has. */
     public static final String REMOVE = "tickers.command.remove";
     /** Suspending and resuming your own waiting ticket. */

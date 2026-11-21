@@ -11,6 +11,8 @@ import com.minecraftcitiesnetwork.tickers.duty.DutyResult;
 import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
+import com.minecraftcitiesnetwork.tickers.player.MoveResult;
+import com.minecraftcitiesnetwork.tickers.player.ReturnResult;
 import com.minecraftcitiesnetwork.tickers.ticket.CancelResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
 import com.minecraftcitiesnetwork.tickers.ticket.Credits;
@@ -250,6 +252,43 @@ class TicketRepliesTest {
                 this.replies.status(new StatusResult.OnHold(held, HoldParty.OWNER, 9), this.names));
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATUS_SUSPENDED),
                 this.replies.status(new StatusResult.Suspended(ticket(TicketStage.SUSPENDED)), this.names));
+    }
+
+    @Test
+    void goingToTheOwnerHasAReplyForEveryOutcome() {
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_TELEPORTED,
+                MessageContainer.value("owner", "Steve")), this.replies.moved(new MoveResult.Teleported(), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_TRANSFERRING,
+                        MessageContainer.value("owner", "Steve"), MessageContainer.value("server", "survival")),
+                this.replies.moved(new MoveResult.Transferring("survival"), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.CLAIM_OWNER_OFFLINE,
+                MessageContainer.value("owner", "Steve")), this.replies.moved(new MoveResult.OwnerOffline(), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_UNKNOWN_SERVER,
+                        MessageContainer.value("owner", "Steve"), MessageContainer.value("server", "creative")),
+                this.replies.moved(new MoveResult.UnknownServer("creative"), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_OWNER_UNKNOWN,
+                MessageContainer.value("owner", "Steve")), this.replies.moved(new MoveResult.Unavailable(), "Steve"));
+    }
+
+    @Test
+    void goingBackHasAReplyForEveryOutcome() {
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_RETURNED),
+                this.replies.returned(new ReturnResult.Returned()));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_RETURNING,
+                MessageContainer.value("server", "lobby")), this.replies.returned(new ReturnResult.Transferring("lobby")));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_NO_RETURN),
+                this.replies.returned(new ReturnResult.NoReturnPoint()));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_RETURN_UNKNOWN_SERVER,
+                MessageContainer.value("server", "old")), this.replies.returned(new ReturnResult.UnknownServer("old")));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_RETURN_GONE),
+                this.replies.returned(new ReturnResult.PlaceGone()));
+    }
+
+    @Test
+    void theReturnOfferRunsTheReturnCommandWhenClicked() {
+        Component offer = this.messages.messageFor(MessageKeys.HANDLING_RETURN_OFFER);
+
+        Assertions.assertTrue(offer.toString().contains("/ticket return"), offer.toString());
     }
 
     @Test

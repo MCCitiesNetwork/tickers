@@ -183,6 +183,8 @@ public final class TicketCommand {
                 .then(Commands.literal("tp").requires(has(Permissions.TP))
                         .executes(context -> player(deps, context, player -> handled(deps, player,
                                 ticket -> deps.handling().goToOwner(player, ticket)))))
+                .then(Commands.literal("return").requires(has(Permissions.RETURN))
+                        .executes(context -> player(deps, context, deps.handling()::goBack)))
                 .then(Commands.literal("fly").requires(has(Permissions.FLY))
                         .executes(context -> player(deps, context, deps.handling()::toggleFlight)))
                 .then(Commands.literal("drop").requires(has(Permissions.DROP))

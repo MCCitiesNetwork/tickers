@@ -74,7 +74,6 @@ public final class MessageKeys {
     public static final String CLAIM_NONE_WAITING = "claim.none-waiting";
     public static final String CLAIM_NONE_ONLINE = "claim.none-online";
     public static final String CLAIM_NOT_WAITING = "claim.not-waiting";
-    public static final String CLAIM_OWNER_ELSEWHERE = "claim.owner-elsewhere";
     public static final String CLAIM_OWNER_OFFLINE = "claim.owner-offline";
     public static final String EFFECTS_INVULNERABLE_ON = "effects.invulnerable-on";
     public static final String EFFECTS_INVULNERABLE_OFF = "effects.invulnerable-off";
@@ -82,6 +81,15 @@ public final class MessageKeys {
     public static final String EFFECTS_FLY_OFF = "effects.fly-off";
     public static final String HANDLING_NOT_HANDLING = "handling.not-handling";
     public static final String HANDLING_TELEPORTED = "handling.teleported";
+    public static final String HANDLING_TRANSFERRING = "handling.transferring";
+    public static final String HANDLING_UNKNOWN_SERVER = "handling.unknown-server";
+    public static final String HANDLING_OWNER_UNKNOWN = "handling.owner-unknown";
+    public static final String HANDLING_RETURN_OFFER = "handling.return-offer";
+    public static final String HANDLING_RETURNED = "handling.returned";
+    public static final String HANDLING_RETURNING = "handling.returning";
+    public static final String HANDLING_NO_RETURN = "handling.no-return";
+    public static final String HANDLING_RETURN_UNKNOWN_SERVER = "handling.return-unknown-server";
+    public static final String HANDLING_RETURN_GONE = "handling.return-gone";
     public static final String HANDLING_DROPPED = "handling.dropped";
     public static final String HANDLING_CLOSED = "handling.closed";
     public static final String INFO_HEADER = "info.header";
