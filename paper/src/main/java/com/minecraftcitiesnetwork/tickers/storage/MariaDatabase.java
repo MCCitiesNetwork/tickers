@@ -12,6 +12,7 @@ import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.session.TransactionIsolationLevel;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.apache.ibatis.type.JdbcType;
 import org.jetbrains.annotations.NotNull;
@@ -57,9 +58,17 @@ public final class MariaDatabase implements Closeable {
                 TickersSchemaMigrator.MIGRATIONS, getClass().getClassLoader(), this.logger);
     }
 
-    /** A session for a write of more than one statement: nothing is kept without commit(). */
+    /**
+     * A session for a write of more than one statement: nothing is kept without commit().
+     *
+     * <p>It runs at READ COMMITTED on purpose. Every stage change is a conditional update whose
+     * row count decides a race, so the update must see what another server has just committed.
+     * Under MariaDB's default snapshot isolation, a transaction that read first and then updated a
+     * row changed in the meantime fails with "Record has changed since last read" rather than
+     * matching no rows.
+     */
     public @NotNull SqlSessionWrapper openSession() {
-        return new MariaSqlSession(this.sessionFactory.openSession());
+        return new MariaSqlSession(this.sessionFactory.openSession(TransactionIsolationLevel.READ_COMMITTED));
     }
 
     public @NotNull SqlSessionWrapper openSession(boolean autoCommit) {

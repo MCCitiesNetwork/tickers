@@ -34,6 +34,7 @@ Each decision says why it was chosen and when the reasoning would stop holding, 
 - No server keeps its own authoritative copy.
 - Every change of stage is one conditional statement, `UPDATE … WHERE id = ? AND stage = '<expected>'`, and the row count decides who won.
 - Only the server whose update won publishes the resulting event. So each event happens exactly once on the network, even when every server runs the same job.
+- **Multi-statement transactions run at READ COMMITTED.** The conditional update must see what another server has just committed. Under MariaDB's default snapshot isolation, a transaction that reads first and then updates a row changed in the meantime fails with "Record has changed since last read", when the design needs it to match no rows. A race test that repeats 25 times found this.
 - *Why:* copies held on several servers would need an agreement protocol between them. A conditional update gives the same guarantee for free.
 - *Expires if:* write volume reaches thousands of changes a second, which ticket traffic won't.
 

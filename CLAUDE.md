@@ -44,6 +44,10 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   `UPDATE … WHERE stage = <expected>` inside one transaction, and the row count decides who won.
   The same transaction keeps the stage's own tables in step. `StageAgreement` (test helper) checks
   that after every transition: extend it when you add a stage table.
+- **Transactions run at READ COMMITTED** (`MariaDatabase.openSession()`). Do not change this:
+  under MariaDB's default snapshot isolation a lost race throws "Record has changed since last
+  read" instead of matching no rows. `twoConcurrentClaimsOnOneTicketHaveExactlyOneWinner` repeats
+  25 times to catch it.
 - **Publish an event only when the change won.** That is what makes an event happen once on the
   network. `TicketService` does this; do not publish from anywhere else.
 - **The row records are package-private to `storage`.** Anything that reads or writes them lives

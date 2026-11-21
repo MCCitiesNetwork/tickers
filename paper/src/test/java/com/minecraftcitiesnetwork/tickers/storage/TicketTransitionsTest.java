@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
 class TicketTransitionsTest extends AbstractDatabaseTest {
@@ -149,7 +150,8 @@ class TicketTransitionsTest extends AbstractDatabaseTest {
         StageAgreement.assertConsistent(second);
     }
 
-    @Test
+    // Repeated because the race only shows on some interleavings.
+    @RepeatedTest(25)
     void twoConcurrentClaimsOnOneTicketHaveExactlyOneWinner() throws Exception {
         long id = opened(openHelp(UUID.randomUUID(), 0)).id();
         ExecutorService pool = Executors.newFixedThreadPool(2);
