@@ -19,8 +19,75 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 
 ## Modules
 
-- `api` — ticket types and Bukkit events other plugins and feature modules compile against.
+- `api` — the ticket model and the Bukkit events other plugins and feature modules compile
+  against. It depends on Paper because its events extend Bukkit's `Event`.
 - `paper` — the plugin (`com.minecraftcitiesnetwork.tickers.TickersPlugin`).
+
+## Layout of `paper` (`com.minecraftcitiesnetwork.tickers`)
+
+| Package | Holds |
+|---|---|
+| `config` | Settings records, `ConfigFiles` (never rewrites an operator's file), the hand-read help menu |
+| `message` | `MessageKeys` (generated) and the message loader |
+| `storage` | MariaDB, MyBatis mappers, the row records, `TicketTransitions`, `TicketRepository`, `ProfileStore` |
+| `ticket` | `TicketService` (async, publishes events), result types, description rules |
+| `type` | The sealed `TicketType` with `HelpType` and `ReportType` |
+| `name` | `NameResolver`: names are looked up, never stored on tickets |
+| `network` | Redis: presence, the cross-server event bus, and `EventDelivery` |
+| `player` | Staff effects, join and quit handling, the presence heartbeat |
+| `dialog` | Pure dialog models and builders, plus `DialogRenderer` and the dialog flows |
+| `command` | `/ticket`, `TicketReplies`, `Permissions` |
+
+## Rules that are easy to break
+
+- **Only `TicketTransitions` changes a ticket's stage.** Each change is a conditional
+  `UPDATE … WHERE stage = <expected>` inside one transaction, and the row count decides who won.
+  The same transaction keeps the stage's own tables in step. `StageAgreement` (test helper) checks
+  that after every transition: extend it when you add a stage table.
+- **Publish an event only when the change won.** That is what makes an event happen once on the
+  network. `TicketService` does this; do not publish from anywhere else.
+- **The row records are package-private to `storage`.** Anything that reads or writes them lives
+  there and hands out domain types (`Ticket`, `Profile`) with `Optional`, never `null`.
+- **Whatever a player typed is never parsed as MiniMessage.** Use `MessageContainer.value(...)`,
+  or `Component.text(...)`. Only the server owner's own templates (messages.yml, help-menu.yml)
+  are parsed.
+- **Messages:** add the line to `messages.yml`, then run `python3 tools/generate-message-keys.py`.
+  `MessageKeysTest` fails the build if the two disagree or a message does not parse.
+- **Permissions:** add the constant to `Permissions` and declare it in `paper-plugin.yml`.
+  `PermissionsDeclaredTest` fails the build otherwise.
+- **Migrations:** add the `V<n>__name.sql` file *and* its `MigrationStep` in
+  `TickersSchemaMigrator`. Add new tables to `AbstractDatabaseTest`'s truncate list.
+- **Server-only classes hold no rules.** `DialogRenderer`, the `*Dialogs` flows, `Handling`,
+  `TicketCommand` and `TickersPlugin` cannot run under a test. Put decisions in the builders,
+  `TicketReplies`, `StaffEffects` or the service, which can.
+- **Shading:** every bundled library is relocated in `buildSrc/…/tickers-shared-relocation`.
+  Gson, SLF4J and `net.kyori:option` are excluded in `paper/build.gradle.kts` because Paper
+  provides them. After adding a library, check `jar tf` shows nothing unrelocated.
+
+## Adding a ticket type
+
+1. A class implementing the sealed `TicketType`, added to its `permits` list and to `TicketTypes`.
+2. A migration for its details table.
+3. Its messages, including `<id>.already-open`.
+4. A `types.<id>` block in `settings.yml` for its cooldown.
+
+The compiler then points at every `switch` that must handle it.
+
+## Running two test servers
+
+Used for the checks in `docs/verification/`.
+
+```
+docker run -d --name tickers-db -e MARIADB_ROOT_PASSWORD=root -e MARIADB_DATABASE=tickers \
+  -e MARIADB_USER=tickers -e MARIADB_PASSWORD=tickers -p 33306:3306 mariadb:11.7
+docker run -d --name tickers-redis -p 36379:6379 redis:7.4
+./gradlew :paper:runServer        # first server, in paper/run
+```
+
+In `paper/run/plugins/Tickers/`, point `database.yml` at `mariadb://localhost:33306/tickers` and
+`network.yml` at `redis://localhost:36379`, and list both servers under `servers`. For the second
+server, copy `paper/run` to `paper/run-b`, change its `server-port` and its `server-id`, and start
+it with the same jar.
 
 ## Conventions
 
@@ -29,3 +96,8 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 - Public methods never return `null`: use `Optional`. MyBatis `…Entity` records are the one
   exception and stay package-private to `storage`.
 - Only UUIDs are stored. Names are looked up when shown (`NameResolver`).
+
+## Status
+
+- Piece 1 (core) is built. Live checks: `docs/verification/piece-1-core.md`.
+- In piece 1, `close` finishes a ticket with outcome `UNRATED`; piece 2 adds the rating step.
