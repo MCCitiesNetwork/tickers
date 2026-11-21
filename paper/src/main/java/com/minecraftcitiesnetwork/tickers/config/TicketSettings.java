@@ -22,9 +22,12 @@ public record TicketSettings(
         @Setting("time-zone") @Required @NotNull String timeZone,
         @Setting("reject-reasons") @Required @NotNull List<String> rejectReasons,
         @Setting("queue-page-size") int queuePageSize,
-        @Setting("credit-mode") @Nullable CreditMode creditMode
+        @Setting("credit-mode") @Nullable CreditMode creditMode,
+        @Setting("hold") @Nullable HoldSettings hold,
+        @Setting("away-debounce-seconds") long awayDebounceSeconds
 ) {
     private static final int DEFAULT_QUEUE_PAGE_SIZE = 8;
+    private static final long DEFAULT_AWAY_DEBOUNCE_SECONDS = 15;
     private static final TypeSettings NO_COOLDOWN = new TypeSettings(0);
 
     public TicketSettings {
@@ -33,6 +36,12 @@ public record TicketSettings(
         // an upgrade never breaks a server over a new key.
         if (creditMode == null) {
             creditMode = CreditMode.ALL_HANDLERS;
+        }
+        if (hold == null) {
+            hold = HoldSettings.DEFAULTS;
+        }
+        if (awayDebounceSeconds <= 0) {
+            awayDebounceSeconds = DEFAULT_AWAY_DEBOUNCE_SECONDS;
         }
         rejectReasons = List.copyOf(rejectReasons);
         if (queuePageSize <= 0) {
@@ -46,6 +55,12 @@ public record TicketSettings(
     @Override
     public @NotNull CreditMode creditMode() {
         return this.creditMode;
+    }
+
+    /** Never null: a missing section means the default grace period and notice interval. */
+    @Override
+    public @NotNull HoldSettings hold() {
+        return this.hold;
     }
 
     public @NotNull ZoneId zone() {

@@ -56,6 +56,21 @@ public record MariaSqlSession(@NotNull SqlSession session) implements SqlSession
     }
 
     @Override
+    public @NotNull TicketHoldMapper ticketHoldMapper() {
+        return this.session.getMapper(MariaTicketHoldMapper.class);
+    }
+
+    @Override
+    public @NotNull TicketSuspensionMapper ticketSuspensionMapper() {
+        return this.session.getMapper(MariaTicketSuspensionMapper.class);
+    }
+
+    @Override
+    public @NotNull StaffDutyMapper staffDutyMapper() {
+        return this.session.getMapper(MariaStaffDutyMapper.class);
+    }
+
+    @Override
     public void close() {
         this.session.close();
     }

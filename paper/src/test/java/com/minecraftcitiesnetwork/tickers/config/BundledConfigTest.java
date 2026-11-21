@@ -28,6 +28,30 @@ class BundledConfigTest {
         Assertions.assertEquals(4, settings.rejectReasons().size());
         Assertions.assertEquals(ZoneId.of("UTC"), settings.zone());
         Assertions.assertEquals(CreditMode.ALL_HANDLERS, settings.creditMode());
+        Assertions.assertEquals(600, settings.hold().graceSeconds());
+        Assertions.assertEquals(60, settings.hold().noticeSeconds());
+        Assertions.assertEquals(15, settings.awayDebounceSeconds());
+    }
+
+    @Test
+    void aSettingsFileFromBeforeHoldsExistedStillLoadsWithTheDefaults(@TempDir Path dataFolder) throws IOException {
+        Files.writeString(dataFolder.resolve("settings.yml"), """
+                types: {}
+                description:
+                  max-length: 1000
+                  max-lines: 8
+                new-ticket-sound: ""
+                time-zone: "UTC"
+                reject-reasons: []
+                """);
+        ConfigFiles files = new ConfigFiles(dataFolder, name -> getClass().getResourceAsStream("/" + name),
+                Logger.getLogger("test"));
+
+        TicketSettings settings = files.load("settings", TicketSettings.class);
+
+        Assertions.assertEquals(600, settings.hold().graceSeconds());
+        Assertions.assertEquals(60, settings.hold().noticeSeconds());
+        Assertions.assertEquals(15, settings.awayDebounceSeconds());
     }
 
     @Test

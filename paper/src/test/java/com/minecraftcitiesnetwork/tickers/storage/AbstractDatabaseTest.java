@@ -18,7 +18,8 @@ public abstract class AbstractDatabaseTest {
     private static final String ROOT_PASSWORD = "rootpass";
 
     /** Children first. Each piece adds its tables here. */
-    private static final List<String> TABLES = List.of("TicketHandler", "TicketResolution", "TicketReport",
+    private static final List<String> TABLES = List.of("TicketHold", "TicketSuspension", "StaffDuty", "TicketHandler", "TicketResolution",
+            "TicketReport",
             "TicketCredit", "StatsReset", "ShopBalance", "PointLedger", "Ticket", "Cooldown",
             "PlayerProfile");
 

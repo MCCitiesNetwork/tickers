@@ -29,6 +29,12 @@ public interface SqlSessionWrapper extends Closeable {
 
     @NotNull PointLedgerMapper pointLedgerMapper();
 
+    @NotNull TicketHoldMapper ticketHoldMapper();
+
+    @NotNull TicketSuspensionMapper ticketSuspensionMapper();
+
+    @NotNull StaffDutyMapper staffDutyMapper();
+
     @Override
     void close();
 }

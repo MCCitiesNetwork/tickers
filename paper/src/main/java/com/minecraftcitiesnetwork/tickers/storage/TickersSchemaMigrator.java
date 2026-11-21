@@ -10,7 +10,8 @@ public final class TickersSchemaMigrator extends SchemaMigrator {
     /** Adding a migration means adding the V*.sql file and a step here. The list is not discovered. */
     public static final List<MigrationStep> MIGRATIONS = List.of(
             new MigrationStep(1, "core", "V1__core.sql"),
-            new MigrationStep(2, "stats and shop", "V2__stats_and_shop.sql")
+            new MigrationStep(2, "stats and shop", "V2__stats_and_shop.sql"),
+            new MigrationStep(3, "resilience", "V3__resilience.sql")
     );
 
     @Override

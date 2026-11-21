@@ -45,3 +45,15 @@ queue-page-size: 8
 #   ALL_HANDLERS: everyone who worked on it (the lead, helpers and earlier leads).
 #   LEAD_ONLY: only the staff member leading it when it was closed.
 credit-mode: ALL_HANDLERS
+
+# When a ticket's owner or its handler disconnects from the network, the ticket goes on hold.
+#   grace-seconds: how long they have to come back before the ticket returns to the queue,
+#                  in its original place.
+#   notice-seconds: how often the other party is told how long is left.
+hold:
+  grace-seconds: 600
+  notice-seconds: 60
+
+# How long someone must be gone before they count as disconnected. Switching between servers
+# takes a few seconds, and must not put a ticket on hold.
+away-debounce-seconds: 15
