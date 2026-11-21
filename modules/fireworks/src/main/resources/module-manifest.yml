@@ -1,0 +1,5 @@
+module-name: fireworks
+entry-class: com.minecraftcitiesnetwork.tickers.fireworks.FireworksModule
+author: Technofied
+expected-plugin-class: com.minecraftcitiesnetwork.tickers.TickersPlugin
+reloadable: true

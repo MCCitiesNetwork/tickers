@@ -1,0 +1,17 @@
+# A firework for each staff member credited when a ticket is resolved. It is only shown to
+# players, never spawned on the server, so it cannot hurt anyone or knock them back.
+
+# Dye colour names (WHITE, LIME, RED, ...) or hex colours such as "#55ff55".
+colors: [LIME]
+fade-colors: [WHITE]
+
+# SMALL_BALL, LARGE_BALL, STAR, CREEPER or BURST.
+shape: CREEPER
+trail: true
+flicker: false
+
+# How long the rocket flies before it explodes, in ticks (20 = one second).
+flight-ticks: 20
+
+# Players within this many blocks see it.
+view-distance: 32
