@@ -168,6 +168,21 @@ help-text:
 # <version> <authors>
 about: '<prefix> <white>Tickers <gray>v<white><version></white> by <white><authors>'
 
+shop:
+  title: '<light_purple><b>Rewards Shop'
+  # <balance>
+  balance: '<gray>You have <white><balance></white> points.'
+  empty: '<gray>There is nothing to buy right now.'
+  # <name> <cost>
+  reward: '<name> <gray>· <white><cost></white> points'
+  # <name> <cost>
+  reward-unaffordable: '<name> <gray>· <red><cost></red> points'
+  confirm-title: '<light_purple><b>Buy this reward?'
+  # <name> <cost> <after>
+  confirm-body: '<name><newline><gray>Cost: <white><cost></white> points<newline><gray>Balance afterwards: <white><after></white> points'
+  buy: '<#ffd166><b>Buy'
+  cancel: '<gray>Cancel'
+
 points:
   # <points> <balance>
   earned: '<prefix> <green>+<points> points</green> <gray>(<white><balance></white> in total)'

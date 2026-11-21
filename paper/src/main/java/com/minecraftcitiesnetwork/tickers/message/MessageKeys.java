@@ -83,6 +83,15 @@ public final class MessageKeys {
     public static final String HELP_TEXT_PLAYER = "help-text.player";
     public static final String HELP_TEXT_STAFF = "help-text.staff";
     public static final String ABOUT = "about";
+    public static final String SHOP_TITLE = "shop.title";
+    public static final String SHOP_BALANCE = "shop.balance";
+    public static final String SHOP_EMPTY = "shop.empty";
+    public static final String SHOP_REWARD = "shop.reward";
+    public static final String SHOP_REWARD_UNAFFORDABLE = "shop.reward-unaffordable";
+    public static final String SHOP_CONFIRM_TITLE = "shop.confirm-title";
+    public static final String SHOP_CONFIRM_BODY = "shop.confirm-body";
+    public static final String SHOP_BUY = "shop.buy";
+    public static final String SHOP_CANCEL = "shop.cancel";
     public static final String POINTS_EARNED = "points.earned";
     public static final String RELOAD_DONE = "reload.done";
     public static final String RELOAD_FAILED = "reload.failed";
