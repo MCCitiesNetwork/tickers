@@ -157,13 +157,8 @@ public final class TicketReplies {
         lines.add(message(MessageKeys.STATS_HEADER));
         lines.add(count(MessageKeys.STATS_WAITING, stats.waiting()));
         lines.add(count(MessageKeys.STATS_IN_PROGRESS, stats.inProgress()));
-        lines.add(count(MessageKeys.STATS_AWAITING_FEEDBACK, stats.awaitingFeedback()));
         lines.add(count(MessageKeys.STATS_TODAY, stats.finishedToday()));
         lines.add(count(MessageKeys.STATS_ALL_TIME, stats.finishedAllTime()));
-        lines.add(stats.satisfactionPercent().isPresent()
-                ? message(MessageKeys.STATS_SATISFACTION,
-                        MessageContainer.value("percent", String.valueOf(stats.satisfactionPercent().getAsInt())))
-                : message(MessageKeys.STATS_SATISFACTION_NONE));
         return lines;
     }
 
@@ -236,7 +231,6 @@ public final class TicketReplies {
             case SUSPENDED -> MessageKeys.STAGE_SUSPENDED;
             case IN_PROGRESS -> MessageKeys.STAGE_IN_PROGRESS;
             case ON_HOLD -> MessageKeys.STAGE_ON_HOLD;
-            case AWAITING_FEEDBACK -> MessageKeys.STAGE_AWAITING_FEEDBACK;
             case FINISHED -> MessageKeys.STAGE_FINISHED;
         };
         return MessageContainer.markup("stage", this.messages.messageFor(key));

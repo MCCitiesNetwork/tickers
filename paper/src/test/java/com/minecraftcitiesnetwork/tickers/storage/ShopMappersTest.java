@@ -59,12 +59,12 @@ class ShopMappersTest extends AbstractDatabaseTest {
         UUID admin = UUID.randomUUID();
         try (SqlSessionWrapper session = database.openSession(true)) {
             long ticket = TestTickets.insertWaiting(session, UUID.randomUUID(), "help");
-            session.pointLedgerMapper().insert(staff, 1, "EARN_CLOSE", ticket, null, null, null, NOW);
+            session.pointLedgerMapper().insert(staff, 1, "EARN_RESOLVE", ticket, null, null, null, NOW);
             session.pointLedgerMapper().insert(staff, -3, "PURCHASE", null, "cookie", null, null, NOW.plusSeconds(60));
             session.pointLedgerMapper().insert(staff, 5, "ADJUST", null, null, admin, "bonus", NOW.plusSeconds(120));
 
             List<PointLedgerEntity> log = session.pointLedgerMapper().selectByStaff(staff, 0, 10);
-            Assertions.assertEquals(List.of("ADJUST", "PURCHASE", "EARN_CLOSE"), log.stream().map(PointLedgerEntity::kind).toList());
+            Assertions.assertEquals(List.of("ADJUST", "PURCHASE", "EARN_RESOLVE"), log.stream().map(PointLedgerEntity::kind).toList());
             Assertions.assertEquals("bonus", log.getFirst().note());
             Assertions.assertEquals(admin, log.getFirst().actorUuid());
             Assertions.assertEquals(ticket, log.getLast().ticketId());

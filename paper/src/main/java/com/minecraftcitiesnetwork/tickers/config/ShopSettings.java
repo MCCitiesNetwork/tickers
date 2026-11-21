@@ -11,18 +11,18 @@ import org.spongepowered.configurate.ConfigurationNode;
 /**
  * shop.yml. Its rewards are invented by the server owner, so the file is read by hand. Reloadable.
  *
- * @param enabled        when false, no points are earned and nothing about the shop is shown
- * @param pointsClose    points for each credited staff member when a ticket is closed as resolved
- * @param pointsThumbsUp further points for each of them when the owner gives a thumbs up
- * @param rewards        in the order the file lists them
+ * @param enabled       when false, no points are earned and nothing about the shop is shown
+ * @param pointsResolve points for each credited staff member when a ticket is closed as resolved
+ * @param pointsReject  points for the staff member who rejects a waiting ticket
+ * @param rewards       in the order the file lists them
  */
-public record ShopSettings(boolean enabled, long pointsClose, long pointsThumbsUp,
+public record ShopSettings(boolean enabled, long pointsResolve, long pointsReject,
                            @NotNull List<ShopReward> rewards) {
 
     public ShopSettings {
         rewards = List.copyOf(rewards);
-        pointsClose = Math.max(0, pointsClose);
-        pointsThumbsUp = Math.max(0, pointsThumbsUp);
+        pointsResolve = Math.max(0, pointsResolve);
+        pointsReject = Math.max(0, pointsReject);
     }
 
     public @NotNull Optional<ShopReward> reward(@NotNull String id) {
@@ -58,7 +58,7 @@ public record ShopSettings(boolean enabled, long pointsClose, long pointsThumbsU
             rewards.add(new ShopReward(id, name, node.node("tooltip").getString(""), cost,
                     Optional.ofNullable(permission).filter(value -> !value.isBlank()), commands));
         }
-        return new ShopSettings(root.node("enabled").getBoolean(), root.node("points", "close").getLong(),
-                root.node("points", "thumbs-up").getLong(), rewards);
+        return new ShopSettings(root.node("enabled").getBoolean(), root.node("points", "resolve").getLong(),
+                root.node("points", "reject").getLong(), rewards);
     }
 }

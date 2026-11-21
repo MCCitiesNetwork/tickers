@@ -28,7 +28,6 @@ class BundledConfigTest {
         Assertions.assertEquals(4, settings.rejectReasons().size());
         Assertions.assertEquals(ZoneId.of("UTC"), settings.zone());
         Assertions.assertEquals(CreditMode.ALL_HANDLERS, settings.creditMode());
-        Assertions.assertEquals(60, settings.review().reminderSeconds());
     }
 
     @Test

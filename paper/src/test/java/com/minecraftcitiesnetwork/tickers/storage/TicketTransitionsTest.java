@@ -231,17 +231,20 @@ class TicketTransitionsTest extends AbstractDatabaseTest {
     }
 
     @Test
-    void closingFinishesTheTicketAndDroppingOrClosingWithoutOneIsNotLeading() {
+    void closingFinishesTheTicketAsResolvedAndDroppingOrClosingWithoutOneIsNotLeading() {
         UUID staff = UUID.randomUUID();
         Assertions.assertInstanceOf(FinishResult.NotLeading.class, this.transitions.drop(staff));
-        Assertions.assertInstanceOf(FinishResult.NotLeading.class, this.transitions.closeUnrated(staff));
+        Assertions.assertInstanceOf(FinishResult.NotLeading.class, this.transitions.close(staff));
         long id = opened(openHelp(UUID.randomUUID(), 0)).id();
         this.transitions.claim(id, staff);
 
         FinishResult.Finished closed = Assertions.assertInstanceOf(FinishResult.Finished.class,
-                this.transitions.closeUnrated(staff));
+                this.transitions.close(staff));
 
         Assertions.assertEquals(TicketStage.FINISHED, closed.ticket().stage());
+        try (SqlSessionWrapper session = database.openSession(true)) {
+            Assertions.assertEquals("RESOLVED", session.ticketResolutionMapper().selectByTicket(id).orElseThrow().outcome());
+        }
         Assertions.assertEquals(1, this.repository.finishedAllTime());
         StageAgreement.assertConsistent(id);
     }

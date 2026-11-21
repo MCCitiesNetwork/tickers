@@ -36,11 +36,6 @@ public record MariaSqlSession(@NotNull SqlSession session) implements SqlSession
     }
 
     @Override
-    public @NotNull TicketFeedbackMapper ticketFeedbackMapper() {
-        return this.session.getMapper(MariaTicketFeedbackMapper.class);
-    }
-
-    @Override
     public @NotNull TicketCreditMapper ticketCreditMapper() {
         return this.session.getMapper(MariaTicketCreditMapper.class);
     }

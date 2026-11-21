@@ -7,12 +7,12 @@
 # no longer exist.
 enabled: true
 
-# Points each credited staff member earns per ticket. A thumbs down never takes points away.
+# Points staff earn for finishing tickets. Dropped, cancelled and removed tickets earn nothing.
 points:
-  # When the ticket is closed as resolved.
-  close: 1
-  # Extra, when the owner then gives a thumbs up.
-  thumbs-up: 2
+  # For each credited staff member, when a ticket is closed as resolved.
+  resolve: 1
+  # For the staff member who rejects a waiting ticket with a reason.
+  reject: 1
 
 # What staff can buy. Each reward runs its commands as the console when bought.
 # In a command, <player> is the buyer's name and <uuid> their UUID.

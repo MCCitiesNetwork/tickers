@@ -44,7 +44,6 @@ public final class MariaDatabase implements Closeable {
         configuration.addMapper(MariaTicketReportMapper.class);
         configuration.addMapper(MariaCooldownMapper.class);
         configuration.addMapper(MariaPlayerProfileMapper.class);
-        configuration.addMapper(MariaTicketFeedbackMapper.class);
         configuration.addMapper(MariaTicketCreditMapper.class);
         configuration.addMapper(MariaStatsResetMapper.class);
         configuration.addMapper(MariaShopBalanceMapper.class);

@@ -10,12 +10,12 @@ import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
 class ShopSettingsTest {
 
     @Test
-    void theBundledShopIsOnWithOnePointForAClosedTicketAndTwoForAThumbsUp() {
+    void theBundledShopIsOnWithOnePointForAResolvedTicketAndOneForARejectedOne() {
         ShopSettings shop = TestShops.shipped();
 
         Assertions.assertTrue(shop.enabled());
-        Assertions.assertEquals(1, shop.pointsClose());
-        Assertions.assertEquals(2, shop.pointsThumbsUp());
+        Assertions.assertEquals(1, shop.pointsResolve());
+        Assertions.assertEquals(1, shop.pointsReject());
         Assertions.assertEquals(List.of("cookie", "money"), shop.rewards().stream().map(ShopReward::id).toList());
         Assertions.assertEquals(3, shop.reward("cookie").orElseThrow().cost());
         Assertions.assertEquals(List.of("give <player> cookie 16"), shop.reward("cookie").orElseThrow().commands());
@@ -29,8 +29,8 @@ class ShopSettingsTest {
                 YamlConfigurationLoader.builder().source(() -> new java.io.BufferedReader(new java.io.StringReader("""
                         enabled: true
                         points:
-                          close: 1
-                          thumbs-up: 2
+                          resolve: 1
+                          reject: 1
                         rewards:
                           empty:
                             name: 'Nothing'
@@ -47,8 +47,8 @@ class ShopSettingsTest {
         Assertions.assertThrows(java.io.UncheckedIOException.class, () -> TestShops.read("""
                 enabled: true
                 points:
-                  close: 1
-                  thumbs-up: 2
+                  resolve: 1
+                  reject: 1
                 rewards:
                   free:
                     name: 'Free'
@@ -63,8 +63,8 @@ class ShopSettingsTest {
         ShopSettings shop = TestShops.read("""
                 enabled: false
                 points:
-                  close: 0
-                  thumbs-up: 5
+                  resolve: 0
+                  reject: 5
                 rewards:
                   vip:
                     name: '<gold>VIP'
@@ -75,7 +75,8 @@ class ShopSettingsTest {
                 """);
 
         Assertions.assertFalse(shop.enabled());
-        Assertions.assertEquals(0, shop.pointsClose());
+        Assertions.assertEquals(0, shop.pointsResolve());
+        Assertions.assertEquals(5, shop.pointsReject());
         Assertions.assertEquals(Optional.of("example.senior"), shop.rewards().getFirst().permission());
         Assertions.assertEquals(2, shop.rewards().getFirst().commands().size());
     }

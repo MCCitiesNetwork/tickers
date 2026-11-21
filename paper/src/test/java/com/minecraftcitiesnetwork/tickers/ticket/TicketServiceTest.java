@@ -21,7 +21,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
@@ -204,7 +203,7 @@ class TicketServiceTest extends AbstractDatabaseTest {
         Assertions.assertEquals(1, stats.waiting());
         Assertions.assertEquals(0, stats.finishedToday());
         Assertions.assertEquals(1, stats.finishedAllTime());
-        Assertions.assertEquals(OptionalInt.empty(), stats.satisfactionPercent());
+        Assertions.assertEquals(0, stats.inProgress());
     }
 
     @Test

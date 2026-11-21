@@ -25,7 +25,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
@@ -173,8 +172,8 @@ class TicketRepliesTest {
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATUS_IN_PROGRESS, MessageContainer.value("staff", "Mod")),
                 this.replies.status(new StatusResult.InProgress(ticket(TicketStage.IN_PROGRESS), this.staff), this.names));
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATUS_OTHER,
-                        MessageContainer.markup("stage", stage(MessageKeys.STAGE_AWAITING_FEEDBACK))),
-                this.replies.status(new StatusResult.Other(ticket(TicketStage.AWAITING_FEEDBACK)), this.names));
+                        MessageContainer.markup("stage", stage(MessageKeys.STAGE_ON_HOLD))),
+                this.replies.status(new StatusResult.Other(ticket(TicketStage.ON_HOLD)), this.names));
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATUS_STAFF_LEADING, MessageContainer.value("owner", "Steve")),
                 this.replies.status(new StatusResult.StaffLeading(ticket(TicketStage.IN_PROGRESS)), this.names));
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATUS_STAFF_IDLE),
@@ -182,14 +181,14 @@ class TicketRepliesTest {
     }
 
     @Test
-    void statsListEveryCountAndSayWhenThereAreNoRatings() {
-        List<Component> lines = this.replies.stats(new StatsResult(3, 2, 1, 5, 40, OptionalInt.empty()));
+    void statsListEveryCountAndNothingAboutRatings() {
+        List<Component> lines = this.replies.stats(new StatsResult(3, 2, 5, 40));
 
-        Assertions.assertEquals(7, lines.size());
-        Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATS_WAITING, MessageContainer.value("count", "3")), lines.get(1));
-        Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATS_SATISFACTION_NONE), lines.get(6));
-        Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATS_SATISFACTION, MessageContainer.value("percent", "88")),
-                this.replies.stats(new StatsResult(0, 0, 0, 0, 0, OptionalInt.of(88))).get(6));
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.STATS_HEADER),
+                this.messages.messageFor(MessageKeys.STATS_WAITING, MessageContainer.value("count", "3")),
+                this.messages.messageFor(MessageKeys.STATS_IN_PROGRESS, MessageContainer.value("count", "2")),
+                this.messages.messageFor(MessageKeys.STATS_TODAY, MessageContainer.value("count", "5")),
+                this.messages.messageFor(MessageKeys.STATS_ALL_TIME, MessageContainer.value("count", "40"))), lines);
     }
 
     @Test

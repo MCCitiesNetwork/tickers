@@ -21,8 +21,6 @@ public interface SqlSessionWrapper extends Closeable {
 
     @NotNull PlayerProfileMapper playerProfileMapper();
 
-    @NotNull TicketFeedbackMapper ticketFeedbackMapper();
-
     @NotNull TicketCreditMapper ticketCreditMapper();
 
     @NotNull StatsResetMapper statsResetMapper();

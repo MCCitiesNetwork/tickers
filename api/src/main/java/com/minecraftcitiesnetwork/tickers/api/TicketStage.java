@@ -11,9 +11,7 @@ public enum TicketStage {
     IN_PROGRESS,
     /** In progress, but the owner or the lead is away and the grace period is running. */
     ON_HOLD,
-    /** Closed by staff, waiting for the owner to rate it. */
-    AWAITING_FEEDBACK,
-    /** Over: rated, dismissed, cancelled, rejected, dropped or removed. */
+    /** Over: resolved, cancelled, rejected, dropped or removed. */
     FINISHED;
 
     public boolean isOpen() {

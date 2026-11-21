@@ -12,7 +12,6 @@ public final class MessageKeys {
     public static final String STAGE_SUSPENDED = "stage.suspended";
     public static final String STAGE_IN_PROGRESS = "stage.in-progress";
     public static final String STAGE_ON_HOLD = "stage.on-hold";
-    public static final String STAGE_AWAITING_FEEDBACK = "stage.awaiting-feedback";
     public static final String STAGE_FINISHED = "stage.finished";
     public static final String OPEN_CONFIRMED = "open.confirmed";
     public static final String OPEN_COOLDOWN = "open.cooldown";
@@ -46,11 +45,8 @@ public final class MessageKeys {
     public static final String STATS_HEADER = "stats.header";
     public static final String STATS_WAITING = "stats.waiting";
     public static final String STATS_IN_PROGRESS = "stats.in-progress";
-    public static final String STATS_AWAITING_FEEDBACK = "stats.awaiting-feedback";
     public static final String STATS_TODAY = "stats.today";
     public static final String STATS_ALL_TIME = "stats.all-time";
-    public static final String STATS_SATISFACTION = "stats.satisfaction";
-    public static final String STATS_SATISFACTION_NONE = "stats.satisfaction-none";
     public static final String LIST_HEADER = "list.header";
     public static final String LIST_ROW = "list.row";
     public static final String LIST_SUSPENDED_ROW = "list.suspended-row";

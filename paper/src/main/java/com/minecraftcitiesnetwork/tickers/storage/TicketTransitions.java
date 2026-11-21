@@ -38,7 +38,7 @@ public final class TicketTransitions {
 
     /** Stages in which someone is handling a ticket, so its owner may not take on others. */
     private static final Set<String> BEING_HANDLED = Set.of(TicketStage.IN_PROGRESS.name(),
-            TicketStage.ON_HOLD.name(), TicketStage.AWAITING_FEEDBACK.name());
+            TicketStage.ON_HOLD.name());
 
     private final MariaDatabase database;
     private final Clock clock;
@@ -174,9 +174,9 @@ public final class TicketTransitions {
         return finishLed(lead, List.of(TicketStage.IN_PROGRESS, TicketStage.ON_HOLD), TicketOutcome.DROPPED);
     }
 
-    /** Closes the ticket the staff member is leading as resolved, with no rating step. */
-    public @NotNull FinishResult closeUnrated(@NotNull UUID lead) {
-        return finishLed(lead, List.of(TicketStage.IN_PROGRESS), TicketOutcome.UNRATED);
+    /** Closes the ticket the staff member is leading as resolved. The owner is not asked to rate it. */
+    public @NotNull FinishResult close(@NotNull UUID lead) {
+        return finishLed(lead, List.of(TicketStage.IN_PROGRESS), TicketOutcome.RESOLVED);
     }
 
     private @NotNull FinishResult finishLed(@NotNull UUID lead, @NotNull List<TicketStage> expected,

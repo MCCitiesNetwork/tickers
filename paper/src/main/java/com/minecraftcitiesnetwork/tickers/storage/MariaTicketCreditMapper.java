@@ -8,19 +8,18 @@ import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.annotations.Update;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 public interface MariaTicketCreditMapper extends TicketCreditMapper {
 
     @Override
     @Insert("""
-            INSERT INTO TicketCredit (ticketId, staffUuid, role)
-            VALUES (#{ticketId}, #{staffUuid}, #{role})
+            INSERT INTO TicketCredit (ticketId, staffUuid, role, kind, creditedTime)
+            VALUES (#{ticketId}, #{staffUuid}, #{role}, #{kind}, #{creditedTime})
             """)
     void insert(@Param("ticketId") long ticketId, @Param("staffUuid") @NotNull UUID staffUuid,
-                @Param("role") @NotNull String role);
+                @Param("role") @NotNull String role, @Param("kind") @NotNull String kind,
+                @Param("creditedTime") @NotNull Instant creditedTime);
 
     @Override
     @Select("""
@@ -32,43 +31,32 @@ public interface MariaTicketCreditMapper extends TicketCreditMapper {
     @NotNull List<UUID> selectStaff(@Param("ticketId") long ticketId);
 
     @Override
-    @Update("""
-            UPDATE TicketCredit
-            SET rating = #{rating},
-                ratedTime = #{ratedTime}
-            WHERE ticketId = #{ticketId}
-            """)
-    int rate(@Param("ticketId") long ticketId, @Param("rating") @Nullable String rating,
-             @Param("ratedTime") @NotNull Instant ratedTime);
-
-    @Override
     @Select("""
             SELECT COUNT(*)
             FROM TicketCredit c
             LEFT JOIN StatsReset r ON r.staffUuid = c.staffUuid
             WHERE c.staffUuid = #{staffUuid}
-            AND c.rating = #{rating}
-            AND (r.resetTime IS NULL OR c.ratedTime > r.resetTime)
+            AND c.kind = #{kind}
+            AND (r.resetTime IS NULL OR c.creditedTime > r.resetTime)
             """)
-    int countRated(@Param("staffUuid") @NotNull UUID staffUuid, @Param("rating") @NotNull String rating);
+    int countKind(@Param("staffUuid") @NotNull UUID staffUuid, @Param("kind") @NotNull String kind);
 
     @Override
     @Select("""
             SELECT c.staffUuid AS staffUuid,
-                   SUM(c.rating = 'UP') AS up,
-                   SUM(c.rating = 'DOWN') AS down
+                   SUM(c.kind = 'RESOLVED') AS resolved,
+                   SUM(c.kind = 'REJECTED') AS rejected
             FROM TicketCredit c
             LEFT JOIN StatsReset r ON r.staffUuid = c.staffUuid
-            WHERE c.rating IS NOT NULL
-            AND (r.resetTime IS NULL OR c.ratedTime > r.resetTime)
+            WHERE r.resetTime IS NULL OR c.creditedTime > r.resetTime
             GROUP BY c.staffUuid
-            ORDER BY up DESC, SUM(c.rating = 'UP') / COUNT(*) DESC, c.staffUuid
+            ORDER BY COUNT(*) DESC, resolved DESC, c.staffUuid
             LIMIT #{limit}
             """)
     @ConstructorArgs({
             @Arg(column = "staffUuid", javaType = UUID.class),
-            @Arg(column = "up", javaType = int.class),
-            @Arg(column = "down", javaType = int.class)
+            @Arg(column = "resolved", javaType = int.class),
+            @Arg(column = "rejected", javaType = int.class)
     })
     @NotNull List<StaffCountsEntity> leaderboard(@Param("limit") int limit);
 }

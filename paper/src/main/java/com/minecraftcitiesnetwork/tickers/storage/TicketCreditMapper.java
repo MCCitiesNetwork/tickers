@@ -4,26 +4,20 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
-/** Vendor-neutral contract for the TicketCredit table: who is credited with each closed ticket. */
+/** Vendor-neutral contract for the TicketCredit table: who is credited with each finished ticket. */
 public interface TicketCreditMapper {
 
-    void insert(long ticketId, @NotNull UUID staffUuid, @NotNull String role);
+    /** @param kind RESOLVED or REJECTED */
+    void insert(long ticketId, @NotNull UUID staffUuid, @NotNull String role, @NotNull String kind,
+                @NotNull Instant creditedTime);
 
     /** The staff credited with a ticket. */
     @NotNull List<UUID> selectStaff(long ticketId);
 
-    /**
-     * Records the owner's answer on every credit row of the ticket.
-     *
-     * @param rating UP, DOWN, or null when the owner gave no rating
-     */
-    int rate(long ticketId, @Nullable String rating, @NotNull Instant ratedTime);
+    /** How many of a staff member's credits are of this kind, counting only those since their last reset. */
+    int countKind(@NotNull UUID staffUuid, @NotNull String kind);
 
-    /** How many of a staff member's credits carry this rating, counting only those since their last reset. */
-    int countRated(@NotNull UUID staffUuid, @NotNull String rating);
-
-    /** Staff with at least one rating since their reset: most thumbs up first, then the better satisfaction. */
+    /** Staff with at least one credit since their reset: the highest total first, then the most resolved. */
     @NotNull List<StaffCountsEntity> leaderboard(int limit);
 }

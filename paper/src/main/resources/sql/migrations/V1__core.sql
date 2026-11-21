@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS Ticket (
     originServer VARCHAR(64) NOT NULL,
     openedTime DATETIME NOT NULL,
     limitKey VARCHAR(255) NULL,                   -- from TicketType.limitKey(); NULL = this ticket has no limit
-    stage VARCHAR(24) NOT NULL,                   -- WAITING | SUSPENDED | IN_PROGRESS | ON_HOLD | AWAITING_FEEDBACK | FINISHED
+    stage VARCHAR(24) NOT NULL,                   -- WAITING | SUSPENDED | IN_PROGRESS | ON_HOLD | FINISHED
     activeLimitKey VARCHAR(255) AS (IF(stage <> 'FINISHED', limitKey, NULL)) PERSISTENT,
     UNIQUE KEY idx_ticket_active_limit (activeLimitKey)
 );
@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_ticket_handler_staff ON TicketHandler (staffUuid,
 
 CREATE TABLE IF NOT EXISTS TicketResolution (
     ticketId BIGINT NOT NULL PRIMARY KEY,
-    outcome VARCHAR(24) NOT NULL,                 -- RATED_UP | RATED_DOWN | UNRATED | CANCELLED | REJECTED | DROPPED | REMOVED
+    outcome VARCHAR(24) NOT NULL,                 -- RESOLVED | CANCELLED | REJECTED | DROPPED | REMOVED
     finishedTime DATETIME NOT NULL,
     finishedByUuid UUID NULL,                     -- NULL = console or the system
     rejectReason TEXT NULL,                       -- set exactly when outcome = 'REJECTED'

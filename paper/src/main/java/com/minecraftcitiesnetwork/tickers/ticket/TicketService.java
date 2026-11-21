@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -134,9 +133,7 @@ public final class TicketService {
                     .atStartOfDay(this.settings.get().zone()).toInstant();
             return new StatsResult(this.repository.countIn(TicketStage.WAITING),
                     this.repository.countIn(TicketStage.IN_PROGRESS) + this.repository.countIn(TicketStage.ON_HOLD),
-                    this.repository.countIn(TicketStage.AWAITING_FEEDBACK),
-                    this.repository.finishedSince(startOfToday), this.repository.finishedAllTime(),
-                    OptionalInt.empty());
+                    this.repository.finishedSince(startOfToday), this.repository.finishedAllTime());
         });
     }
 
@@ -266,7 +263,7 @@ public final class TicketService {
 
     public @NotNull CompletableFuture<FinishResult> close(@NotNull UUID lead, @NotNull String leadName) {
         return async("close a ticket", () -> {
-            FinishResult result = this.transitions.closeUnrated(lead);
+            FinishResult result = this.transitions.close(lead);
             if (result instanceof FinishResult.Finished finished) {
                 publish(TicketEventType.CLOSED, finished.ticket(), Optional.of(lead), Optional.of(leadName), Map.of());
             }

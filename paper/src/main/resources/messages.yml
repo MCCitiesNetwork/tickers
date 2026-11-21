@@ -27,7 +27,6 @@ stage:
   suspended: 'suspended'
   in-progress: 'being handled'
   on-hold: 'on hold'
-  awaiting-feedback: 'waiting for your feedback'
   finished: 'finished'
 
 open:
@@ -96,14 +95,9 @@ stats:
   # <count>
   in-progress: '<gray>Being handled: <white><count>'
   # <count>
-  awaiting-feedback: '<gray>Waiting for feedback: <white><count>'
-  # <count>
   today: '<gray>Finished today: <white><count>'
   # <count>
   all-time: '<gray>Finished all-time: <white><count>'
-  # <percent>
-  satisfaction: '<gray>Satisfaction: <white><percent>%'
-  satisfaction-none: '<gray>Satisfaction: <white>no ratings yet'
 
 list:
   # <page> <pages>
