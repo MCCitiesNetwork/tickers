@@ -122,6 +122,20 @@ class StatsServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void oneFinishedTicketIsFoundByItsIdAndAnOpenOneIsNot() {
+        UUID staff = UUID.randomUUID();
+        long resolved = resolve(staff);
+        long stillOpen = open();
+
+        HistoryEntry entry = this.stats.entry(resolved).join().orElseThrow();
+
+        Assertions.assertEquals(TicketOutcome.RESOLVED, entry.outcome());
+        Assertions.assertEquals(List.of(staff), entry.handlers());
+        Assertions.assertTrue(this.stats.entry(stillOpen).join().isEmpty());
+        Assertions.assertTrue(this.stats.entry(404).join().isEmpty());
+    }
+
+    @Test
     void anEmptyHistoryIsOneEmptyPage() {
         HistoryPage page = this.stats.history(5).join();
 

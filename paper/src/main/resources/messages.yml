@@ -163,7 +163,7 @@ reject:
 
 help-text:
   player: '<prefix> <white><b>Support</b></white><newline><yellow>/ticket</yellow> <gray>open the help menu<newline><yellow>/ticket report</yellow> <gray>report a player<newline><yellow>/ticket status</yellow> <gray>check your ticket<newline><yellow>/ticket cancel</yellow> <gray>cancel your waiting ticket<newline><yellow>/ticket stats</yellow> <gray>see ticket statistics'
-  staff: '<white><b>Staff</b></white><newline><yellow>/ticket list</yellow> <gray>view the queue<newline><yellow>/ticket next</yellow> <gray>take the next ticket<newline><yellow>/ticket select \<player></yellow> <gray>take a player''s ticket<newline><yellow>/ticket info · tp · fly</yellow> <gray>work on your ticket<newline><yellow>/ticket close · drop</yellow> <gray>finish your ticket<newline><yellow>/ticket reject \<player></yellow> <gray>turn down a waiting ticket'
+  staff: '<white><b>Staff</b></white><newline><yellow>/ticket list</yellow> <gray>view the queue<newline><yellow>/ticket next</yellow> <gray>take the next ticket<newline><yellow>/ticket select \<player></yellow> <gray>take a player''s ticket<newline><yellow>/ticket info · tp · fly</yellow> <gray>work on your ticket<newline><yellow>/ticket close · drop</yellow> <gray>finish your ticket<newline><yellow>/ticket reject \<player></yellow> <gray>turn down a waiting ticket<newline><yellow>/ticket stats [name] · top · history</yellow> <gray>see who finished what'
 
 # <version> <authors>
 about: '<prefix> <white>Tickers <gray>v<white><version></white> by <white><authors>'
@@ -183,9 +183,86 @@ shop:
   buy: '<#ffd166><b>Buy'
   cancel: '<gray>Cancel'
 
+staff-stats:
+  # <staff>
+  header: '<prefix> <white><b>Staff stats</b> <gray>for <gold><staff>'
+  # <count>
+  resolved: '<gray>Resolved: <white><count>'
+  # <count>
+  rejected: '<gray>Rejected: <white><count>'
+  # <count>
+  total: '<gray>Total: <white><count>'
+
+top:
+  header: '<prefix> <white><b>Top staff'
+  # <rank> <staff> <total> <resolved> <rejected>
+  row: '<white>#<rank></white> <gold><staff></gold> <gray>· <white><total></white> finished <gray>(<white><resolved></white> resolved, <white><rejected></white> rejected)'
+  empty: '<prefix> <gray>Nobody has finished a ticket yet.'
+
+history:
+  # <page> <pages>
+  header: '<prefix> <white><b>History</b></white> <gray>page <white><page></white> of <white><pages>'
+  # <id> <time> <owner> <category> <outcome> <staff>
+  row: '<white>#<id></white> <gray><time></gray> <gold><owner></gold> <gray>· <category> <gray>· <outcome> <gray>by <white><staff>'
+  # Shown as <staff> when the console or the system finished the ticket.
+  by-nobody: 'the console'
+  empty: '<prefix> <gray>No tickets have been finished yet.'
+  # <outcome> <staff> <time>
+  detail-ended: '<gray>Ended: <outcome> <gray>by <white><staff></white> on <white><time>'
+  # <staff>
+  detail-handlers: '<gray>Handled by: <white><staff>'
+  # <reason>
+  detail-reason: '<gray>Reason: <white><reason>'
+
+# One per way a ticket can end, used wherever a message has <outcome>.
+outcome:
+  resolved: '<green>resolved'
+  cancelled: '<gray>cancelled'
+  rejected: '<red>rejected'
+  dropped: '<yellow>dropped'
+  removed: '<gray>removed'
+
+reset:
+  confirm-title: '<light_purple><b>Reset stats?'
+  # <staff>
+  confirm-body: '<gray>This sets <gold><staff></gold>''s resolved and rejected counts back to zero.<newline>The ticket history and their shop points are kept.'
+  confirm: '<red><b>Reset'
+  # <staff>
+  confirm-needed: '<prefix> <red>To reset, add <yellow>confirm</yellow>: <yellow>/ticket reset <staff> confirm</yellow>'
+  # <staff>
+  done: '<prefix> <green>Reset <gold><staff></gold>''s stats.'
+
 points:
   # <points> <balance>
   earned: '<prefix> <green>+<points> points</green> <gray>(<white><balance></white> in total)'
+  # <balance>
+  balance: '<prefix> <gray>You have <white><balance></white> points.'
+  # <staff> <balance>
+  balance-other: '<prefix> <gold><staff></gold> <gray>has <white><balance></white> points.'
+  # <name> <balance>
+  bought: '<prefix> <green>You bought</green> <name><green>.</green> <gray>(<white><balance></white> points left)'
+  # <needed>
+  not-enough: '<prefix> <red>You need <white><needed></white> more points.'
+  shop-closed: '<prefix> <red>The shop is closed.'
+  no-such-reward: '<prefix> <red>That reward is no longer available.'
+  # <staff> <balance>
+  adjusted: '<prefix> <gold><staff></gold> <green>now has <white><balance></white> points.'
+  # <staff> <balance>
+  would-go-negative: '<prefix> <gold><staff></gold> <red>only has <white><balance></white> points.'
+  # <staff>
+  log-header: '<prefix> <white><b>Points log</b> <gray>for <gold><staff>'
+  # <time> <delta> <ticket>
+  log-earn-resolve: '<gray><time> <green>+<delta></green> <gray>resolved ticket <white>#<ticket>'
+  # <time> <delta> <ticket>
+  log-earn-reject: '<gray><time> <green>+<delta></green> <gray>rejected ticket <white>#<ticket>'
+  # <time> <delta> <reward>
+  log-purchase: '<gray><time> <red><delta></red> <gray>bought <white><reward>'
+  # <time> <delta> <actor> <note>
+  log-adjust: '<gray><time> <yellow><delta></yellow> <gray>by <gold><actor></gold><gray>: <white><note>'
+  log-empty: '<prefix> <gray>Nothing yet.'
+  purchases-header: '<prefix> <white><b>Purchases'
+  # <time> <staff> <reward> <cost>
+  purchase-row: '<gray><time> <gold><staff></gold> <gray>bought <white><reward></white> for <white><cost></white> points'
 
 reload:
   done: '<prefix> <green>Settings and messages reloaded.'

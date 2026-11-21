@@ -36,6 +36,10 @@ class PermissionsDeclaredTest {
         Assertions.assertEquals("true", declared.node(Permissions.OPEN).node("default").getString());
         Assertions.assertEquals("op", declared.node(Permissions.STAFF).node("default").getString());
         Assertions.assertEquals("op", declared.node(Permissions.REJECT).node("default").getString());
+        Assertions.assertEquals("op", declared.node(Permissions.STATS_OTHERS).node("default").getString());
+        Assertions.assertEquals("op", declared.node(Permissions.POINTS_ADJUST).node("default").getString());
+        Assertions.assertTrue(declared.node(Permissions.STAFF_ALL).node("children").node(Permissions.SHOP).getBoolean());
+        Assertions.assertTrue(declared.node(Permissions.STAFF_ALL).node("children").node(Permissions.RESET).getBoolean());
         Assertions.assertTrue(declared.node(Permissions.STAFF_ALL).node("children").node(Permissions.STAFF).getBoolean());
         Assertions.assertTrue(declared.node(Permissions.PLAYER_ALL).node("children").node(Permissions.OPEN).getBoolean());
     }

@@ -3,10 +3,16 @@ package com.minecraftcitiesnetwork.tickers.command;
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuDialogs;
+import com.minecraftcitiesnetwork.tickers.dialog.HistoryDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.QueueDialogs;
+import com.minecraftcitiesnetwork.tickers.dialog.ShopDialogs;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
+import com.minecraftcitiesnetwork.tickers.shop.LedgerLine;
+import com.minecraftcitiesnetwork.tickers.shop.PointsService;
+import com.minecraftcitiesnetwork.tickers.stats.StaffStats;
+import com.minecraftcitiesnetwork.tickers.stats.StatsService;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
 import com.minecraftcitiesnetwork.tickers.ticket.NextResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SelectResult;
@@ -17,10 +23,12 @@ import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +37,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -53,6 +63,9 @@ public final class TicketCommand {
     private static final String CATEGORY = "category";
     private static final String PLAYER = "player";
     private static final String REASON = "reason";
+    private static final String COUNT = "count";
+    private static final int DEFAULT_TOP = 10;
+    private static final int MAX_TOP = 50;
     private static final String CONSOLE_NAME = "Console";
 
     private TicketCommand() {
@@ -69,7 +82,10 @@ public final class TicketCommand {
                                @NotNull TicketReplies replies, @NotNull HelpMenuDialogs menus,
                                @NotNull QueueDialogs queues, @NotNull Handling handling, @NotNull NameResolver names,
                                @NotNull Supplier<CompletableFuture<Boolean>> reload, @NotNull String version,
-                               @NotNull String authors, @NotNull Executor mainThread) {
+                               @NotNull String authors, @NotNull Executor mainThread,
+                               @NotNull StatsService stats, @NotNull PointsService points,
+                               @NotNull StatsReplies statsReplies, @NotNull ShopDialogs shopDialogs,
+                               @NotNull HistoryDialogs historyDialogs, @NotNull BooleanSupplier shopEnabled) {
     }
 
     public static @NotNull LiteralCommandNode<CommandSourceStack> create(@NotNull Dependencies deps) {
@@ -85,8 +101,60 @@ public final class TicketCommand {
                 .then(Commands.literal("status").requires(has(Permissions.STATUS))
                         .executes(context -> player(deps, context, player -> status(deps, player))))
                 .then(Commands.literal("stats").requires(has(Permissions.STATS))
-                        .executes(context -> lines(deps, sender(context),
-                                deps.service().stats().thenApply(deps.replies()::stats))))
+                        .executes(context -> stats(deps, sender(context)))
+                        .then(Commands.argument(PLAYER, StringArgumentType.word()).requires(has(Permissions.STATS_OTHERS))
+                                .executes(context -> named(deps, context, (target, name) -> lines(deps, sender(context),
+                                        deps.stats().staffStats(target).thenApply(stats ->
+                                                deps.statsReplies().staffStats(stats, Map.of(target, Optional.of(name)))))))))
+                .then(Commands.literal("top").requires(has(Permissions.TOP))
+                        .executes(context -> top(deps, sender(context), DEFAULT_TOP))
+                        .then(Commands.argument(COUNT, IntegerArgumentType.integer(1, MAX_TOP))
+                                .executes(context -> top(deps, sender(context),
+                                        IntegerArgumentType.getInteger(context, COUNT)))))
+                .then(Commands.literal("history").requires(has(Permissions.HISTORY))
+                        .executes(context -> history(deps, sender(context), 1))
+                        .then(Commands.argument(PAGE, IntegerArgumentType.integer(1))
+                                .executes(context -> history(deps, sender(context),
+                                        IntegerArgumentType.getInteger(context, PAGE)))))
+                .then(Commands.literal("reset").requires(has(Permissions.RESET))
+                        .then(Commands.argument(PLAYER, StringArgumentType.word())
+                                .executes(context -> named(deps, context, (target, name) -> {
+                                    if (sender(context) instanceof Player player) {
+                                        deps.historyDialogs().confirmReset(player, target, name);
+                                    } else {
+                                        // The console has no dialog to confirm in.
+                                        sender(context).sendMessage(deps.statsReplies().resetConfirmNeeded(name));
+                                    }
+                                }))
+                                .then(Commands.literal("confirm")
+                                        .executes(context -> named(deps, context, (target, name) -> reply(deps,
+                                                sender(context), deps.stats().reset(target, senderId(context))
+                                                        .thenApply(done -> deps.statsReplies().resetDone(name))))))))
+                .then(Commands.literal("shop").requires(shop(deps, Permissions.SHOP))
+                        .executes(context -> player(deps, context, deps.shopDialogs()::open)))
+                .then(Commands.literal("points").requires(shop(deps, Permissions.POINTS))
+                        .executes(context -> player(deps, context, player -> reply(deps, player,
+                                deps.points().balance(player.getUniqueId()).thenApply(deps.statsReplies()::balance))))
+                        .then(Commands.literal("log").requires(has(Permissions.POINTS_LOG))
+                                .executes(context -> player(deps, context, player -> pointsLog(deps, player,
+                                        player.getUniqueId(), player.getName())))
+                                .then(Commands.argument(PLAYER, StringArgumentType.word())
+                                        .executes(context -> named(deps, context, (target, name) ->
+                                                pointsLog(deps, sender(context), target, name)))))
+                        .then(Commands.literal("purchases").requires(has(Permissions.POINTS_LOG))
+                                .executes(context -> lines(deps, sender(context), deps.points().purchases(1)
+                                        .thenCompose(purchases -> deps.names().namesOf(purchases.stream()
+                                                        .map(LedgerLine::staff).toList())
+                                                .thenApply(names -> deps.statsReplies().purchases(purchases, names))))))
+                        .then(Commands.literal("add").requires(has(Permissions.POINTS_ADJUST))
+                                .then(adjustArguments(deps, 1)))
+                        .then(Commands.literal("remove").requires(has(Permissions.POINTS_ADJUST))
+                                .then(adjustArguments(deps, -1)))
+                        .then(Commands.argument(PLAYER, StringArgumentType.word())
+                                .requires(has(Permissions.POINTS_OTHERS))
+                                .executes(context -> named(deps, context, (target, name) -> reply(deps,
+                                        sender(context), deps.points().balance(target)
+                                                .thenApply(balance -> deps.statsReplies().balanceOf(name, balance)))))))
                 .then(Commands.literal("list").requires(has(Permissions.LIST))
                         .executes(context -> list(deps, context, 1, Optional.empty()))
                         .then(Commands.argument(PAGE, IntegerArgumentType.integer(1))
@@ -133,6 +201,93 @@ public final class TicketCommand {
                         .executes(context -> reply(deps, sender(context), deps.reload().get().thenApply(loaded ->
                                 deps.replies().message(loaded ? MessageKeys.RELOAD_DONE : MessageKeys.RELOAD_FAILED)))))
                 .build();
+    }
+
+    /** /ticket stats: the network-wide counts, and the sender's own numbers when they are staff. */
+    private static int stats(@NotNull Dependencies deps, @NotNull CommandSender sender) {
+        CompletableFuture<List<Component>> lines = deps.service().stats().thenApply(deps.replies()::stats);
+        if (sender instanceof Player player && player.hasPermission(Permissions.STAFF)) {
+            UUID staff = player.getUniqueId();
+            String name = player.getName();
+            lines = lines.thenCombine(deps.stats().staffStats(staff), (network, own) -> {
+                List<Component> all = new ArrayList<>(network);
+                all.addAll(deps.statsReplies().staffStats(own, Map.of(staff, Optional.of(name))));
+                return all;
+            });
+        }
+        return lines(deps, sender, lines);
+    }
+
+    private static int top(@NotNull Dependencies deps, @NotNull CommandSender sender, int count) {
+        return lines(deps, sender, deps.stats().leaderboard(count).thenCompose(board -> deps.names()
+                .namesOf(board.stream().map(StaffStats::staff).toList())
+                .thenApply(names -> deps.statsReplies().top(board, names))));
+    }
+
+    private static int history(@NotNull Dependencies deps, @NotNull CommandSender sender, int page) {
+        if (sender instanceof Player player) {
+            deps.historyDialogs().open(player, page);
+            return Command.SINGLE_SUCCESS;
+        }
+        // The console has no dialogs, so it gets the same history as chat lines.
+        return lines(deps, sender, deps.stats().history(page).thenCompose(history -> {
+            Set<UUID> involved = new HashSet<>();
+            history.entries().forEach(entry -> {
+                involved.add(entry.ticket().owner());
+                entry.finishedBy().ifPresent(involved::add);
+            });
+            return deps.names().namesOf(involved).thenApply(names -> deps.statsReplies().history(history, names));
+        }));
+    }
+
+    private static void pointsLog(@NotNull Dependencies deps, @NotNull CommandSender sender, @NotNull UUID staff,
+                                  @NotNull String staffName) {
+        lines(deps, sender, deps.points().log(staff, 1).thenCompose(log -> deps.names()
+                .namesOf(log.stream().flatMap(line -> line.actor().stream()).toList())
+                .thenApply(names -> deps.statsReplies().log(log, staffName, names))));
+    }
+
+    /** The arguments of /ticket points add and remove: a staff member, an amount and a reason. */
+    private static @NotNull RequiredArgumentBuilder<CommandSourceStack, String> adjustArguments(
+            @NotNull Dependencies deps, int sign) {
+        return Commands.argument(PLAYER, StringArgumentType.word())
+                .then(Commands.argument(COUNT, IntegerArgumentType.integer(1))
+                        .then(Commands.argument(REASON, StringArgumentType.greedyString())
+                                .executes(context -> named(deps, context, (target, name) -> reply(deps,
+                                        sender(context), deps.points().adjust(target,
+                                                        (long) sign * IntegerArgumentType.getInteger(context, COUNT),
+                                                        senderId(context),
+                                                        StringArgumentType.getString(context, REASON).trim())
+                                                .thenApply(result -> deps.statsReplies().adjust(result, name)))))));
+    }
+
+    /**
+     * Resolves the PLAYER argument to a player who has joined, then runs the action on the main
+     * thread with their UUID and their name as typed. An unknown name gets the usual message.
+     */
+    private static int named(@NotNull Dependencies deps, @NotNull CommandContext<CommandSourceStack> context,
+                             @NotNull BiConsumer<UUID, String> action) {
+        CommandSender sender = sender(context);
+        String name = StringArgumentType.getString(context, PLAYER);
+        deps.names().uuidOf(name).thenAcceptAsync(target -> {
+            if (target.isEmpty()) {
+                sender.sendMessage(deps.replies().message(MessageKeys.COMMON_UNKNOWN_PLAYER,
+                        MessageContainer.value("name", name)));
+            } else {
+                action.accept(target.get(), name);
+            }
+        }, deps.mainThread()).exceptionally(thrown -> failed(deps, sender));
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /** The sender as a player's UUID; empty for the console. */
+    private static @NotNull Optional<UUID> senderId(@NotNull CommandContext<CommandSourceStack> context) {
+        return sender(context) instanceof Player player ? Optional.of(player.getUniqueId()) : Optional.empty();
+    }
+
+    /** A shop command exists only while the shop is on, and then only for those with the permission. */
+    private static @NotNull Predicate<CommandSourceStack> shop(@NotNull Dependencies deps, @NotNull String permission) {
+        return source -> deps.shopEnabled().getAsBoolean() && source.getSender().hasPermission(permission);
     }
 
     private static int root(@NotNull Dependencies deps, @NotNull CommandContext<CommandSourceStack> context) {

@@ -25,6 +25,17 @@ public final class Permissions {
     public static final String REJECT = "tickers.command.reject";
     public static final String RELOAD = "tickers.command.reload";
 
+    /** Seeing another staff member's stats with /ticket stats <name>. */
+    public static final String STATS_OTHERS = "tickers.command.stats.others";
+    public static final String TOP = "tickers.command.top";
+    public static final String HISTORY = "tickers.command.history";
+    public static final String RESET = "tickers.command.reset";
+    public static final String SHOP = "tickers.command.shop";
+    public static final String POINTS = "tickers.command.points";
+    public static final String POINTS_OTHERS = "tickers.command.points.others";
+    public static final String POINTS_LOG = "tickers.command.points.log";
+    public static final String POINTS_ADJUST = "tickers.command.points.adjust";
+
     /** Every player action. */
     public static final String PLAYER_ALL = "tickers.player.*";
     /** Every staff action, and being staff. */

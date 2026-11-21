@@ -3,6 +3,7 @@ package com.minecraftcitiesnetwork.tickers;
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.ModuleLifecycleManager;
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.ModuleLoader;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
+import com.minecraftcitiesnetwork.tickers.command.StatsReplies;
 import com.minecraftcitiesnetwork.tickers.command.TicketCommand;
 import com.minecraftcitiesnetwork.tickers.command.TicketReplies;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
@@ -14,9 +15,12 @@ import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.dialog.DialogRenderer;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuDialogs;
+import com.minecraftcitiesnetwork.tickers.dialog.HistoryDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.QueueDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.QueuePageBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.RejectBuilder;
+import com.minecraftcitiesnetwork.tickers.dialog.ShopBuilder;
+import com.minecraftcitiesnetwork.tickers.dialog.ShopDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.TicketFormBuilder;
 import com.minecraftcitiesnetwork.tickers.message.Messages;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
@@ -31,8 +35,12 @@ import com.minecraftcitiesnetwork.tickers.player.Handling;
 import com.minecraftcitiesnetwork.tickers.player.PresenceHeartbeat;
 import com.minecraftcitiesnetwork.tickers.player.ProfileListener;
 import com.minecraftcitiesnetwork.tickers.player.StaffEffects;
+import com.minecraftcitiesnetwork.tickers.shop.PointsService;
+import com.minecraftcitiesnetwork.tickers.stats.StatsService;
 import com.minecraftcitiesnetwork.tickers.storage.MariaDatabase;
+import com.minecraftcitiesnetwork.tickers.storage.PointsStore;
 import com.minecraftcitiesnetwork.tickers.storage.ProfileStore;
+import com.minecraftcitiesnetwork.tickers.storage.StatsStore;
 import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
 import com.minecraftcitiesnetwork.tickers.storage.TicketTransitions;
 import com.minecraftcitiesnetwork.tickers.ticket.DescriptionRules;
@@ -157,6 +165,16 @@ public final class TickersPlugin extends JavaPlugin {
                 new PresenceHeartbeat(redisPresence, () -> localPresence(network.serverId()), dbExec),
                 HEARTBEAT_TICKS, HEARTBEAT_TICKS);
 
+        StatsService statsService = new StatsService(new StatsStore(mariaDatabase), this.settings, clock, dbExec,
+                getLogger());
+        PointsService pointsService = new PointsService(new PointsStore(mariaDatabase), this.shop, clock, dbExec,
+                getLogger());
+        StatsReplies statsReplies = new StatsReplies(messages.container(), this.settings, this.menu);
+        ShopDialogs shopDialogs = new ShopDialogs(renderer, new ShopBuilder(messages.container()), pointsService,
+                statsReplies, this.shop, mainThread, getLogger());
+        HistoryDialogs historyDialogs = new HistoryDialogs(renderer, statsService, details, names, statsReplies,
+                replies, mainThread);
+
         Reloader reloader = new Reloader(files, messages, this.settings, this.menu, this.shop, bundled, getLogger());
         TicketCommand.Dependencies commandDependencies = new TicketCommand.Dependencies(service, details, replies,
                 menus, queues, handling, names,
@@ -164,10 +182,15 @@ public final class TickersPlugin extends JavaPlugin {
                     boolean loaded = reloader.reload();
                     if (loaded) {
                         menuBuilder.problems(this.menu.get()).forEach(getLogger()::warning);
+                        // The shop commands appear and disappear with the shop, so players' command
+                        // lists are sent again.
+                        mainThread.execute(() -> getServer().getOnlinePlayers().forEach(Player::updateCommands));
                     }
                     return loaded;
                 }, dbExec),
-                getPluginMeta().getVersion(), String.join(", ", getPluginMeta().getAuthors()), mainThread);
+                getPluginMeta().getVersion(), String.join(", ", getPluginMeta().getAuthors()), mainThread,
+                statsService, pointsService, statsReplies, shopDialogs, historyDialogs,
+                () -> this.shop.get().enabled());
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar().register(
                 TicketCommand.create(commandDependencies), TicketCommand.DESCRIPTION, List.of(TicketCommand.ALIAS)));
 

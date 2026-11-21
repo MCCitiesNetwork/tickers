@@ -55,6 +55,11 @@ public final class StatsService {
         });
     }
 
+    /** One finished ticket; empty when the ticket does not exist or is still open. */
+    public @NotNull CompletableFuture<Optional<HistoryEntry>> entry(long ticketId) {
+        return async("read a finished ticket", () -> this.store.entry(ticketId));
+    }
+
     /** @param by who reset the stats; empty for the console */
     public @NotNull CompletableFuture<Void> reset(@NotNull UUID staff, @NotNull Optional<UUID> by) {
         return async("reset staff stats", () -> {

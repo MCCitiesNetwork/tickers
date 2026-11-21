@@ -61,6 +61,33 @@ permissions:
   tickers.command.reload:
     description: Reload settings and messages with /ticket reload.
     default: op
+  tickers.command.stats.others:
+    description: See another staff member's stats with /ticket stats <name>.
+    default: op
+  tickers.command.top:
+    description: See the staff leaderboard with /ticket top.
+    default: op
+  tickers.command.history:
+    description: See finished tickets with /ticket history.
+    default: op
+  tickers.command.reset:
+    description: Reset a staff member's stats with /ticket reset.
+    default: op
+  tickers.command.shop:
+    description: Open the rewards shop with /ticket shop.
+    default: op
+  tickers.command.points:
+    description: See your shop points with /ticket points.
+    default: op
+  tickers.command.points.others:
+    description: See another staff member's shop points.
+    default: op
+  tickers.command.points.log:
+    description: See the points log and the purchase log.
+    default: op
+  tickers.command.points.adjust:
+    description: Add or remove a staff member's shop points.
+    default: op
   tickers.player.*:
     description: Every player action.
     default: true
@@ -87,3 +114,12 @@ permissions:
       tickers.command.close: true
       tickers.command.reject: true
       tickers.command.reload: true
+      tickers.command.stats.others: true
+      tickers.command.top: true
+      tickers.command.history: true
+      tickers.command.reset: true
+      tickers.command.shop: true
+      tickers.command.points: true
+      tickers.command.points.others: true
+      tickers.command.points.log: true
+      tickers.command.points.adjust: true

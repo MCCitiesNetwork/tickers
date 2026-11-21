@@ -208,6 +208,37 @@ public final class DialogRenderer {
         return dialog(base, DialogType.multiAction(buttons).columns(1).exitAction(back).build());
     }
 
+    public @NotNull Dialog shop(@NotNull ShopModel model, @NotNull BiConsumer<Player, String> onReward) {
+        List<ActionButton> buttons = new ArrayList<>();
+        for (ShopRow row : model.rows()) {
+            buttons.add(ActionButton.builder(row.label()).tooltip(row.tooltip()).width(ROW_WIDTH)
+                    .action(click((player, response) -> onReward.accept(player, row.rewardId()))).build());
+        }
+        DialogBase base = DialogBase.builder(model.title())
+                .canCloseWithEscape(true)
+                .afterAction(DialogBase.DialogAfterAction.CLOSE)
+                .body(List.of(DialogBody.plainMessage(model.subtitle(), ROW_WIDTH)))
+                .build();
+        ActionButton close = ActionButton.builder(this.messages.messageFor(MessageKeys.DIALOG_CLOSE)).build();
+        if (buttons.isEmpty()) {
+            return dialog(base, DialogType.notice(close));
+        }
+        return dialog(base, DialogType.multiAction(buttons).columns(1).exitAction(close).build());
+    }
+
+    /** A yes-or-no question. Cancelling, or closing the dialog, does nothing. */
+    public @NotNull Dialog confirm(@NotNull ConfirmModel model, @NotNull Consumer<Player> onConfirm) {
+        ActionButton confirm = ActionButton.builder(model.confirmLabel())
+                .action(click((player, response) -> onConfirm.accept(player))).build();
+        ActionButton cancel = ActionButton.builder(model.cancelLabel()).build();
+        DialogBase base = DialogBase.builder(model.title())
+                .canCloseWithEscape(true)
+                .afterAction(DialogBase.DialogAfterAction.CLOSE)
+                .body(List.of(DialogBody.plainMessage(model.body(), ROW_WIDTH)))
+                .build();
+        return dialog(base, DialogType.confirmation(confirm, cancel));
+    }
+
     private static @NotNull Dialog dialog(@NotNull DialogBase base, @NotNull DialogType type) {
         return Dialog.create(factory -> factory.empty().base(base).type(type));
     }

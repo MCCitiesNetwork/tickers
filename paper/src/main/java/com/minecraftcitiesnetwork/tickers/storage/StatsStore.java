@@ -51,21 +51,34 @@ public final class StatsStore {
         try (SqlSessionWrapper session = this.database.openSession(true)) {
             List<HistoryEntry> entries = new ArrayList<>();
             for (TicketResolutionEntity resolution : session.ticketResolutionMapper().selectFinishedPage(offset, limit)) {
-                Optional<TicketEntity> ticket = session.ticketMapper().selectById(resolution.ticketId());
-                if (ticket.isEmpty()) {
-                    continue;
-                }
-                Set<UUID> handlers = new LinkedHashSet<>();
-                for (TicketHandlerEntity handler : session.ticketHandlerMapper().selectAllOf(resolution.ticketId())) {
-                    handlers.add(handler.staffUuid());
-                }
-                entries.add(new HistoryEntry(TicketRepository.toTicket(session, ticket.get()),
-                        TicketOutcome.valueOf(resolution.outcome()), resolution.finishedTime(),
-                        Optional.ofNullable(resolution.finishedByUuid()), List.copyOf(handlers),
-                        Optional.ofNullable(resolution.rejectReason())));
+                toEntry(session, resolution).ifPresent(entries::add);
             }
             return entries;
         }
+    }
+
+    /** One finished ticket; empty when the ticket does not exist or is still open. */
+    public @NotNull Optional<HistoryEntry> entry(long ticketId) {
+        try (SqlSessionWrapper session = this.database.openSession(true)) {
+            return session.ticketResolutionMapper().selectByTicket(ticketId)
+                    .flatMap(resolution -> toEntry(session, resolution));
+        }
+    }
+
+    private static @NotNull Optional<HistoryEntry> toEntry(@NotNull SqlSessionWrapper session,
+                                                           @NotNull TicketResolutionEntity resolution) {
+        Optional<TicketEntity> ticket = session.ticketMapper().selectById(resolution.ticketId());
+        if (ticket.isEmpty()) {
+            return Optional.empty();
+        }
+        Set<UUID> handlers = new LinkedHashSet<>();
+        for (TicketHandlerEntity handler : session.ticketHandlerMapper().selectAllOf(resolution.ticketId())) {
+            handlers.add(handler.staffUuid());
+        }
+        return Optional.of(new HistoryEntry(TicketRepository.toTicket(session, ticket.get()),
+                TicketOutcome.valueOf(resolution.outcome()), resolution.finishedTime(),
+                Optional.ofNullable(resolution.finishedByUuid()), List.copyOf(handlers),
+                Optional.ofNullable(resolution.rejectReason())));
     }
 
     /**
