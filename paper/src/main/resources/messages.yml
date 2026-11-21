@@ -168,6 +168,10 @@ help-text:
 # <version> <authors>
 about: '<prefix> <white>Tickers <gray>v<white><version></white> by <white><authors>'
 
+points:
+  # <points> <balance>
+  earned: '<prefix> <green>+<points> points</green> <gray>(<white><balance></white> in total)'
+
 reload:
   done: '<prefix> <green>Settings and messages reloaded.'
   failed: '<prefix> <red>Reload failed. The previous settings are still in use. See the console.'

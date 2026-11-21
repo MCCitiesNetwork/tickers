@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -265,7 +266,9 @@ public final class TicketService {
         return async("close a ticket", () -> {
             FinishResult result = this.transitions.close(lead);
             if (result instanceof FinishResult.Finished finished) {
-                publish(TicketEventType.CLOSED, finished.ticket(), Optional.of(lead), Optional.of(leadName), Map.of());
+                publish(TicketEventType.CLOSED, finished.ticket(), Optional.of(lead), Optional.of(leadName),
+                        Map.of(TicketEventMessage.CREDITED, joined(finished.credits())));
+                publishPointsEarned(finished.ticket(), finished.credits());
             }
             return result;
         });
@@ -281,7 +284,9 @@ public final class TicketService {
             RejectResult result = this.transitions.reject(ticketId, staff.orElse(null), reason);
             if (result instanceof RejectResult.Rejected rejected) {
                 publish(TicketEventType.REJECTED, rejected.ticket(), staff, Optional.of(actorName),
-                        Map.of(TicketEventMessage.REASON, reason));
+                        Map.of(TicketEventMessage.REASON, reason,
+                                TicketEventMessage.CREDITED, joined(rejected.credits())));
+                publishPointsEarned(rejected.ticket(), rejected.credits());
             }
             return result;
         });
@@ -289,6 +294,18 @@ public final class TicketService {
 
     public @NotNull CompletableFuture<Integer> waitingCount() {
         return async("count waiting tickets", () -> this.repository.countIn(TicketStage.WAITING));
+    }
+
+    private static @NotNull String joined(@NotNull Credits credits) {
+        return credits.staff().stream().map(UUID::toString).collect(Collectors.joining(","));
+    }
+
+    /** One event per staff member who earned points, so each is told on whichever server they are on. */
+    private void publishPointsEarned(@NotNull Ticket ticket, @NotNull Credits credits) {
+        credits.balances().forEach((staff, balance) -> publish(TicketEventType.POINTS_EARNED, ticket,
+                Optional.of(staff), Optional.empty(), Map.of(TicketEventMessage.STAFF, staff.toString(),
+                        TicketEventMessage.POINTS, String.valueOf(credits.pointsEach()),
+                        TicketEventMessage.BALANCE, String.valueOf(balance))));
     }
 
     private void publish(@NotNull TicketEventType type, @NotNull Ticket ticket, @NotNull Optional<UUID> actor,

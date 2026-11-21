@@ -83,6 +83,7 @@ public final class MessageKeys {
     public static final String HELP_TEXT_PLAYER = "help-text.player";
     public static final String HELP_TEXT_STAFF = "help-text.staff";
     public static final String ABOUT = "about";
+    public static final String POINTS_EARNED = "points.earned";
     public static final String RELOAD_DONE = "reload.done";
     public static final String RELOAD_FAILED = "reload.failed";
     public static final String DIALOG_CLOSE = "dialog.close";

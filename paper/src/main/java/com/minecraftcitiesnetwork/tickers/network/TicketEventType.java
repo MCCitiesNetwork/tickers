@@ -7,5 +7,7 @@ public enum TicketEventType {
     CANCELLED,
     REJECTED,
     DROPPED,
-    CLOSED
+    CLOSED,
+    /** A staff member earned shop points for a ticket. One event per earner. */
+    POINTS_EARNED
 }

@@ -127,7 +127,7 @@ public final class TickersPlugin extends JavaPlugin {
         TicketRepository repository = new TicketRepository(mariaDatabase);
         ProfileStore profiles = new ProfileStore(mariaDatabase);
         NameResolver names = new ProfileNameResolver(profiles, dbExec);
-        TicketService service = new TicketService(new TicketTransitions(mariaDatabase, clock), repository, names,
+        TicketService service = new TicketService(new TicketTransitions(mariaDatabase, clock, this.settings, this.shop), repository, names,
                 redisPresence, bus, this.settings, network.serverId(), clock, dbExec, getLogger());
         TicketDetails details = new TicketDetails(repository, types, dbExec);
         TicketReplies replies = new TicketReplies(messages.container(), this.settings, this.menu);

@@ -7,7 +7,8 @@ import org.jetbrains.annotations.NotNull;
 /** What happened when staff tried to reject a waiting ticket. */
 public sealed interface RejectResult {
 
-    record Rejected(@NotNull Ticket ticket) implements RejectResult {
+    /** @param credits the staff member who rejected it and what they earned; none for the console */
+    record Rejected(@NotNull Ticket ticket, @NotNull Credits credits) implements RejectResult {
     }
 
     record NotWaiting(@NotNull TicketStage stage) implements RejectResult {

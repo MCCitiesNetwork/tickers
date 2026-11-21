@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.ticket;
 
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
+import com.minecraftcitiesnetwork.tickers.config.TestShops;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.name.ProfileNameResolver;
 import com.minecraftcitiesnetwork.tickers.network.FakePresence;
@@ -46,7 +47,8 @@ class TicketServiceTest extends AbstractDatabaseTest {
         this.profiles = new ProfileStore(database);
         LocalEventBus bus = new LocalEventBus(Logger.getLogger("test"));
         bus.subscribe(this.published::add);
-        this.service = new TicketService(new TicketTransitions(database, this.clock), new TicketRepository(database),
+        this.service = new TicketService(new TicketTransitions(database, this.clock, this.settings,
+                new AtomicReference<>(TestShops.shipped())), new TicketRepository(database),
                 new ProfileNameResolver(this.profiles, Runnable::run), this.presence, bus, this.settings, "lobby",
                 this.clock, Runnable::run, Logger.getLogger("test"));
     }
@@ -223,6 +225,24 @@ class TicketServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void closingPublishesClosedWithTheCreditedStaffThenPointsEarnedForEachOfThem() {
+        UUID staff = UUID.randomUUID();
+        long id = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        this.service.claim(id, staff, "Mod").join();
+        this.published.clear();
+
+        this.service.close(staff, "Mod").join();
+
+        Assertions.assertEquals(List.of(TicketEventType.CLOSED, TicketEventType.POINTS_EARNED),
+                this.published.stream().map(TicketEventMessage::type).toList());
+        Assertions.assertEquals(staff.toString(), this.published.get(0).data().get(TicketEventMessage.CREDITED));
+        TicketEventMessage earned = this.published.get(1);
+        Assertions.assertEquals(staff.toString(), earned.data().get(TicketEventMessage.STAFF));
+        Assertions.assertEquals("1", earned.data().get(TicketEventMessage.POINTS));
+        Assertions.assertEquals("1", earned.data().get(TicketEventMessage.BALANCE));
+    }
+
+    @Test
     void droppingAndRejectingPublishTheirEvents() {
         UUID staff = UUID.randomUUID();
         long first = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
@@ -234,6 +254,7 @@ class TicketServiceTest extends AbstractDatabaseTest {
         Assertions.assertInstanceOf(RejectResult.Rejected.class,
                 this.service.reject(second, Optional.empty(), "Console", "Duplicate ticket").join());
 
+        // The console rejected it, so nobody earned points for the rejection.
         Assertions.assertEquals(List.of(TicketEventType.DROPPED, TicketEventType.REJECTED),
                 this.published.stream().map(TicketEventMessage::type).toList());
         Assertions.assertEquals("Duplicate ticket", this.published.get(1).data().get(TicketEventMessage.REASON));

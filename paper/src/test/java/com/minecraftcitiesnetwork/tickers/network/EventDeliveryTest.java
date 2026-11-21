@@ -3,6 +3,7 @@ package com.minecraftcitiesnetwork.tickers.network;
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketOpenedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRejectedEvent;
@@ -127,6 +128,28 @@ class EventDeliveryTest {
         TicketRejectedEvent event = Assertions.assertInstanceOf(TicketRejectedEvent.class, this.fired.getFirst());
         Assertions.assertEquals("Duplicate ticket", event.reason());
         Assertions.assertFalse(event.isLocalOrigin());
+    }
+
+    @Test
+    void pointsEarnedGoesOnlyToThatStaffMember() {
+        UUID earner = UUID.randomUUID();
+        UUID otherStaff = UUID.randomUUID();
+        RecordingAudience earnerAudience = this.players.staff(earner);
+        RecordingAudience otherAudience = this.players.staff(otherStaff);
+        Ticket ticket = new Ticket(5, "help", "question", UUID.randomUUID(), "", "lobby", Instant.EPOCH,
+                TicketStage.FINISHED, Optional.empty());
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.POINTS_EARNED, "survival", ticket,
+                Optional.of(earner), Optional.empty(), 0, Map.of(TicketEventMessage.STAFF, earner.toString(),
+                TicketEventMessage.POINTS, "1", TicketEventMessage.BALANCE, "7")));
+
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.POINTS_EARNED,
+                MessageContainer.value("points", "1"), MessageContainer.value("balance", "7"))), earnerAudience.received);
+        Assertions.assertTrue(otherAudience.received.isEmpty());
+        PointsEarnedEvent event = Assertions.assertInstanceOf(PointsEarnedEvent.class, this.fired.getFirst());
+        Assertions.assertEquals(earner, event.staff());
+        Assertions.assertEquals(1, event.points());
+        Assertions.assertEquals(7, event.balance());
     }
 
     @Test

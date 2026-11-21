@@ -3,8 +3,12 @@ package com.minecraftcitiesnetwork.tickers.storage;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketOutcome;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
+import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.ticket.CancelResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
+import com.minecraftcitiesnetwork.tickers.ticket.CreditPolicy;
+import com.minecraftcitiesnetwork.tickers.ticket.Credits;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
 import com.minecraftcitiesnetwork.tickers.ticket.RejectResult;
@@ -19,6 +23,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.ibatis.exceptions.PersistenceException;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -40,12 +45,21 @@ public final class TicketTransitions {
     private static final Set<String> BEING_HANDLED = Set.of(TicketStage.IN_PROGRESS.name(),
             TicketStage.ON_HOLD.name());
 
+    private static final String KIND_RESOLVED = "RESOLVED";
+    private static final String KIND_REJECTED = "REJECTED";
+
     private final MariaDatabase database;
     private final Clock clock;
+    private final AtomicReference<TicketSettings> settings;
+    private final PointsLedger ledger;
 
-    public TicketTransitions(@NotNull MariaDatabase database, @NotNull Clock clock) {
+    public TicketTransitions(@NotNull MariaDatabase database, @NotNull Clock clock,
+                             @NotNull AtomicReference<TicketSettings> settings,
+                             @NotNull AtomicReference<ShopSettings> shop) {
         this.database = database;
         this.clock = clock;
+        this.settings = settings;
+        this.ledger = new PointsLedger(shop);
     }
 
     /**
@@ -164,8 +178,17 @@ public final class TicketTransitions {
             if (!finish(session, ticketId, List.of(TicketStage.WAITING), TicketOutcome.REJECTED, staff, reason)) {
                 return new RejectResult.NotWaiting(currentStage(session, ticketId));
             }
+            Credits credits = Credits.none();
+            if (staff != null) {
+                // Rejecting with a reason is staff work too, so it is credited and earns points.
+                Instant now = now();
+                session.ticketCreditMapper().insert(ticketId, staff, CreditPolicy.ROLE_REJECTER, KIND_REJECTED, now);
+                long points = this.ledger.pointsForRejecting();
+                credits = new Credits(List.of(staff), points, this.ledger.earn(session, List.of(staff),
+                        PointsLedger.EARN_REJECT, points, ticketId, now));
+            }
             session.session().commit();
-            return new RejectResult.Rejected(reload(session, ticketId));
+            return new RejectResult.Rejected(reload(session, ticketId), credits);
         }
     }
 
@@ -174,9 +197,35 @@ public final class TicketTransitions {
         return finishLed(lead, List.of(TicketStage.IN_PROGRESS, TicketStage.ON_HOLD), TicketOutcome.DROPPED);
     }
 
-    /** Closes the ticket the staff member is leading as resolved. The owner is not asked to rate it. */
+    /**
+     * Closes the ticket the staff member is leading as resolved, credits everyone the credit mode
+     * names, and pays their points. The owner is not asked to rate anything.
+     */
     public @NotNull FinishResult close(@NotNull UUID lead) {
-        return finishLed(lead, List.of(TicketStage.IN_PROGRESS), TicketOutcome.RESOLVED);
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            Optional<Long> led = session.ticketHandlerMapper().selectActiveLeadTicket(lead);
+            if (led.isEmpty()) {
+                return new FinishResult.NotLeading();
+            }
+            long ticketId = led.get();
+            // Read before finishing: finishing ends the handler rows, but they stay readable.
+            List<CreditPolicy.HandlerRow> handlers = session.ticketHandlerMapper().selectAllOf(ticketId).stream()
+                    .map(row -> new CreditPolicy.HandlerRow(row.staffUuid(), row.role())).toList();
+            if (!finish(session, ticketId, List.of(TicketStage.IN_PROGRESS), TicketOutcome.RESOLVED, lead, null)) {
+                return new FinishResult.NotInExpectedStage(currentStage(session, ticketId));
+            }
+            Instant now = now();
+            List<CreditPolicy.Credit> credited = CreditPolicy.resolved(handlers, lead, this.settings.get().creditMode());
+            for (CreditPolicy.Credit credit : credited) {
+                session.ticketCreditMapper().insert(ticketId, credit.staff(), credit.role(), KIND_RESOLVED, now);
+            }
+            List<UUID> staff = credited.stream().map(CreditPolicy.Credit::staff).toList();
+            long points = this.ledger.pointsForResolving();
+            Credits credits = new Credits(staff, points,
+                    this.ledger.earn(session, staff, PointsLedger.EARN_RESOLVE, points, ticketId, now));
+            session.session().commit();
+            return new FinishResult.Finished(reload(session, ticketId), credits);
+        }
     }
 
     private @NotNull FinishResult finishLed(@NotNull UUID lead, @NotNull List<TicketStage> expected,
@@ -190,7 +239,7 @@ public final class TicketTransitions {
                 return new FinishResult.NotInExpectedStage(currentStage(session, ticketId.get()));
             }
             session.session().commit();
-            return new FinishResult.Finished(reload(session, ticketId.get()));
+            return new FinishResult.Finished(reload(session, ticketId.get()), Credits.none());
         }
     }
 

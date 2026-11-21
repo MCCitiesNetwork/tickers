@@ -11,6 +11,7 @@ import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
 import com.minecraftcitiesnetwork.tickers.ticket.CancelResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
+import com.minecraftcitiesnetwork.tickers.ticket.Credits;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
 import com.minecraftcitiesnetwork.tickers.ticket.NextResult;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
@@ -152,12 +153,12 @@ class TicketRepliesTest {
                 MessageContainer.markup("stage", stage(MessageKeys.STAGE_FINISHED)));
 
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.REJECT_REJECTED, MessageContainer.value("owner", "Steve")),
-                this.replies.reject(new RejectResult.Rejected(finished), this.names));
+                this.replies.reject(new RejectResult.Rejected(finished, Credits.none()), this.names));
         Assertions.assertEquals(changed, this.replies.reject(new RejectResult.NotWaiting(TicketStage.FINISHED), this.names));
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_DROPPED, MessageContainer.value("owner", "Steve")),
-                this.replies.drop(new FinishResult.Finished(finished), this.names));
+                this.replies.drop(new FinishResult.Finished(finished, Credits.none()), this.names));
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_CLOSED, MessageContainer.value("owner", "Steve")),
-                this.replies.close(new FinishResult.Finished(finished), this.names));
+                this.replies.close(new FinishResult.Finished(finished, Credits.none()), this.names));
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_NOT_HANDLING),
                 this.replies.drop(new FinishResult.NotLeading(), this.names));
         Assertions.assertEquals(changed, this.replies.close(new FinishResult.NotInExpectedStage(TicketStage.FINISHED), this.names));

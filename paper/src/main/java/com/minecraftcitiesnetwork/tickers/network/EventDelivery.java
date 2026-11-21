@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.network;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
+import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketCancelledEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClaimedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClosedEvent;
@@ -128,6 +129,15 @@ public final class EventDelivery {
                 this.firer.accept(new TicketClosedEvent(ticket, message.actor(), local));
             }
             case CANCELLED -> this.firer.accept(new TicketCancelledEvent(ticket, message.actor(), local));
+            case POINTS_EARNED -> {
+                UUID earner = UUID.fromString(message.data().get(TicketEventMessage.STAFF));
+                String points = message.data().getOrDefault(TicketEventMessage.POINTS, "0");
+                String balance = message.data().getOrDefault(TicketEventMessage.BALANCE, "0");
+                send(earner, this.messages.messageFor(MessageKeys.POINTS_EARNED,
+                        MessageContainer.value("points", points), MessageContainer.value("balance", balance)));
+                this.firer.accept(new PointsEarnedEvent(ticket, local, earner, Long.parseLong(points),
+                        Long.parseLong(balance)));
+            }
         }
     }
 

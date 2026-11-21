@@ -3,6 +3,7 @@ package com.minecraftcitiesnetwork.tickers.storage;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
+import com.minecraftcitiesnetwork.tickers.config.TestShops;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.ticket.CancelResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
@@ -39,7 +40,8 @@ class TicketTransitionsTest extends AbstractDatabaseTest {
     @BeforeEach
     void setUp() {
         this.types = new TicketTypes(new DescriptionRules(new AtomicReference<>(TestSettings.defaults())));
-        this.transitions = new TicketTransitions(database, this.clock);
+        this.transitions = new TicketTransitions(database, this.clock, new AtomicReference<>(TestSettings.defaults()),
+                new AtomicReference<>(TestShops.shipped()));
         this.repository = new TicketRepository(database);
     }
 

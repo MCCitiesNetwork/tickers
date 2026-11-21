@@ -28,6 +28,12 @@ public record TicketEventMessage(@NotNull TicketEventType type, @NotNull String 
                                  int waitingCount, @NotNull Map<String, String> data) {
 
     public static final String REASON = "reason";
+    /** On a closed or rejected event: the UUIDs credited with the ticket, comma-separated. */
+    public static final String CREDITED = "credited";
+    /** On a points-earned event: who earned them, how many, and their balance afterwards. */
+    public static final String STAFF = "staff";
+    public static final String POINTS = "points";
+    public static final String BALANCE = "balance";
 
     public TicketEventMessage {
         data = Map.copyOf(data);
