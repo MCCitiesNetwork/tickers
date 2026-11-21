@@ -45,6 +45,15 @@ public interface MariaTicketMapper extends TicketMapper {
     @NotNull Optional<TicketEntity> selectById(@Param("id") long id);
 
     @Override
+    @Select("""
+            SELECT stage
+            FROM Ticket
+            WHERE id = #{id}
+            FOR UPDATE
+            """)
+    @NotNull Optional<String> lockStage(@Param("id") long id);
+
+    @Override
     @Update("""
             <script>
             UPDATE Ticket

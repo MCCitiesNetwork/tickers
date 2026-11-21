@@ -11,12 +11,14 @@ import com.minecraftcitiesnetwork.tickers.ticket.CreditPolicy;
 import com.minecraftcitiesnetwork.tickers.ticket.Credits;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
 import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
+import com.minecraftcitiesnetwork.tickers.ticket.JoinResult;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
 import com.minecraftcitiesnetwork.tickers.ticket.RejectResult;
 import com.minecraftcitiesnetwork.tickers.ticket.RemovedTicket;
 import com.minecraftcitiesnetwork.tickers.ticket.RequeueResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ResumeResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
+import com.minecraftcitiesnetwork.tickers.ticket.TransferResult;
 import com.minecraftcitiesnetwork.tickers.type.HelpType;
 import com.minecraftcitiesnetwork.tickers.type.TicketType;
 import java.sql.SQLIntegrityConstraintViolationException;
@@ -46,7 +48,9 @@ public final class TicketTransitions {
 
     private static final String LIMIT_INDEX = "idx_ticket_active_limit";
     private static final String LEAD_STAFF_INDEX = "idx_ticket_handler_active_lead_staff";
+    private static final String MEMBER_INDEX = "idx_ticket_handler_active_member";
     private static final String ROLE_LEAD = "LEAD";
+    private static final String ROLE_HELPER = "HELPER";
 
     /** Stages in which someone is handling a ticket, so its owner may not take on others. */
     private static final Set<String> BEING_HANDLED = Set.of(TicketStage.IN_PROGRESS.name(),
@@ -122,8 +126,7 @@ public final class TicketTransitions {
     /** Claims a waiting ticket for a staff member, who becomes its lead. */
     public @NotNull ClaimResult claim(long ticketId, @NotNull UUID staff) {
         try (SqlSessionWrapper session = this.database.openSession()) {
-            Optional<TicketEntity> own = session.ticketMapper().selectOpenByOwnerAndType(staff, HelpType.ID);
-            if (own.isPresent() && BEING_HANDLED.contains(own.get().stage())) {
+            if (ownTicketHandled(session, staff)) {
                 return new ClaimResult.OwnTicketHandled();
             }
             if (session.ticketMapper().claim(ticketId, staff) == 0) {
@@ -131,14 +134,7 @@ public final class TicketTransitions {
             }
             Instant now = now();
             session.ticketHandlerMapper().insert(ticketId, staff, ROLE_LEAD, now);
-            // The claimant's own waiting ticket is suspended, so nobody claims it while they are busy.
-            Optional<Long> suspended = Optional.empty();
-            if (own.isPresent() && TicketStage.WAITING.name().equals(own.get().stage())
-                    && session.ticketMapper().updateStage(own.get().id(), List.of(TicketStage.WAITING.name()),
-                            TicketStage.SUSPENDED.name()) == 1) {
-                session.ticketSuspensionMapper().insert(own.get().id(), MODE_AUTO, now);
-                suspended = Optional.of(own.get().id());
-            }
+            Optional<Long> suspended = suspendOwnWaiting(session, staff, now);
             session.session().commit();
             return new ClaimResult.Claimed(reload(session, ticketId), suspended.map(id -> reload(session, id)));
         } catch (PersistenceException ex) {
@@ -148,6 +144,29 @@ public final class TicketTransitions {
             }
             throw ex;
         }
+    }
+
+    /** Whether someone is handling this staff member's own help ticket, so they may take on nothing else. */
+    private static boolean ownTicketHandled(@NotNull SqlSessionWrapper session, @NotNull UUID staff) {
+        return session.ticketMapper().selectOpenByOwnerAndType(staff, HelpType.ID)
+                .map(own -> BEING_HANDLED.contains(own.stage())).orElse(false);
+    }
+
+    /**
+     * Suspends a staff member's own waiting help ticket because they have just taken on someone
+     * else's, so nobody claims it while they are busy.
+     *
+     * @return the ticket that was suspended
+     */
+    private static @NotNull Optional<Long> suspendOwnWaiting(@NotNull SqlSessionWrapper session, @NotNull UUID staff,
+                                                             @NotNull Instant now) {
+        Optional<TicketEntity> own = session.ticketMapper().selectOpenByOwnerAndType(staff, HelpType.ID);
+        if (own.isEmpty() || session.ticketMapper().updateStage(own.get().id(),
+                List.of(TicketStage.WAITING.name()), TicketStage.SUSPENDED.name()) == 0) {
+            return Optional.empty();
+        }
+        session.ticketSuspensionMapper().insert(own.get().id(), MODE_AUTO, now);
+        return Optional.of(own.get().id());
     }
 
     private static @NotNull ClaimResult whyNotClaimed(@NotNull SqlSessionWrapper session, long ticketId,
@@ -330,6 +349,109 @@ public final class TicketTransitions {
             session.session().commit();
             return Optional.of(new RequeueResult(reload(session, ticketId),
                     session.ticketMapper().positionOf(ticketId), handlers));
+        }
+    }
+
+    /**
+     * Hands the ticket a staff member is leading to another staff member. The stage does not
+     * change. The previous lead's row is ended, not removed, so they are still credited when the
+     * ticket is resolved.
+     *
+     * <p>Whether the target is online, on duty and staff is for the caller to check first.
+     */
+    public @NotNull TransferResult transfer(@NotNull UUID from, @NotNull UUID to) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            Optional<Long> led = session.ticketHandlerMapper().selectActiveLeadTicket(from);
+            if (led.isEmpty()) {
+                return new TransferResult.NotLeading();
+            }
+            long ticketId = led.get();
+            // Locked first, so the ticket cannot be finished halfway through the swap.
+            if (!session.ticketMapper().lockStage(ticketId).map(BEING_HANDLED::contains).orElse(false)) {
+                return new TransferResult.NotLeading();
+            }
+            if (session.ticketMapper().selectById(ticketId).orElseThrow().ownerUuid().equals(to)) {
+                return new TransferResult.TargetIsOwner();
+            }
+            if (to.equals(from)) {
+                return new TransferResult.TargetBusy();
+            }
+            if (ownTicketHandled(session, to)) {
+                return new TransferResult.TargetOwnTicketHandled();
+            }
+            Instant now = now();
+            if (session.ticketHandlerMapper().leave(ticketId, from, now) == 0) {
+                return new TransferResult.NotLeading();
+            }
+            // A helper who takes over stops being a helper: one active row per person per ticket.
+            session.ticketHandlerMapper().leave(ticketId, to, now);
+            session.ticketHandlerMapper().insert(ticketId, to, ROLE_LEAD, now);
+            Optional<Long> suspended = suspendOwnWaiting(session, to, now);
+            session.session().commit();
+            return new TransferResult.Transferred(reload(session, ticketId), from, to,
+                    suspended.map(id -> reload(session, id)));
+        } catch (PersistenceException ex) {
+            if (isDuplicate(ex, LEAD_STAFF_INDEX)) {
+                // Closing without a commit undid the swap: the previous lead still has the ticket.
+                return new TransferResult.TargetBusy();
+            }
+            throw ex;
+        }
+    }
+
+    /**
+     * Adds a staff member to a ticket someone is handling, as a helper.
+     *
+     * @param mayJoinAny whether they may join without being a mentor of the ticket's lead
+     */
+    public @NotNull JoinResult joinAsHelper(long ticketId, @NotNull UUID helper, boolean mayJoinAny) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            // Locked first, so the ticket cannot be finished while the helper is being added.
+            if (!session.ticketMapper().lockStage(ticketId).map(BEING_HANDLED::contains).orElse(false)) {
+                return new JoinResult.NoActiveTicket();
+            }
+            if (session.ticketMapper().selectById(ticketId).orElseThrow().ownerUuid().equals(helper)) {
+                return new JoinResult.OwnTicket();
+            }
+            if (ownTicketHandled(session, helper)) {
+                return new JoinResult.OwnTicketHandled();
+            }
+            Optional<UUID> lead = session.ticketHandlerMapper().selectActiveLeadOf(ticketId);
+            if (lead.isEmpty()) {
+                return new JoinResult.NoActiveTicket();
+            }
+            if (lead.get().equals(helper)) {
+                return new JoinResult.AlreadyOnTicket();
+            }
+            if (!mayJoinAny && !session.mentorshipMapper().isMentorOf(helper, lead.get())) {
+                return new JoinResult.NotMentor();
+            }
+            Instant now = now();
+            session.ticketHandlerMapper().insert(ticketId, helper, ROLE_HELPER, now);
+            Optional<Long> suspended = suspendOwnWaiting(session, helper, now);
+            session.session().commit();
+            return new JoinResult.Joined(reload(session, ticketId), suspended.map(id -> reload(session, id)));
+        } catch (PersistenceException ex) {
+            if (isDuplicate(ex, MEMBER_INDEX)) {
+                return new JoinResult.AlreadyOnTicket();
+            }
+            throw ex;
+        }
+    }
+
+    /**
+     * Ends a staff member's helping, on the ticket they have been helping on longest.
+     *
+     * @return the ticket they left; empty when they are helping on none. A lead cannot leave.
+     */
+    public @NotNull Optional<Ticket> leave(@NotNull UUID helper) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            Optional<Long> helping = session.ticketHandlerMapper().selectActiveHelping(helper).stream().findFirst();
+            if (helping.isEmpty() || session.ticketHandlerMapper().leave(helping.get(), helper, now()) == 0) {
+                return Optional.empty();
+            }
+            session.session().commit();
+            return Optional.of(reload(session, helping.get()));
         }
     }
 

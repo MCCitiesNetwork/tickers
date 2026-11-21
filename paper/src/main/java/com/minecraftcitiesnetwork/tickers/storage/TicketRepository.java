@@ -18,6 +18,8 @@ public final class TicketRepository {
     /** The stages that make up the queue staff see: suspended tickets keep their place in it. */
     static final List<String> QUEUE_STAGES = List.of(TicketStage.WAITING.name(), TicketStage.SUSPENDED.name());
 
+    private static final String ROLE_HELPER = "HELPER";
+
     private final MariaDatabase database;
 
     public TicketRepository(@NotNull MariaDatabase database) {
@@ -97,6 +99,23 @@ public final class TicketRepository {
     public <D> @NotNull Optional<D> details(@NotNull TicketType<D> type, long ticketId) {
         try (SqlSessionWrapper session = this.database.openSession(true)) {
             return type.loadDetails(session, ticketId);
+        }
+    }
+
+    /** The staff helping on a ticket right now, in the order they joined. Its lead is not one of them. */
+    public @NotNull List<UUID> helpersOf(long ticketId) {
+        try (SqlSessionWrapper session = this.database.openSession(true)) {
+            return session.ticketHandlerMapper().selectActiveOf(ticketId).stream()
+                    .filter(row -> ROLE_HELPER.equals(row.role())).map(TicketHandlerEntity::staffUuid).toList();
+        }
+    }
+
+    /** The tickets this staff member is helping on right now, longest first. */
+    public @NotNull List<Ticket> helpingOn(@NotNull UUID staff) {
+        try (SqlSessionWrapper session = this.database.openSession(true)) {
+            return session.ticketHandlerMapper().selectActiveHelping(staff).stream()
+                    .flatMap(id -> session.ticketMapper().selectById(id).stream())
+                    .map(entity -> toTicket(session, entity)).toList();
         }
     }
 

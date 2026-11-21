@@ -15,6 +15,13 @@ public interface TicketMapper {
     @NotNull Optional<TicketEntity> selectById(long id);
 
     /**
+     * Reads a ticket's stage and locks its row until the transaction ends. For changes that do not
+     * move the stage, such as a transfer: a finish running at the same time must wait, or it
+     * would not see the handler rows this transaction adds.
+     */
+    @NotNull Optional<String> lockStage(long id);
+
+    /**
      * Conditional stage change: the single statement that decides who wins a race.
      *
      * @return rows changed: 1 means this call won, 0 means the ticket was not in an expected stage
