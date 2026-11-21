@@ -752,7 +752,11 @@ Every module has its own `module-manifest.yml` with `expected-plugin-class: com.
   - rating received;
   - dropped or rejected;
   - escalations.
-- **Default channels (R14.5):** through player-notifications' category defaults. New tickets and escalations default to `chat` and `discord-dm`.
+- **Default channels (R14.5):** player-notifications reads default channels per notification type only from its own `delivery-defaults.yml`, which the server owner owns, and it has no API for a plugin to set them.
+  - So on every start, the module writes a ready-to-copy snippet to `modules/notifications/defaults/delivery-defaults.yml`, overwriting it each time. It suggests `chat` and `discord-dm` for new tickets and escalations, and `chat` for everything else.
+  - The module's README section in `CLAUDE.md` tells server owners to merge the snippet into player-notifications' file.
+  - Until they do, player-notifications' global `default-media` applies.
+  - *Why not write player-notifications' file ourselves:* that file belongs to the server owner, and player-notifications never rewrites it either.
 - **Routing (R14.7, R14.9):** this server sends to:
   - recipients who are present on this server; and
   - recipients who are offline and whose `PlayerProfile.lastServer` is this server.
