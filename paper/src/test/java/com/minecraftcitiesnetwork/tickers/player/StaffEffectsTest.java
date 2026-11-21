@@ -43,10 +43,7 @@ class StaffEffectsTest {
 
     @Test
     void withInvulnerabilityTurnedOffNothingChanges() {
-        TicketSettings defaults = TestSettings.defaults();
-        this.settings.set(new TicketSettings(defaults.types(), defaults.description(), defaults.autoTeleport(), false,
-                defaults.newTicketSound(), defaults.blockWithoutStaff(), defaults.joinNotice(), defaults.timeZone(),
-                defaults.rejectReasons(), defaults.queuePageSize()));
+        this.settings.set(TestSettings.with("invulnerability", false));
 
         this.effects.startHandling(this.staff, this.player);
 

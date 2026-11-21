@@ -86,10 +86,7 @@ class ProfileListenerTest {
 
     @Test
     void withTheJoinNoticeOffStaffAreToldNothing() {
-        TicketSettings defaults = TestSettings.defaults();
-        this.settings.set(new TicketSettings(defaults.types(), defaults.description(), defaults.autoTeleport(),
-                defaults.invulnerability(), defaults.newTicketSound(), defaults.blockWithoutStaff(), false,
-                defaults.timeZone(), defaults.rejectReasons(), defaults.queuePageSize()));
+        this.settings.set(TestSettings.with("join-notice", false));
         this.waiting = 3;
 
         listener().joined(this.player, "Mod", true, this.state);
@@ -100,10 +97,7 @@ class ProfileListenerTest {
     @Test
     void aStaffMemberWhoJoinsWhileLeadingATicketIsMadeInvulnerableAgain() {
         this.leading = Optional.of(TestEvents.waitingTicket(UUID.randomUUID()));
-        TicketSettings defaults = TestSettings.defaults();
-        this.settings.set(new TicketSettings(defaults.types(), defaults.description(), defaults.autoTeleport(),
-                defaults.invulnerability(), defaults.newTicketSound(), defaults.blockWithoutStaff(), false,
-                defaults.timeZone(), defaults.rejectReasons(), defaults.queuePageSize()));
+        this.settings.set(TestSettings.with("join-notice", false));
 
         listener().joined(this.player, "Mod", true, this.state);
 

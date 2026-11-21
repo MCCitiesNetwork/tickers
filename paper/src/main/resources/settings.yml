@@ -40,3 +40,13 @@ reject-reasons:
 
 # Tickets shown per page of the queue.
 queue-page-size: 8
+
+# Who a ticket's rating and shop points count for when several staff worked on it.
+#   ALL_HANDLERS: everyone who worked on it (the lead, helpers and earlier leads).
+#   LEAD_ONLY: only the staff member leading it when it was closed.
+credit-mode: ALL_HANDLERS
+
+# After a ticket is closed, its owner is asked to rate the help.
+# reminder-seconds: how often they are asked again until they answer or dismiss it.
+review:
+  reminder-seconds: 60

@@ -20,7 +20,9 @@ public record TicketSettings(
         @Setting("join-notice") boolean joinNotice,
         @Setting("time-zone") @Required @NotNull String timeZone,
         @Setting("reject-reasons") @Required @NotNull List<String> rejectReasons,
-        @Setting("queue-page-size") int queuePageSize
+        @Setting("queue-page-size") int queuePageSize,
+        @Setting("credit-mode") @Required @NotNull CreditMode creditMode,
+        @Setting("review") @Required @NotNull ReviewSettings review
 ) {
     private static final int DEFAULT_QUEUE_PAGE_SIZE = 8;
     private static final TypeSettings NO_COOLDOWN = new TypeSettings(0);

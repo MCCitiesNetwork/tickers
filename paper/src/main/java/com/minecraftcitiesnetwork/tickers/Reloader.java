@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers;
 
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
+import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.message.Messages;
 import java.io.IOException;
@@ -25,16 +26,19 @@ public final class Reloader {
     private final Messages messages;
     private final AtomicReference<TicketSettings> settings;
     private final AtomicReference<HelpMenuSettings> menu;
+    private final AtomicReference<ShopSettings> shop;
     private final Function<String, InputStream> bundled;
     private final Logger logger;
 
     public Reloader(@NotNull ConfigFiles files, @NotNull Messages messages,
                     @NotNull AtomicReference<TicketSettings> settings, @NotNull AtomicReference<HelpMenuSettings> menu,
-                    @NotNull Function<String, InputStream> bundled, @NotNull Logger logger) {
+                    @NotNull AtomicReference<ShopSettings> shop, @NotNull Function<String, InputStream> bundled,
+                    @NotNull Logger logger) {
         this.files = files;
         this.messages = messages;
         this.settings = settings;
         this.menu = menu;
+        this.shop = shop;
         this.bundled = bundled;
         this.logger = logger;
     }
@@ -44,10 +48,12 @@ public final class Reloader {
         try {
             TicketSettings newSettings = this.files.load("settings", TicketSettings.class);
             HelpMenuSettings newMenu = HelpMenuSettings.read(this.files.load("help-menu"));
+            ShopSettings newShop = ShopSettings.read(this.files.load("shop"));
             // Messages reload in place, so they go last: by now nothing else can fail.
             this.messages.reload(this.bundled);
             this.settings.set(newSettings);
             this.menu.set(newMenu);
+            this.shop.set(newShop);
             return true;
         } catch (IOException | RuntimeException ex) {
             this.logger.log(Level.WARNING, "Reload failed; keeping the previous settings.", ex);

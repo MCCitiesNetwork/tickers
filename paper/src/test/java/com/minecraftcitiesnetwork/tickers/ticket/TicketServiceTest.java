@@ -79,10 +79,7 @@ class TicketServiceTest extends AbstractDatabaseTest {
 
     @Test
     void openingIsRefusedWithoutStaffOnlyWhenTheSettingIsOnAndPresenceIsHealthy() {
-        TicketSettings defaults = TestSettings.defaults();
-        this.settings.set(new TicketSettings(defaults.types(), defaults.description(), defaults.autoTeleport(),
-                defaults.invulnerability(), defaults.newTicketSound(), true, defaults.joinNotice(), defaults.timeZone(),
-                defaults.rejectReasons(), defaults.queuePageSize()));
+        this.settings.set(TestSettings.with("block-without-staff", true));
 
         Assertions.assertInstanceOf(OpenResult.NoStaff.class, open(UUID.randomUUID()));
 
@@ -193,10 +190,7 @@ class TicketServiceTest extends AbstractDatabaseTest {
 
     @Test
     void statsCountFinishedTodayInTheConfiguredZone() {
-        TicketSettings defaults = TestSettings.defaults();
-        this.settings.set(new TicketSettings(defaults.types(), defaults.description(), defaults.autoTeleport(),
-                defaults.invulnerability(), defaults.newTicketSound(), false, defaults.joinNotice(), "Australia/Sydney",
-                defaults.rejectReasons(), defaults.queuePageSize()));
+        this.settings.set(TestSettings.with("time-zone", "Australia/Sydney"));
         // 12:59 UTC is 23:59 in Sydney (UTC+11 in November): yesterday there once the clock passes 13:00 UTC.
         this.clock.set(Instant.parse("2026-11-21T12:59:00Z"));
         UUID owner = UUID.randomUUID();

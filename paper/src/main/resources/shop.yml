@@ -1,0 +1,32 @@
+# The staff rewards shop. Reload with /ticket reload.
+#
+# Staff earn shop points for the tickets they finish and spend them here. Shop points are a
+# separate balance: spending them never changes ratings, stats or the leaderboard.
+
+# false turns the whole shop off: no points are earned, and /ticket shop and /ticket points
+# no longer exist.
+enabled: true
+
+# Points each credited staff member earns per ticket. A thumbs down never takes points away.
+points:
+  # When the ticket is closed as resolved.
+  close: 1
+  # Extra, when the owner then gives a thumbs up.
+  thumbs-up: 2
+
+# What staff can buy. Each reward runs its commands as the console when bought.
+# In a command, <player> is the buyer's name and <uuid> their UUID.
+# name and tooltip are MiniMessage. Add "permission: some.node" to limit who can buy a reward.
+rewards:
+  cookie:
+    name: '<#ffd166>A bag of cookies'
+    tooltip: '<gray>16 cookies, for a job well done.'
+    cost: 3
+    commands:
+      - 'give <player> cookie 16'
+  money:
+    name: '<green>$500'
+    tooltip: '<gray>Paid into your balance.'
+    cost: 10
+    commands:
+      - 'eco give <player> 500'

@@ -2,8 +2,10 @@ package com.minecraftcitiesnetwork.tickers;
 
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
+import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
 import com.minecraftcitiesnetwork.tickers.config.TestMenus;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
+import com.minecraftcitiesnetwork.tickers.config.TestShops;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.Messages;
@@ -27,6 +29,7 @@ class ReloaderTest {
     private final Function<String, InputStream> bundled = name -> getClass().getResourceAsStream("/" + name);
     private final AtomicReference<TicketSettings> settings = new AtomicReference<>(TestSettings.defaults());
     private final AtomicReference<HelpMenuSettings> menu = new AtomicReference<>(TestMenus.shipped());
+    private final AtomicReference<ShopSettings> shop = new AtomicReference<>(TestShops.shipped());
     private Messages messages;
     private Reloader reloader;
 
@@ -35,7 +38,8 @@ class ReloaderTest {
         ConfigFiles files = new ConfigFiles(this.dataFolder, this.bundled, Logger.getLogger("test"));
         this.messages = new Messages(files);
         this.messages.reload(this.bundled);
-        this.reloader = new Reloader(files, this.messages, this.settings, this.menu, this.bundled, Logger.getLogger("test"));
+        this.reloader = new Reloader(files, this.messages, this.settings, this.menu, this.shop, this.bundled,
+                Logger.getLogger("test"));
         // The first reload copies the defaults into the data folder.
         Assertions.assertTrue(this.reloader.reload());
     }
@@ -64,6 +68,15 @@ class ReloaderTest {
         Assertions.assertEquals(8, this.settings.get().queuePageSize());
         Assertions.assertEquals(9, this.menu.get().buttons().size());
         Assertions.assertNotEquals("mine", this.messages.container().miniMessageFormattedFor(MessageKeys.CANCEL_DONE));
+    }
+
+    @Test
+    void theShopIsReloadedWithEverythingElse() throws IOException {
+        replaceIn("shop.yml", "enabled: true", "enabled: false");
+
+        Assertions.assertTrue(this.reloader.reload());
+
+        Assertions.assertFalse(this.shop.get().enabled());
     }
 
     @Test

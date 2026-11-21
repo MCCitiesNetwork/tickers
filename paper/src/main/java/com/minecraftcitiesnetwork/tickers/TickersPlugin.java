@@ -9,6 +9,7 @@ import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import com.minecraftcitiesnetwork.tickers.config.DatabaseSettings;
 import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
 import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
+import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.dialog.DialogRenderer;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuBuilder;
@@ -72,6 +73,7 @@ public final class TickersPlugin extends JavaPlugin {
 
     private final AtomicReference<TicketSettings> settings = new AtomicReference<>();
     private final AtomicReference<HelpMenuSettings> menu = new AtomicReference<>();
+    private final AtomicReference<ShopSettings> shop = new AtomicReference<>();
 
     private @Nullable ExecutorState executors;
     private @Nullable MariaDatabase database;
@@ -91,6 +93,7 @@ public final class TickersPlugin extends JavaPlugin {
             databaseSettings = files.load("database", DatabaseSettings.class);
             this.settings.set(files.load("settings", TicketSettings.class));
             this.menu.set(HelpMenuSettings.read(files.load("help-menu")));
+            this.shop.set(ShopSettings.read(files.load("shop")));
             messages.reload(bundled);
         } catch (IOException | RuntimeException ex) {
             disable("Could not load the settings; disabling.", ex);
@@ -154,7 +157,7 @@ public final class TickersPlugin extends JavaPlugin {
                 new PresenceHeartbeat(redisPresence, () -> localPresence(network.serverId()), dbExec),
                 HEARTBEAT_TICKS, HEARTBEAT_TICKS);
 
-        Reloader reloader = new Reloader(files, messages, this.settings, this.menu, bundled, getLogger());
+        Reloader reloader = new Reloader(files, messages, this.settings, this.menu, this.shop, bundled, getLogger());
         TicketCommand.Dependencies commandDependencies = new TicketCommand.Dependencies(service, details, replies,
                 menus, queues, handling, names,
                 () -> CompletableFuture.supplyAsync(() -> {
