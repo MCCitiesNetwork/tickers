@@ -2,6 +2,8 @@ package com.minecraftcitiesnetwork.tickers;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.ModuleLifecycleManager;
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.ModuleLoader;
+import com.minecraftcitiesnetwork.tickers.collab.CollaborationService;
+import com.minecraftcitiesnetwork.tickers.collab.MentorService;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
 import com.minecraftcitiesnetwork.tickers.command.StatsReplies;
 import com.minecraftcitiesnetwork.tickers.command.TicketCommand;
@@ -14,7 +16,9 @@ import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.config.Tier;
 import com.minecraftcitiesnetwork.tickers.config.TierSettings;
+import com.minecraftcitiesnetwork.tickers.dialog.CollabDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.DialogRenderer;
+import com.minecraftcitiesnetwork.tickers.dialog.EscalateBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.HistoryDialogs;
@@ -51,6 +55,7 @@ import com.minecraftcitiesnetwork.tickers.shop.PointsService;
 import com.minecraftcitiesnetwork.tickers.stats.StatsService;
 import com.minecraftcitiesnetwork.tickers.storage.DutyStore;
 import com.minecraftcitiesnetwork.tickers.storage.MariaDatabase;
+import com.minecraftcitiesnetwork.tickers.storage.MentorStore;
 import com.minecraftcitiesnetwork.tickers.storage.PointsStore;
 import com.minecraftcitiesnetwork.tickers.storage.ProfileStore;
 import com.minecraftcitiesnetwork.tickers.storage.ReturnPointStore;
@@ -84,6 +89,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.logging.Level;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
@@ -162,6 +169,9 @@ public final class TickersPlugin extends JavaPlugin {
         DutyCache dutyCache = new DutyCache(clock);
         DutyService duty = new DutyService(dutyStore, repository, dutyCache, bus, network.serverId(), clock, dbExec,
                 getLogger());
+        CollaborationService collab = new CollaborationService(transitions, repository, redisPresence, bus,
+                dutyCache::isOnDuty, this.tiers, network.serverId(), dbExec, getLogger());
+        MentorService mentors = new MentorService(new MentorStore(mariaDatabase), clock, dbExec, getLogger());
         // First, so the cache is current before anything else hears of a duty change.
         bus.subscribeDuty(dutyCache::apply);
         duty.load();
@@ -183,7 +193,12 @@ public final class TickersPlugin extends JavaPlugin {
                 this.settings, category -> this.menu.get().categoryLabel(category),
                 getServer().getPluginManager()::callEvent, network.serverId(), mainThread, clock,
                 released -> Optional.ofNullable(getServer().getPlayer(released)).ifPresent(handling::stopped),
-                dutyCache::isOnDuty);
+                dutyCache::isOnDuty,
+                (staff, ticket) -> Optional.ofNullable(getServer().getPlayer(staff))
+                        .ifPresent(player -> handling.joined(player, ticket)),
+                tier -> this.tiers.get().tier(tier)
+                        .map(known -> MiniMessage.miniMessage().deserialize(known.name()))
+                        .orElseGet(() -> Component.text(tier)));
         bus.subscribe(delivery::deliver);
         BukkitLocalPlayers localPlayers = new BukkitLocalPlayers(getServer());
         bus.subscribeDuty(new DutyDelivery(localPlayers, messages.container(), staff -> {
@@ -204,7 +219,7 @@ public final class TickersPlugin extends JavaPlugin {
                 messages.container(), this.menu, this.settings, mainThread);
 
         getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, redisPresence,
-                service::waitingCount, service::current, effects, messages.container(), this.settings,
+                service::waitingCount, collab::handling, effects, messages.container(), this.settings,
                 network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers), this);
         getServer().getScheduler().runTaskTimer(this,
                 new PresenceHeartbeat(redisPresence, () -> localPresence(network.serverId(), dutyCache), dbExec),
@@ -241,7 +256,9 @@ public final class TickersPlugin extends JavaPlugin {
                 }, dbExec),
                 getPluginMeta().getVersion(), String.join(", ", getPluginMeta().getAuthors()), mainThread,
                 statsService, pointsService, statsReplies, shopDialogs, historyDialogs,
-                () -> this.shop.get().enabled(), duty);
+                () -> this.shop.get().enabled(), duty, collab, mentors,
+                new CollabDialogs(renderer, new EscalateBuilder(messages.container()), collab, names, replies,
+                        handling, this.tiers, mainThread));
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar().register(
                 TicketCommand.create(commandDependencies), TicketCommand.DESCRIPTION, List.of(TicketCommand.ALIAS)));
 

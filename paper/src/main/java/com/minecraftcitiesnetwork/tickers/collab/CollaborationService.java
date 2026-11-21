@@ -1,0 +1,257 @@
+package com.minecraftcitiesnetwork.tickers.collab;
+
+import com.minecraftcitiesnetwork.tickers.api.Ticket;
+import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import com.minecraftcitiesnetwork.tickers.config.Tier;
+import com.minecraftcitiesnetwork.tickers.config.TierSettings;
+import com.minecraftcitiesnetwork.tickers.network.EventBus;
+import com.minecraftcitiesnetwork.tickers.network.Presence;
+import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
+import com.minecraftcitiesnetwork.tickers.network.TicketEventMessage;
+import com.minecraftcitiesnetwork.tickers.network.TicketEventType;
+import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
+import com.minecraftcitiesnetwork.tickers.storage.TicketTransitions;
+import com.minecraftcitiesnetwork.tickers.ticket.JoinResult;
+import com.minecraftcitiesnetwork.tickers.ticket.TransferResult;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * Staff working on tickets together: handing one over, joining one as a helper, and escalating
+ * one to the next tier. Like the ticket service, each method runs on the database executor and
+ * publishes an event only when its change won.
+ *
+ * <p>A returned future fails only for a broken database or similar; the cause is already logged.
+ */
+public final class CollaborationService {
+
+    private final TicketTransitions transitions;
+    private final TicketRepository repository;
+    private final Presence presence;
+    private final EventBus bus;
+    private final Predicate<UUID> onDuty;
+    private final AtomicReference<TierSettings> tiers;
+    private final String serverId;
+    private final Executor dbExecutor;
+    private final Logger logger;
+
+    /** @param onDuty whether a staff member is taking tickets */
+    public CollaborationService(@NotNull TicketTransitions transitions, @NotNull TicketRepository repository,
+                                @NotNull Presence presence, @NotNull EventBus bus, @NotNull Predicate<UUID> onDuty,
+                                @NotNull AtomicReference<TierSettings> tiers, @NotNull String serverId,
+                                @NotNull Executor dbExecutor, @NotNull Logger logger) {
+        this.transitions = transitions;
+        this.repository = repository;
+        this.presence = presence;
+        this.bus = bus;
+        this.onDuty = onDuty;
+        this.tiers = tiers;
+        this.serverId = serverId;
+        this.dbExecutor = dbExecutor;
+        this.logger = logger;
+    }
+
+    /** Hands the ticket the lead is leading to another staff member, who must be online and on duty. */
+    public @NotNull CompletableFuture<TransferResult> transfer(@NotNull UUID lead, @NotNull String leadName,
+                                                               @NotNull UUID to) {
+        return async("transfer a ticket", () -> {
+            Optional<TransferResult> refusal = whyNotAvailable(to);
+            if (refusal.isPresent()) {
+                return refusal.get();
+            }
+            TransferResult result = this.transitions.transfer(lead, to);
+            if (result instanceof TransferResult.Transferred transferred) {
+                publishHandover(TicketEventType.TRANSFERRED, transferred, leadName, Map.of());
+            }
+            return result;
+        });
+    }
+
+    /**
+     * Whether the target can be handed a ticket at all, from presence and duty. When presence
+     * cannot be read, who is online is unknown, so only duty is checked.
+     */
+    private @NotNull Optional<TransferResult> whyNotAvailable(@NotNull UUID target) {
+        if (this.presence.healthy()) {
+            Optional<PresenceEntry> entry = this.presence.of(target);
+            if (entry.isEmpty()) {
+                return Optional.of(new TransferResult.TargetOffline());
+            }
+            if (!entry.get().staff()) {
+                return Optional.of(new TransferResult.NotStaff());
+            }
+        }
+        return this.onDuty.test(target) ? Optional.empty() : Optional.of(new TransferResult.TargetOffDuty());
+    }
+
+    private void publishHandover(@NotNull TicketEventType type, @NotNull TransferResult.Transferred transferred,
+                                 @NotNull String leadName, @NotNull Map<String, String> extra) {
+        Map<String, String> data = new HashMap<>(extra);
+        data.put(TicketEventMessage.FROM, transferred.from().toString());
+        data.put(TicketEventMessage.TO, transferred.to().toString());
+        publish(type, transferred.ticket(), Optional.of(transferred.from()), Optional.of(leadName), data);
+        announceSuspended(transferred.suspendedOwn());
+    }
+
+    /** Their own waiting ticket was suspended for them. No actor: nobody chose it, so they are told. */
+    private void announceSuspended(@NotNull Optional<Ticket> suspended) {
+        suspended.ifPresent(own -> publish(TicketEventType.SUSPENDED, own, Optional.empty(), Optional.empty(),
+                Map.of()));
+    }
+
+    /**
+     * Joins the ticket of this owner that someone is handling, as a helper.
+     *
+     * @param mayJoinAny whether the helper may join without being a mentor of the ticket's lead
+     */
+    public @NotNull CompletableFuture<JoinResult> join(@NotNull UUID helper, @NotNull String helperName,
+                                                       @NotNull UUID owner, boolean mayJoinAny) {
+        return async("join a ticket", () -> {
+            Optional<Ticket> handled = this.repository.openTicketsOf(owner).stream()
+                    .filter(ticket -> ticket.stage() == TicketStage.IN_PROGRESS
+                            || ticket.stage() == TicketStage.ON_HOLD).findFirst();
+            if (handled.isEmpty()) {
+                return new JoinResult.NoActiveTicket();
+            }
+            JoinResult result = this.transitions.joinAsHelper(handled.get().id(), helper, mayJoinAny);
+            if (result instanceof JoinResult.Joined joined) {
+                publish(TicketEventType.HELPER_JOINED, joined.ticket(), Optional.of(helper), Optional.of(helperName),
+                        Map.of(TicketEventMessage.HELPER, helper.toString()));
+                announceSuspended(joined.suspendedOwn());
+            }
+            return result;
+        });
+    }
+
+    /** Stops helping. Empty when they are helping on nothing. */
+    public @NotNull CompletableFuture<Optional<Ticket>> leave(@NotNull UUID helper, @NotNull String helperName) {
+        return async("leave a ticket", () -> {
+            Optional<Ticket> left = this.transitions.leave(helper);
+            left.ifPresent(ticket -> publish(TicketEventType.HELPER_LEFT, ticket, Optional.of(helper),
+                    Optional.of(helperName), Map.of(TicketEventMessage.HELPER, helper.toString())));
+            return left;
+        });
+    }
+
+    /** The ticket this staff member is working on: the one they lead, or else the one they have helped on longest. */
+    public @NotNull CompletableFuture<Optional<Ticket>> handling(@NotNull UUID staff) {
+        return async("read the ticket being handled", () -> this.repository.ledBy(staff)
+                .or(() -> this.repository.helpingOn(staff).stream().findFirst()));
+    }
+
+    /** The helpers on the ticket this staff member leads; none when they lead nothing. */
+    public @NotNull CompletableFuture<List<UUID>> helpersOfLed(@NotNull UUID lead) {
+        return async("read a ticket's helpers", () -> this.repository.ledBy(lead)
+                .map(ticket -> this.repository.helpersOf(ticket.id())).orElse(List.of()));
+    }
+
+    public @NotNull CompletableFuture<List<UUID>> helpersOf(long ticketId) {
+        return async("read a ticket's helpers", () -> this.repository.helpersOf(ticketId));
+    }
+
+    /**
+     * Who the lead could escalate their ticket to: staff of the next tier up who are free. When
+     * there are none, the request still goes out as an event, so staff of that tier who are
+     * offline can be told through the notification system.
+     *
+     * @param leadTier the lead's own tier; empty when they have none
+     */
+    public @NotNull CompletableFuture<EscalationOptions> escalationOptions(@NotNull UUID lead,
+                                                                           @NotNull String leadName,
+                                                                           @NotNull Optional<String> leadTier) {
+        return async("find who a ticket can be escalated to", () -> {
+            EscalationOptions options = options(lead, leadTier);
+            if (options instanceof EscalationOptions.Available available && available.candidates().isEmpty()) {
+                publish(TicketEventType.ESCALATION_UNAVAILABLE, available.ticket(), Optional.of(lead),
+                        Optional.of(leadName), Map.of(TicketEventMessage.TIER, available.tier().id()));
+            }
+            return options;
+        });
+    }
+
+    private @NotNull EscalationOptions options(@NotNull UUID lead, @NotNull Optional<String> leadTier) {
+        Optional<Ticket> led = this.repository.ledBy(lead);
+        if (led.isEmpty()) {
+            return new EscalationOptions.NotLeading();
+        }
+        Optional<Tier> tier = this.tiers.get().above(leadTier);
+        if (tier.isEmpty()) {
+            return new EscalationOptions.NoHigherTier();
+        }
+        if (!this.presence.healthy()) {
+            return new EscalationOptions.Unavailable();
+        }
+        List<EscalationCandidate> candidates = new ArrayList<>();
+        for (Map.Entry<UUID, PresenceEntry> present : this.presence.all().entrySet()) {
+            UUID staff = present.getKey();
+            PresenceEntry entry = present.getValue();
+            if (entry.staff() && entry.tier().filter(tier.get().id()::equals).isPresent()
+                    && isFree(staff, led.get())) {
+                candidates.add(new EscalationCandidate(staff, entry.server()));
+            }
+        }
+        candidates.sort(Comparator.comparing(EscalationCandidate::staff));
+        return new EscalationOptions.Available(led.get(), tier.get(), candidates);
+    }
+
+    /** On duty, not the ticket's owner or lead, not leading anything, and with no ticket of their own being handled. */
+    private boolean isFree(@NotNull UUID staff, @NotNull Ticket ticket) {
+        if (!this.onDuty.test(staff) || staff.equals(ticket.owner())
+                || ticket.lead().filter(staff::equals).isPresent() || this.repository.ledBy(staff).isPresent()) {
+            return false;
+        }
+        return this.repository.openHelpTicketOf(staff)
+                .map(own -> own.stage() != TicketStage.IN_PROGRESS && own.stage() != TicketStage.ON_HOLD)
+                .orElse(true);
+    }
+
+    /** Hands the lead's ticket up to one of the candidates {@link #escalationOptions} listed. */
+    public @NotNull CompletableFuture<EscalateResult> escalate(@NotNull UUID lead, @NotNull String leadName,
+                                                               @NotNull Optional<String> leadTier,
+                                                               @NotNull UUID to) {
+        return async("escalate a ticket", () -> {
+            // Worked out again: the dialog may have been open a while, and people come and go.
+            if (!(options(lead, leadTier) instanceof EscalationOptions.Available available)
+                    || available.candidates().stream().noneMatch(candidate -> candidate.staff().equals(to))) {
+                return new EscalateResult.NotAvailable();
+            }
+            TransferResult result = this.transitions.transfer(lead, to);
+            if (result instanceof TransferResult.Transferred transferred) {
+                publishHandover(TicketEventType.ESCALATED, transferred, leadName,
+                        Map.of(TicketEventMessage.TIER, available.tier().id()));
+                return new EscalateResult.Escalated(transferred.ticket(), to, available.tier());
+            }
+            return new EscalateResult.Refused(result);
+        });
+    }
+
+    private void publish(@NotNull TicketEventType type, @NotNull Ticket ticket, @NotNull Optional<UUID> actor,
+                         @NotNull Optional<String> actorName, @NotNull Map<String, String> data) {
+        this.bus.publish(new TicketEventMessage(type, this.serverId, ticket, actor, actorName,
+                this.repository.countIn(TicketStage.WAITING), data));
+    }
+
+    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
+        return CompletableFuture.supplyAsync(work, this.dbExecutor).whenComplete((result, thrown) -> {
+            if (thrown != null) {
+                Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
+                        ? thrown.getCause() : thrown;
+                this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
+            }
+        });
+    }
+}

@@ -80,6 +80,14 @@ alert:
   removed: '<prefix> <red>Your ticket was removed by staff.'
   # <owner>
   removed-handler: '<prefix> <gold><owner></gold><yellow>''s ticket was removed.</yellow> <gray>You are no longer handling it.'
+  # <helper>
+  helper-joined: '<prefix> <gold><helper></gold> <green>has joined to help with the ticket.'
+  # <helper>
+  helper-left: '<prefix> <gold><helper></gold> <gray>is no longer helping with the ticket.'
+  # <owner>
+  helper-ended: '<prefix> <gold><owner></gold><gray>''s ticket is finished. You are no longer helping with it.'
+  # <staff> <tier>
+  escalated-owner: '<prefix> <yellow>Your ticket was passed up to <gold><staff></gold> <gray>(<tier><gray>)</gray>.'
   join-notice-none: '<prefix> <gray>No tickets are waiting.'
   join-notice-one: '<prefix> <yellow><white>1</white> ticket is waiting.</yellow> <gray>Use <yellow>/ticket list</yellow>.'
   # <count>
@@ -184,6 +192,10 @@ info:
   opened: '<gray>Opened: <white><time></white> on <white><server>'
   # <description>
   description: '<gray>Details: <white><description>'
+  # <staff>
+  lead: '<gray>Handled by: <gold><staff>'
+  # <helpers>
+  helpers: '<gray>Helpers: <gold><helpers>'
 
 reject:
   # <owner>
@@ -191,6 +203,71 @@ reject:
   # <owner>
   not-waiting: '<prefix> <gold><owner></gold> <red>has no waiting ticket.'
   reason-required: '<prefix> <red>Give a reason: <yellow>/ticket reject \<player> \<reason></yellow>'
+
+transfer:
+  # <staff> <owner>
+  done: '<prefix> <green>You handed <gold><owner></gold>''s ticket to <gold><staff></gold>.'
+  # <from> <owner>
+  received: '<prefix> <gold><from></gold> <yellow>handed you <gold><owner></gold>''s ticket.</yellow> <gray>Use <yellow>/ticket info</yellow>.'
+  # <staff>
+  target-offline: '<prefix> <gold><staff></gold> <red>is not online.'
+  # <staff>
+  target-off-duty: '<prefix> <gold><staff></gold> <red>is off duty.'
+  # <staff>
+  target-busy: '<prefix> <gold><staff></gold> <red>is already handling a ticket.'
+  # <staff>
+  target-is-owner: '<prefix> <gold><staff></gold> <red>opened this ticket, so they cannot handle it.'
+  # <staff>
+  target-own-ticket: '<prefix> <gold><staff></gold> <red>has a ticket of their own being handled, and takes nothing on until it is finished.'
+  # <staff>
+  not-staff: '<prefix> <gold><staff></gold> <red>is not staff.'
+
+join:
+  # <owner>
+  done: '<prefix> <green>You are now helping with <gold><owner></gold>''s ticket.</green> <gray>Use <yellow>/ticket leave</yellow> to stop.'
+  not-mentor: '<prefix> <red>You can only join the tickets of staff you mentor.'
+  own-ticket: '<prefix> <red>You cannot help with your own ticket.'
+  already: '<prefix> <red>You are already working on that ticket.'
+  own-ticket-handled: '<prefix> <red>Your own ticket is being handled.</red> <gray>You can join others once it is finished.'
+  # <owner>
+  none: '<prefix> <gold><owner></gold> <red>has no ticket that is being handled.'
+
+leave:
+  # <owner>
+  done: '<prefix> <gray>You stopped helping with <gold><owner></gold>''s ticket.'
+  none: '<prefix> <red>You are not helping with a ticket.'
+
+escalate:
+  # <staff> <owner> <tier>
+  done: '<prefix> <green>You passed <gold><owner></gold>''s ticket up to <gold><staff></gold> <gray>(<tier><gray>)</gray>.'
+  # <from> <owner>
+  received: '<prefix> <gold><from></gold> <yellow>escalated <gold><owner></gold>''s ticket to you.</yellow> <gray>Use <yellow>/ticket info</yellow>.'
+  no-higher-tier: '<prefix> <red>There is no tier above yours to escalate to.'
+  # <tier>
+  none-available: '<prefix> <red>Nobody from <tier><red> is free right now.</red> <gray>They have been notified.'
+  not-available: '<prefix> <red>They are no longer free to take the ticket.</red> <gray>Use <yellow>/ticket escalate</yellow> again.'
+  unavailable: '<prefix> <red>Could not find out who is online right now.</red> <gray>Try again in a moment.'
+  title: '<light_purple><b>Escalate this ticket'
+  # <tier> <owner>
+  body: '<gray>Pass <gold><owner></gold><gray>''s ticket up to someone from <tier><gray>. They take over, and you are released.'
+  # <staff> <server>
+  candidate: '<white><staff> <gray>· <server>'
+  cancel: '<gray>Cancel'
+
+mentor:
+  # <mentor> <mentee>
+  added: '<prefix> <gold><mentor></gold> <green>can now join <gold><mentee></gold>''s tickets.'
+  # <mentor> <mentee>
+  exists: '<prefix> <gold><mentor></gold> <gray>already mentors <gold><mentee></gold>.'
+  self: '<prefix> <red>Nobody mentors themselves.'
+  # <mentor> <mentee>
+  removed: '<prefix> <gold><mentor></gold> <gray>no longer mentors <gold><mentee></gold>.'
+  # <mentor> <mentee>
+  not-found: '<prefix> <gold><mentor></gold> <red>does not mentor <gold><mentee></gold>.'
+  list-header: '<prefix> <yellow>Mentors:'
+  # <mentor> <mentee>
+  list-row: ' <dark_gray>•</dark_gray> <gold><mentor></gold> <gray>mentors <gold><mentee></gold>'
+  list-empty: '<prefix> <gray>No mentors are set up.'
 
 suspend:
   done: '<prefix> <yellow>Your ticket is suspended.</yellow> <gray>It keeps its place. Use <yellow>/ticket resume</yellow> when you want it taken.'
@@ -232,7 +309,7 @@ duty:
 
 help-text:
   player: '<prefix> <white><b>Support</b></white><newline><yellow>/ticket</yellow> <gray>open the help menu<newline><yellow>/ticket report</yellow> <gray>report a player<newline><yellow>/ticket status</yellow> <gray>check your ticket<newline><yellow>/ticket cancel</yellow> <gray>cancel your waiting ticket<newline><yellow>/ticket stats</yellow> <gray>see ticket statistics'
-  staff: '<white><b>Staff</b></white><newline><yellow>/ticket list</yellow> <gray>view the queue<newline><yellow>/ticket next</yellow> <gray>take the next ticket<newline><yellow>/ticket select \<player></yellow> <gray>take a player''s ticket<newline><yellow>/ticket info · tp · fly</yellow> <gray>work on your ticket<newline><yellow>/ticket close · drop</yellow> <gray>finish your ticket<newline><yellow>/ticket reject \<player></yellow> <gray>turn down a waiting ticket<newline><yellow>/ticket suspend · resume</yellow> <gray>pause your own waiting ticket<newline><yellow>/ticket remove \<player></yellow> <gray>remove all of a player''s tickets<newline><yellow>/ticket duty off \<time> · on · list</yellow> <gray>stop or start getting tickets<newline><yellow>/ticket stats [name] · top · history</yellow> <gray>see who finished what'
+  staff: '<white><b>Staff</b></white><newline><yellow>/ticket list</yellow> <gray>view the queue<newline><yellow>/ticket next</yellow> <gray>take the next ticket<newline><yellow>/ticket select \<player></yellow> <gray>take a player''s ticket<newline><yellow>/ticket info · tp · fly</yellow> <gray>work on your ticket<newline><yellow>/ticket close · drop</yellow> <gray>finish your ticket<newline><yellow>/ticket reject \<player></yellow> <gray>turn down a waiting ticket<newline><yellow>/ticket transfer \<staff> · escalate</yellow> <gray>hand your ticket to someone else<newline><yellow>/ticket join \<player> · leave</yellow> <gray>help with another''s ticket<newline><yellow>/ticket return</yellow> <gray>go back to where you were<newline><yellow>/ticket suspend · resume</yellow> <gray>pause your own waiting ticket<newline><yellow>/ticket remove \<player></yellow> <gray>remove all of a player''s tickets<newline><yellow>/ticket duty off \<time> · on · list</yellow> <gray>stop or start getting tickets<newline><yellow>/ticket stats [name] · top · history</yellow> <gray>see who finished what'
 
 # <version> <authors>
 about: '<prefix> <white>Tickers <gray>v<white><version></white> by <white><authors>'

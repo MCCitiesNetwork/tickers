@@ -3,8 +3,12 @@ package com.minecraftcitiesnetwork.tickers.command;
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import com.minecraftcitiesnetwork.tickers.collab.EscalateResult;
+import com.minecraftcitiesnetwork.tickers.collab.EscalationOptions;
+import com.minecraftcitiesnetwork.tickers.collab.MentorshipEntry;
 import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.config.Tier;
 import com.minecraftcitiesnetwork.tickers.duty.DutyResult;
 import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
@@ -15,6 +19,7 @@ import com.minecraftcitiesnetwork.tickers.ticket.CancelResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
 import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
+import com.minecraftcitiesnetwork.tickers.ticket.JoinResult;
 import com.minecraftcitiesnetwork.tickers.ticket.NextResult;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
 import com.minecraftcitiesnetwork.tickers.ticket.QueueEntry;
@@ -27,6 +32,7 @@ import com.minecraftcitiesnetwork.tickers.ticket.StatsResult;
 import com.minecraftcitiesnetwork.tickers.ticket.StatusResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
 import com.minecraftcitiesnetwork.tickers.ticket.Times;
+import com.minecraftcitiesnetwork.tickers.ticket.TransferResult;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,7 +40,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.jetbrains.annotations.NotNull;
 
@@ -192,6 +200,110 @@ public final class TicketReplies {
                     MessageContainer.value("server", unknown.server()));
             case ReturnResult.PlaceGone ignored -> message(MessageKeys.HANDLING_RETURN_GONE);
         };
+    }
+
+    /** @param targetName the staff member the ticket was to go to, as typed or as known */
+    public @NotNull Component transfer(@NotNull TransferResult result, @NotNull String targetName,
+                                       @NotNull Map<UUID, Optional<String>> names) {
+        TagResolver target = MessageContainer.value("staff", targetName);
+        return switch (result) {
+            case TransferResult.Transferred transferred -> message(MessageKeys.TRANSFER_DONE, target,
+                    owner(transferred.ticket(), names));
+            case TransferResult.NotLeading ignored -> message(MessageKeys.HANDLING_NOT_HANDLING);
+            case TransferResult.TargetOffline ignored -> message(MessageKeys.TRANSFER_TARGET_OFFLINE, target);
+            case TransferResult.TargetOffDuty ignored -> message(MessageKeys.TRANSFER_TARGET_OFF_DUTY, target);
+            case TransferResult.TargetBusy ignored -> message(MessageKeys.TRANSFER_TARGET_BUSY, target);
+            case TransferResult.TargetIsOwner ignored -> message(MessageKeys.TRANSFER_TARGET_IS_OWNER, target);
+            case TransferResult.TargetOwnTicketHandled ignored -> message(MessageKeys.TRANSFER_TARGET_OWN_TICKET,
+                    target);
+            case TransferResult.NotStaff ignored -> message(MessageKeys.TRANSFER_NOT_STAFF, target);
+        };
+    }
+
+    /** @param ownerName the player whose ticket was to be joined, as typed */
+    public @NotNull Component join(@NotNull JoinResult result, @NotNull String ownerName) {
+        TagResolver owner = MessageContainer.value("owner", ownerName);
+        return switch (result) {
+            case JoinResult.Joined ignored -> message(MessageKeys.JOIN_DONE, owner);
+            case JoinResult.NotMentor ignored -> message(MessageKeys.JOIN_NOT_MENTOR);
+            case JoinResult.OwnTicket ignored -> message(MessageKeys.JOIN_OWN_TICKET);
+            case JoinResult.AlreadyOnTicket ignored -> message(MessageKeys.JOIN_ALREADY);
+            case JoinResult.OwnTicketHandled ignored -> message(MessageKeys.JOIN_OWN_TICKET_HANDLED);
+            case JoinResult.NoActiveTicket ignored -> message(MessageKeys.JOIN_NONE, owner);
+        };
+    }
+
+    /** @param left the ticket the helper stopped helping on; empty when they were helping on none */
+    public @NotNull Component left(@NotNull Optional<Ticket> left, @NotNull Map<UUID, Optional<String>> names) {
+        return left.map(ticket -> message(MessageKeys.LEAVE_DONE, owner(ticket, names)))
+                .orElseGet(() -> message(MessageKeys.LEAVE_NONE));
+    }
+
+    /** How a tier is shown. Its name is the server owner's own template, so it is parsed. */
+    public @NotNull Component tierLabel(@NotNull Tier tier) {
+        return MiniMessage.miniMessage().deserialize(tier.name());
+    }
+
+    /** What a lead is told when there is nobody to pick from, so no dialog is shown. */
+    public @NotNull Component escalationNotice(@NotNull EscalationOptions options) {
+        return switch (options) {
+            case EscalationOptions.Available available -> message(MessageKeys.ESCALATE_NONE_AVAILABLE,
+                    MessageContainer.markup("tier", tierLabel(available.tier())));
+            case EscalationOptions.NotLeading ignored -> message(MessageKeys.HANDLING_NOT_HANDLING);
+            case EscalationOptions.NoHigherTier ignored -> message(MessageKeys.ESCALATE_NO_HIGHER_TIER);
+            case EscalationOptions.Unavailable ignored -> message(MessageKeys.ESCALATE_UNAVAILABLE);
+        };
+    }
+
+    /** @param targetName the staff member the ticket was escalated to */
+    public @NotNull Component escalated(@NotNull EscalateResult result, @NotNull String targetName,
+                                        @NotNull Map<UUID, Optional<String>> names) {
+        return switch (result) {
+            case EscalateResult.Escalated escalated -> message(MessageKeys.ESCALATE_DONE,
+                    MessageContainer.value("staff", targetName), owner(escalated.ticket(), names),
+                    MessageContainer.markup("tier", tierLabel(escalated.tier())));
+            case EscalateResult.NotAvailable ignored -> message(MessageKeys.ESCALATE_NOT_AVAILABLE);
+            case EscalateResult.Refused refused -> transfer(refused.reason(), targetName, names);
+        };
+    }
+
+    public @NotNull Component mentorAdded(boolean added, @NotNull String mentorName, @NotNull String menteeName) {
+        return message(added ? MessageKeys.MENTOR_ADDED : MessageKeys.MENTOR_EXISTS,
+                MessageContainer.value("mentor", mentorName), MessageContainer.value("mentee", menteeName));
+    }
+
+    public @NotNull Component mentorRemoved(boolean removed, @NotNull String mentorName,
+                                            @NotNull String menteeName) {
+        return message(removed ? MessageKeys.MENTOR_REMOVED : MessageKeys.MENTOR_NOT_FOUND,
+                MessageContainer.value("mentor", mentorName), MessageContainer.value("mentee", menteeName));
+    }
+
+    public @NotNull List<Component> mentorList(@NotNull List<MentorshipEntry> mentorships,
+                                               @NotNull Map<UUID, Optional<String>> names) {
+        if (mentorships.isEmpty()) {
+            return List.of(message(MessageKeys.MENTOR_LIST_EMPTY));
+        }
+        List<Component> lines = new ArrayList<>();
+        lines.add(message(MessageKeys.MENTOR_LIST_HEADER));
+        for (MentorshipEntry entry : mentorships) {
+            lines.add(message(MessageKeys.MENTOR_LIST_ROW,
+                    MessageContainer.value("mentor", Names.display(entry.mentor(), names)),
+                    MessageContainer.value("mentee", Names.display(entry.mentee(), names))));
+        }
+        return lines;
+    }
+
+    /** Who is working on a ticket: its lead, and its helpers when it has any. */
+    public @NotNull List<Component> infoHandlers(@NotNull Ticket ticket, @NotNull List<UUID> helpers,
+                                                 @NotNull Map<UUID, Optional<String>> names) {
+        List<Component> lines = new ArrayList<>();
+        ticket.lead().ifPresent(lead -> lines.add(message(MessageKeys.INFO_LEAD,
+                MessageContainer.value("staff", Names.display(lead, names)))));
+        if (!helpers.isEmpty()) {
+            lines.add(message(MessageKeys.INFO_HELPERS, MessageContainer.value("helpers", helpers.stream()
+                    .map(helper -> Names.display(helper, names)).collect(Collectors.joining(", ")))));
+        }
+        return lines;
     }
 
     public @NotNull Component suspend(@NotNull SuspendResult result) {

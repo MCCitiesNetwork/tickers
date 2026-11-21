@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
@@ -206,6 +207,21 @@ public final class DialogRenderer {
         ActionButton back = ActionButton.builder(this.messages.messageFor(MessageKeys.DIALOG_BACK))
                 .action(click((player, response) -> onBack.accept(player))).build();
         return dialog(base, DialogType.multiAction(buttons).columns(1).exitAction(back).build());
+    }
+
+    public @NotNull Dialog escalate(@NotNull EscalateModel model, @NotNull BiConsumer<Player, UUID> onChosen) {
+        List<ActionButton> buttons = new ArrayList<>();
+        for (EscalateRow row : model.rows()) {
+            buttons.add(ActionButton.builder(row.label()).width(ROW_WIDTH)
+                    .action(click((player, response) -> onChosen.accept(player, row.staff()))).build());
+        }
+        DialogBase base = DialogBase.builder(model.title())
+                .canCloseWithEscape(true)
+                .afterAction(DialogBase.DialogAfterAction.CLOSE)
+                .body(List.of(DialogBody.plainMessage(model.body(), ROW_WIDTH)))
+                .build();
+        ActionButton cancel = ActionButton.builder(this.messages.messageFor(MessageKeys.ESCALATE_CANCEL)).build();
+        return dialog(base, DialogType.multiAction(buttons).columns(1).exitAction(cancel).build());
     }
 
     public @NotNull Dialog shop(@NotNull ShopModel model, @NotNull BiConsumer<Player, String> onReward) {

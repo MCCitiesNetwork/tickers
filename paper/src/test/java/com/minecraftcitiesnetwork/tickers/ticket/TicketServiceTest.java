@@ -342,6 +342,24 @@ class TicketServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void closingOrDroppingATicketNamesItsHelpersSoTheyStopHandlingWhereverTheyAre() {
+        UUID staff = UUID.randomUUID();
+        UUID helper = UUID.randomUUID();
+        TicketTransitions transitions = new TicketTransitions(database, this.clock, this.settings,
+                new AtomicReference<>(TestShops.shipped()));
+        long id = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        this.service.claim(id, staff, "Mod").join();
+        transitions.joinAsHelper(id, helper, true);
+        this.published.clear();
+
+        this.service.close(staff, "Mod").join();
+
+        TicketEventMessage closed = this.published.stream()
+                .filter(message -> message.type() == TicketEventType.CLOSED).findFirst().orElseThrow();
+        Assertions.assertEquals(List.of(helper), closed.uuids(TicketEventMessage.RELEASED));
+    }
+
+    @Test
     void statusOfASuspendedTicketSaysSo() {
         UUID owner = UUID.randomUUID();
         open(owner);

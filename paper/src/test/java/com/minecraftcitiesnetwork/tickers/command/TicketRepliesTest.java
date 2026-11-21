@@ -3,10 +3,14 @@ package com.minecraftcitiesnetwork.tickers.command;
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import com.minecraftcitiesnetwork.tickers.collab.EscalateResult;
+import com.minecraftcitiesnetwork.tickers.collab.EscalationOptions;
+import com.minecraftcitiesnetwork.tickers.collab.MentorshipEntry;
 import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
 import com.minecraftcitiesnetwork.tickers.config.TestMenus;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.config.Tier;
 import com.minecraftcitiesnetwork.tickers.duty.DutyResult;
 import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
@@ -18,6 +22,7 @@ import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
 import com.minecraftcitiesnetwork.tickers.ticket.Credits;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
 import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
+import com.minecraftcitiesnetwork.tickers.ticket.JoinResult;
 import com.minecraftcitiesnetwork.tickers.ticket.NextResult;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
 import com.minecraftcitiesnetwork.tickers.ticket.QueueEntry;
@@ -30,6 +35,7 @@ import com.minecraftcitiesnetwork.tickers.ticket.StatsResult;
 import com.minecraftcitiesnetwork.tickers.ticket.StatusResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
 import com.minecraftcitiesnetwork.tickers.ticket.Times;
+import com.minecraftcitiesnetwork.tickers.ticket.TransferResult;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import java.time.Duration;
 import java.time.Instant;
@@ -39,6 +45,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assertions;
@@ -289,6 +296,112 @@ class TicketRepliesTest {
         Component offer = this.messages.messageFor(MessageKeys.HANDLING_RETURN_OFFER);
 
         Assertions.assertTrue(offer.toString().contains("/ticket return"), offer.toString());
+    }
+
+    @Test
+    void everyTransferOutcomeHasItsOwnReplyNamingTheTarget() {
+        TagResolver target = MessageContainer.value("staff", "Senior");
+        Ticket handed = ticket(TicketStage.IN_PROGRESS);
+
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.TRANSFER_DONE, target,
+                        MessageContainer.value("owner", "Steve")),
+                this.replies.transfer(new TransferResult.Transferred(handed, this.staff, UUID.randomUUID(),
+                        Optional.empty()), "Senior", this.names));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_NOT_HANDLING),
+                this.replies.transfer(new TransferResult.NotLeading(), "Senior", this.names));
+        Map<TransferResult, String> refusals = Map.of(
+                new TransferResult.TargetOffline(), MessageKeys.TRANSFER_TARGET_OFFLINE,
+                new TransferResult.TargetOffDuty(), MessageKeys.TRANSFER_TARGET_OFF_DUTY,
+                new TransferResult.TargetBusy(), MessageKeys.TRANSFER_TARGET_BUSY,
+                new TransferResult.TargetIsOwner(), MessageKeys.TRANSFER_TARGET_IS_OWNER,
+                new TransferResult.TargetOwnTicketHandled(), MessageKeys.TRANSFER_TARGET_OWN_TICKET,
+                new TransferResult.NotStaff(), MessageKeys.TRANSFER_NOT_STAFF);
+        refusals.forEach((result, key) -> Assertions.assertEquals(this.messages.messageFor(key, target),
+                this.replies.transfer(result, "Senior", this.names)));
+    }
+
+    @Test
+    void joiningAndLeavingHaveAReplyPerOutcome() {
+        TagResolver owner = MessageContainer.value("owner", "Steve");
+        Ticket joined = ticket(TicketStage.IN_PROGRESS);
+
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.JOIN_DONE, owner),
+                this.replies.join(new JoinResult.Joined(joined, Optional.empty()), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.JOIN_NOT_MENTOR),
+                this.replies.join(new JoinResult.NotMentor(), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.JOIN_OWN_TICKET),
+                this.replies.join(new JoinResult.OwnTicket(), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.JOIN_ALREADY),
+                this.replies.join(new JoinResult.AlreadyOnTicket(), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.JOIN_OWN_TICKET_HANDLED),
+                this.replies.join(new JoinResult.OwnTicketHandled(), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.JOIN_NONE, owner),
+                this.replies.join(new JoinResult.NoActiveTicket(), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.LEAVE_DONE, owner),
+                this.replies.left(Optional.of(joined), this.names));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.LEAVE_NONE),
+                this.replies.left(Optional.empty(), this.names));
+    }
+
+    @Test
+    void escalationRepliesCoverNobodyFreeNoHigherTierAndTheHandover() {
+        Tier moderator = new Tier("moderator", "<aqua>Moderator", "tickers.tier.moderator");
+        TagResolver tier = MessageContainer.markup("tier", this.replies.tierLabel(moderator));
+        Ticket led = ticket(TicketStage.IN_PROGRESS);
+
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.ESCALATE_NONE_AVAILABLE, tier),
+                this.replies.escalationNotice(new EscalationOptions.Available(led, moderator, List.of())));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.ESCALATE_NO_HIGHER_TIER),
+                this.replies.escalationNotice(new EscalationOptions.NoHigherTier()));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.HANDLING_NOT_HANDLING),
+                this.replies.escalationNotice(new EscalationOptions.NotLeading()));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.ESCALATE_UNAVAILABLE),
+                this.replies.escalationNotice(new EscalationOptions.Unavailable()));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.ESCALATE_DONE,
+                        MessageContainer.value("staff", "Senior"), MessageContainer.value("owner", "Steve"), tier),
+                this.replies.escalated(new EscalateResult.Escalated(led, UUID.randomUUID(), moderator), "Senior",
+                        this.names));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.ESCALATE_NOT_AVAILABLE),
+                this.replies.escalated(new EscalateResult.NotAvailable(), "Senior", this.names));
+        // A refused handover is explained exactly as a refused transfer is.
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.TRANSFER_TARGET_BUSY,
+                        MessageContainer.value("staff", "Senior")),
+                this.replies.escalated(new EscalateResult.Refused(new TransferResult.TargetBusy()), "Senior",
+                        this.names));
+    }
+
+    @Test
+    void mentorRepliesNameBothPeople() {
+        TagResolver[] both = {MessageContainer.value("mentor", "Senior"), MessageContainer.value("mentee", "Mod")};
+
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.MENTOR_ADDED, both),
+                this.replies.mentorAdded(true, "Senior", "Mod"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.MENTOR_EXISTS, both),
+                this.replies.mentorAdded(false, "Senior", "Mod"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.MENTOR_REMOVED, both),
+                this.replies.mentorRemoved(true, "Senior", "Mod"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.MENTOR_NOT_FOUND, both),
+                this.replies.mentorRemoved(false, "Senior", "Mod"));
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.MENTOR_LIST_EMPTY)),
+                this.replies.mentorList(List.of(), this.names));
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.MENTOR_LIST_HEADER),
+                        this.messages.messageFor(MessageKeys.MENTOR_LIST_ROW,
+                                MessageContainer.value("mentor", "Mod"), MessageContainer.value("mentee", "Steve"))),
+                this.replies.mentorList(List.of(new MentorshipEntry(this.staff, this.owner)), this.names));
+    }
+
+    @Test
+    void infoNamesTheLeadAndAnyHelpers() {
+        UUID helper = UUID.randomUUID();
+        Map<UUID, Optional<String>> known = Map.of(this.staff, Optional.of("Mod"), helper, Optional.of("Senior"));
+
+        Assertions.assertEquals(List.of(
+                        this.messages.messageFor(MessageKeys.INFO_LEAD, MessageContainer.value("staff", "Mod")),
+                        this.messages.messageFor(MessageKeys.INFO_HELPERS, MessageContainer.value("helpers", "Senior"))),
+                this.replies.infoHandlers(ticket(TicketStage.IN_PROGRESS), List.of(helper), known));
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.INFO_LEAD,
+                        MessageContainer.value("staff", "Mod"))),
+                this.replies.infoHandlers(ticket(TicketStage.IN_PROGRESS), List.of(), known));
     }
 
     @Test

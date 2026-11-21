@@ -266,11 +266,21 @@ public final class TicketService {
                 .filter(ticket -> ticket.stage() == TicketStage.WAITING).findFirst());
     }
 
+    /**
+     * The helpers on the ticket a staff member leads, read just before it is finished. Finishing
+     * releases them, and they need telling wherever they are.
+     */
+    private @NotNull List<UUID> helpersOfLed(@NotNull UUID lead) {
+        return this.repository.ledBy(lead).map(ticket -> this.repository.helpersOf(ticket.id())).orElse(List.of());
+    }
+
     public @NotNull CompletableFuture<FinishResult> drop(@NotNull UUID lead, @NotNull String leadName) {
         return async("drop a ticket", () -> {
+            List<UUID> helpers = helpersOfLed(lead);
             FinishResult result = this.transitions.drop(lead);
             if (result instanceof FinishResult.Finished finished) {
-                publish(TicketEventType.DROPPED, finished.ticket(), Optional.of(lead), Optional.of(leadName), Map.of());
+                publish(TicketEventType.DROPPED, finished.ticket(), Optional.of(lead), Optional.of(leadName),
+                        Map.of(TicketEventMessage.RELEASED, TicketEventMessage.joined(helpers)));
             }
             return result;
         });
@@ -278,10 +288,12 @@ public final class TicketService {
 
     public @NotNull CompletableFuture<FinishResult> close(@NotNull UUID lead, @NotNull String leadName) {
         return async("close a ticket", () -> {
+            List<UUID> helpers = helpersOfLed(lead);
             FinishResult result = this.transitions.close(lead);
             if (result instanceof FinishResult.Finished finished) {
                 publish(TicketEventType.CLOSED, finished.ticket(), Optional.of(lead), Optional.of(leadName),
-                        Map.of(TicketEventMessage.CREDITED, joined(finished.credits())));
+                        Map.of(TicketEventMessage.CREDITED, joined(finished.credits()),
+                                TicketEventMessage.RELEASED, TicketEventMessage.joined(helpers)));
                 publishPointsEarned(finished.ticket(), finished.credits());
             }
             return result;

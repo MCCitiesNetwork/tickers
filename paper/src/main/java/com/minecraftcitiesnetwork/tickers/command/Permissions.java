@@ -36,6 +36,14 @@ public final class Permissions {
     public static final String POINTS_LOG = "tickers.command.points.log";
     public static final String POINTS_ADJUST = "tickers.command.points.adjust";
 
+    public static final String TRANSFER = "tickers.command.transfer";
+    /** Joining a mentee's ticket as a helper, and leaving it. */
+    public static final String JOIN = "tickers.command.join";
+    /** Joining any ticket as a helper, without being a mentor of its lead. */
+    public static final String JOIN_ANY = "tickers.command.join.any";
+    public static final String ESCALATE = "tickers.command.escalate";
+    /** Setting up who mentors whom. */
+    public static final String MENTOR_MANAGE = "tickers.command.mentor.manage";
     /** Going back to where you were before a ticket moved you. */
     public static final String RETURN = "tickers.command.return";
     /** Removing every ticket a player has. */

@@ -7,14 +7,19 @@ import com.minecraftcitiesnetwork.tickers.api.event.TicketCancelledEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClaimedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClosedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketDroppedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketEscalatedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketEscalationUnavailableEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketHeldEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketHelperJoinedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketHelperLeftEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketOpenedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRejectedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRemovedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRequeuedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketResumedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketSuspendedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketTransferredEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketUnsuspendedEvent;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
@@ -27,12 +32,14 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -59,6 +66,8 @@ public final class EventDelivery {
     private final Clock clock;
     private final Consumer<UUID> handlingEnded;
     private final Predicate<UUID> onDuty;
+    private final BiConsumer<UUID, Ticket> handlingStarted;
+    private final Function<String, Component> tierLabel;
 
     /**
      * @param categoryLabel how a category id is shown, in its own colour
@@ -66,12 +75,17 @@ public final class EventDelivery {
      * @param handlingEnded told, on the main thread, of a staff member on this server who stopped
      *                      handling a ticket without doing anything themselves, so their effects end
      * @param onDuty        whether a staff member is taking tickets; off-duty staff get no staff alerts
+     * @param handlingStarted told, on the main thread, of a staff member on this server who was handed a
+     *                      ticket by someone else, so their effects start and they go to the owner
+     * @param tierLabel     how a staff tier's id is shown
      */
     public EventDelivery(@NotNull LocalPlayers players, @NotNull MessageContainer messages,
                          @NotNull NameResolver names, @NotNull AtomicReference<TicketSettings> settings,
                          @NotNull Function<String, Component> categoryLabel, @NotNull Consumer<TicketEvent> firer,
                          @NotNull String serverId, @NotNull Executor mainThread, @NotNull Clock clock,
-                         @NotNull Consumer<UUID> handlingEnded, @NotNull Predicate<UUID> onDuty) {
+                         @NotNull Consumer<UUID> handlingEnded, @NotNull Predicate<UUID> onDuty,
+                         @NotNull BiConsumer<UUID, Ticket> handlingStarted,
+                         @NotNull Function<String, Component> tierLabel) {
         this.players = players;
         this.messages = messages;
         this.names = names;
@@ -83,6 +97,8 @@ public final class EventDelivery {
         this.clock = clock;
         this.handlingEnded = handlingEnded;
         this.onDuty = onDuty;
+        this.handlingStarted = handlingStarted;
+        this.tierLabel = tierLabel;
     }
 
     /** Looks up the names the event needs, then delivers on the main thread. Safe from any thread. */
@@ -91,6 +107,9 @@ public final class EventDelivery {
         toResolve.add(message.ticket().owner());
         message.ticket().lead().ifPresent(toResolve::add);
         reported(message).ifPresent(toResolve::add);
+        for (String key : List.of(TicketEventMessage.FROM, TicketEventMessage.TO, TicketEventMessage.HELPER)) {
+            toResolve.addAll(message.uuids(key));
+        }
         this.names.namesOf(toResolve).thenAcceptAsync(resolved -> deliverNow(message, resolved), this.mainThread);
     }
 
@@ -140,11 +159,13 @@ public final class EventDelivery {
                 this.firer.accept(new TicketRejectedEvent(ticket, message.actor(), local, reason));
             }
             case DROPPED -> {
+                releaseHelpers(message, ownerName);
                 send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_DROPPED_OWNER,
                         MessageContainer.value("staff", staffName)));
                 this.firer.accept(new TicketDroppedEvent(ticket, message.actor(), local));
             }
             case CLOSED -> {
+                releaseHelpers(message, ownerName);
                 send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_CLOSED_OWNER,
                         MessageContainer.value("staff", staffName)));
                 this.firer.accept(new TicketClosedEvent(ticket, message.actor(), local));
@@ -159,6 +180,53 @@ public final class EventDelivery {
                 this.firer.accept(new PointsEarnedEvent(ticket, local, earner, Long.parseLong(points),
                         Long.parseLong(balance)));
             }
+            case TRANSFERRED -> {
+                UUID from = UUID.fromString(message.data().get(TicketEventMessage.FROM));
+                UUID to = UUID.fromString(message.data().get(TicketEventMessage.TO));
+                String toName = Names.display(to, resolved);
+                send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_CLAIMED_OWNER,
+                        MessageContainer.value("staff", toName)));
+                handOver(ticket, to, this.messages.messageFor(MessageKeys.TRANSFER_RECEIVED,
+                        MessageContainer.value("from", staffName), MessageContainer.value("owner", ownerName)));
+                Component alert = this.messages.messageFor(MessageKeys.ALERT_CLAIMED_STAFF,
+                        MessageContainer.value("staff", toName), MessageContainer.value("owner", ownerName),
+                        MessageContainer.value("waiting", waiting));
+                // Both of them, and the owner, have their own message.
+                for (UUID staff : localStaffExcept(ticket.owner())) {
+                    if (!staff.equals(from) && !staff.equals(to)) {
+                        send(staff, alert);
+                    }
+                }
+                this.firer.accept(new TicketTransferredEvent(ticket, message.actor(), local, from, to));
+            }
+            case ESCALATED -> {
+                UUID from = UUID.fromString(message.data().get(TicketEventMessage.FROM));
+                UUID to = UUID.fromString(message.data().get(TicketEventMessage.TO));
+                String tier = message.data().getOrDefault(TicketEventMessage.TIER, "");
+                send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_ESCALATED_OWNER,
+                        MessageContainer.value("staff", Names.display(to, resolved)),
+                        MessageContainer.markup("tier", this.tierLabel.apply(tier))));
+                handOver(ticket, to, this.messages.messageFor(MessageKeys.ESCALATE_RECEIVED,
+                        MessageContainer.value("from", staffName), MessageContainer.value("owner", ownerName)));
+                this.firer.accept(new TicketEscalatedEvent(ticket, message.actor(), local, from, to, tier));
+            }
+            case HELPER_JOINED, HELPER_LEFT -> {
+                UUID helper = UUID.fromString(message.data().get(TicketEventMessage.HELPER));
+                boolean joined = message.type() == TicketEventType.HELPER_JOINED;
+                // The helper's name travels with the event: they are its actor.
+                Component alert = this.messages.messageFor(
+                        joined ? MessageKeys.ALERT_HELPER_JOINED : MessageKeys.ALERT_HELPER_LEFT,
+                        MessageContainer.value("helper", message.actorName()
+                                .orElseGet(() -> Names.display(helper, resolved))));
+                send(ticket.owner(), alert);
+                ticket.lead().ifPresent(lead -> send(lead, alert));
+                this.firer.accept(joined ? new TicketHelperJoinedEvent(ticket, message.actor(), local, helper)
+                        : new TicketHelperLeftEvent(ticket, message.actor(), local, helper));
+            }
+            // The lead has the reply to their own command. Staff of that tier who are offline are
+            // reached through the notification system, which listens for this event.
+            case ESCALATION_UNAVAILABLE -> this.firer.accept(new TicketEscalationUnavailableEvent(ticket,
+                    message.actor(), local, message.data().getOrDefault(TicketEventMessage.TIER, "")));
             case HELD -> {
                 sendHoldNotice(message, ownerName, staffName);
                 boolean leadAway = HoldParty.LEAD.name().equals(message.data().get(TicketEventMessage.PARTY));
@@ -224,6 +292,20 @@ public final class EventDelivery {
     private @NotNull Instant deadline(@NotNull TicketEventMessage message) {
         String deadline = message.data().get(TicketEventMessage.DEADLINE);
         return deadline == null ? this.clock.instant() : Instant.parse(deadline);
+    }
+
+    /** Tells a staff member on this server that a ticket is now theirs, and starts their handling of it. */
+    private void handOver(@NotNull Ticket ticket, @NotNull UUID to, @NotNull Component alert) {
+        if (this.players.audience(to).isPresent()) {
+            send(to, alert);
+            this.handlingStarted.accept(to, ticket);
+        }
+    }
+
+    /** The helpers of a ticket that has just finished stop handling it, wherever they are. */
+    private void releaseHelpers(@NotNull TicketEventMessage message, @NotNull String ownerName) {
+        release(message, this.messages.messageFor(MessageKeys.ALERT_HELPER_ENDED,
+                MessageContainer.value("owner", ownerName)));
     }
 
     /** Ends handling for the released staff who are on this server, and tells them why. */

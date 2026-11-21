@@ -2,6 +2,9 @@ package com.minecraftcitiesnetwork.tickers.command;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
+import com.minecraftcitiesnetwork.tickers.collab.CollaborationService;
+import com.minecraftcitiesnetwork.tickers.collab.MentorService;
+import com.minecraftcitiesnetwork.tickers.dialog.CollabDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.HistoryDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.QueueDialogs;
@@ -16,11 +19,13 @@ import com.minecraftcitiesnetwork.tickers.shop.PointsService;
 import com.minecraftcitiesnetwork.tickers.stats.StaffStats;
 import com.minecraftcitiesnetwork.tickers.stats.StatsService;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
+import com.minecraftcitiesnetwork.tickers.ticket.JoinResult;
 import com.minecraftcitiesnetwork.tickers.ticket.NextResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SelectResult;
 import com.minecraftcitiesnetwork.tickers.ticket.StatusResult;
 import com.minecraftcitiesnetwork.tickers.ticket.TicketDetails;
 import com.minecraftcitiesnetwork.tickers.ticket.TicketService;
+import com.minecraftcitiesnetwork.tickers.ticket.TransferResult;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -44,6 +49,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -68,6 +74,9 @@ public final class TicketCommand {
     private static final String COUNT = "count";
     private static final int DEFAULT_TOP = 10;
     private static final int MAX_TOP = 50;
+    private static final String STAFF = "staff";
+    private static final String MENTOR = "mentor";
+    private static final String MENTEE = "mentee";
     private static final String TIME = "time";
     private static final String DURATION = "duration";
     private static final String CONSOLE_NAME = "Console";
@@ -90,7 +99,8 @@ public final class TicketCommand {
                                @NotNull StatsService stats, @NotNull PointsService points,
                                @NotNull StatsReplies statsReplies, @NotNull ShopDialogs shopDialogs,
                                @NotNull HistoryDialogs historyDialogs, @NotNull BooleanSupplier shopEnabled,
-                               @NotNull DutyService duty) {
+                               @NotNull DutyService duty, @NotNull CollaborationService collab,
+                               @NotNull MentorService mentors, @NotNull CollabDialogs collabDialogs) {
     }
 
     public static @NotNull LiteralCommandNode<CommandSourceStack> create(@NotNull Dependencies deps) {
@@ -197,6 +207,33 @@ public final class TicketCommand {
                                 .then(Commands.argument(REASON, StringArgumentType.greedyString())
                                         .executes(context -> reject(deps, context,
                                                 Optional.of(StringArgumentType.getString(context, REASON)))))))
+                .then(Commands.literal("transfer").requires(has(Permissions.TRANSFER))
+                        .then(Commands.argument(STAFF, StringArgumentType.word())
+                                .executes(context -> player(deps, context, player -> named(deps, context, STAFF,
+                                        (target, name) -> transfer(deps, player, target, name))))))
+                .then(Commands.literal("escalate").requires(has(Permissions.ESCALATE))
+                        .executes(context -> player(deps, context, deps.collabDialogs()::openEscalate)))
+                .then(Commands.literal("join").requires(has(Permissions.JOIN))
+                        .then(Commands.argument(PLAYER, StringArgumentType.word())
+                                .executes(context -> player(deps, context, player -> named(deps, context, PLAYER,
+                                        (owner, name) -> join(deps, player, owner, name))))))
+                .then(Commands.literal("leave").requires(has(Permissions.JOIN))
+                        .executes(context -> player(deps, context, player -> leave(deps, player))))
+                .then(Commands.literal("mentor").requires(has(Permissions.MENTOR_MANAGE))
+                        .then(Commands.literal("list")
+                                .executes(context -> lines(deps, sender(context), deps.mentors().list()
+                                        .thenCompose(all -> deps.names().namesOf(all.stream()
+                                                        .flatMap(entry -> Stream.of(entry.mentor(), entry.mentee()))
+                                                        .toList())
+                                                .thenApply(names -> deps.replies().mentorList(all, names))))))
+                        .then(Commands.literal("add")
+                                .then(Commands.argument(MENTOR, StringArgumentType.word())
+                                        .then(Commands.argument(MENTEE, StringArgumentType.word())
+                                                .executes(context -> mentor(deps, context, true)))))
+                        .then(Commands.literal("remove")
+                                .then(Commands.argument(MENTOR, StringArgumentType.word())
+                                        .then(Commands.argument(MENTEE, StringArgumentType.word())
+                                                .executes(context -> mentor(deps, context, false))))))
                 .then(Commands.literal("suspend").requires(has(Permissions.SUSPEND))
                         .executes(context -> player(deps, context, player -> reply(deps, player,
                                 deps.service().suspend(player.getUniqueId(), player.getName())
@@ -329,6 +366,64 @@ public final class TicketCommand {
         return Command.SINGLE_SUCCESS;
     }
 
+    private static void transfer(@NotNull Dependencies deps, @NotNull Player lead, @NotNull UUID target,
+                                 @NotNull String targetName) {
+        deps.collab().transfer(lead.getUniqueId(), lead.getName(), target).thenCompose(result -> {
+            Optional<Ticket> handed = result instanceof TransferResult.Transferred transferred
+                    ? Optional.of(transferred.ticket()) : Optional.empty();
+            return ownerNames(deps, handed).thenApply(names -> (Runnable) () -> {
+                lead.sendMessage(deps.replies().transfer(result, targetName, names));
+                if (handed.isPresent()) {
+                    deps.handling().stopped(lead);
+                }
+            });
+        }).thenAcceptAsync(run -> runIfOnline(lead, run), deps.mainThread())
+                .exceptionally(thrown -> failed(deps, lead));
+    }
+
+    private static void join(@NotNull Dependencies deps, @NotNull Player helper, @NotNull UUID owner,
+                             @NotNull String ownerName) {
+        deps.collab().join(helper.getUniqueId(), helper.getName(), owner, helper.hasPermission(Permissions.JOIN_ANY))
+                .thenAcceptAsync(result -> runIfOnline(helper, () -> {
+                    helper.sendMessage(deps.replies().join(result, ownerName));
+                    if (result instanceof JoinResult.Joined joined) {
+                        deps.handling().joined(helper, joined.ticket());
+                    }
+                }), deps.mainThread())
+                .exceptionally(thrown -> failed(deps, helper));
+    }
+
+    private static void leave(@NotNull Dependencies deps, @NotNull Player helper) {
+        deps.collab().leave(helper.getUniqueId(), helper.getName())
+                .thenCompose(left -> ownerNames(deps, left).thenApply(names -> (Runnable) () -> {
+                    helper.sendMessage(deps.replies().left(left, names));
+                    if (left.isPresent()) {
+                        deps.handling().stopped(helper);
+                    }
+                }))
+                .thenAcceptAsync(run -> runIfOnline(helper, run), deps.mainThread())
+                .exceptionally(thrown -> failed(deps, helper));
+    }
+
+    /** /ticket mentor add and remove: two names, each of someone who has joined. */
+    private static int mentor(@NotNull Dependencies deps, @NotNull CommandContext<CommandSourceStack> context,
+                              boolean add) {
+        CommandSender sender = sender(context);
+        return named(deps, context, MENTOR, (mentor, mentorName) -> named(deps, context, MENTEE,
+                (mentee, menteeName) -> {
+                    if (add && mentor.equals(mentee)) {
+                        sender.sendMessage(deps.replies().message(MessageKeys.MENTOR_SELF));
+                        return;
+                    }
+                    reply(deps, sender, add
+                            ? deps.mentors().add(mentor, mentee, senderId(context))
+                                    .thenApply(added -> deps.replies().mentorAdded(added, mentorName, menteeName))
+                            : deps.mentors().remove(mentor, mentee)
+                                    .thenApply(removed -> deps.replies().mentorRemoved(removed, mentorName,
+                                            menteeName)));
+                }));
+    }
+
     /** /ticket duty off with one argument: the sender's own time off. */
     private static int dutyOff(@NotNull Dependencies deps, @NotNull CommandContext<CommandSourceStack> context) {
         if (!sender(context).hasPermission(Permissions.DUTY)) {
@@ -445,14 +540,22 @@ public final class TicketCommand {
             Set<UUID> involved = new HashSet<>();
             involved.add(ticket.owner());
             Optional.ofNullable(typeData.get(ReportType.REPORTED_FIELD)).map(UUID::fromString).ifPresent(involved::add);
-            return deps.names().namesOf(involved).thenApply(names -> deps.replies().info(ticket, names, typeData));
+            ticket.lead().ifPresent(involved::add);
+            return deps.collab().helpersOf(ticket.id()).thenCompose(helpers -> {
+                involved.addAll(helpers);
+                return deps.names().namesOf(involved).thenApply(names -> {
+                    List<Component> all = new ArrayList<>(deps.replies().info(ticket, names, typeData));
+                    all.addAll(deps.replies().infoHandlers(ticket, helpers, names));
+                    return all;
+                });
+            });
         })));
     }
 
-    /** Runs an action on the ticket the staff member is leading, or tells them they lead none. */
+    /** Runs an action on the ticket the staff member is leading or helping on, or tells them there is none. */
     private static void handled(@NotNull Dependencies deps, @NotNull Player staff,
                                 @NotNull Consumer<Ticket> action) {
-        deps.service().current(staff.getUniqueId())
+        deps.collab().handling(staff.getUniqueId())
                 .thenAcceptAsync(current -> runIfOnline(staff, () -> {
                     if (current.isEmpty()) {
                         staff.sendMessage(deps.replies().message(MessageKeys.HANDLING_NOT_HANDLING));

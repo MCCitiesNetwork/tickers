@@ -21,5 +21,13 @@ public enum TicketEventType {
     SUSPENDED,
     UNSUSPENDED,
     /** Removed by staff, at whatever stage. */
-    REMOVED
+    REMOVED,
+    /** The lead handed it to another staff member. */
+    TRANSFERRED,
+    HELPER_JOINED,
+    HELPER_LEFT,
+    /** Handed up to a staff member of the next tier. */
+    ESCALATED,
+    /** A lead asked to escalate, and nobody of the next tier was free. */
+    ESCALATION_UNAVAILABLE
 }

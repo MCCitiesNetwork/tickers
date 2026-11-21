@@ -58,6 +58,21 @@ permissions:
   tickers.command.reject:
     description: Reject a waiting ticket with /ticket reject.
     default: op
+  tickers.command.transfer:
+    description: Hand your ticket to another staff member with /ticket transfer.
+    default: op
+  tickers.command.join:
+    description: Join a ticket of a staff member you mentor with /ticket join, and leave it with /ticket leave.
+    default: op
+  tickers.command.join.any:
+    description: Join any ticket as a helper, without being a mentor of its handler.
+    default: op
+  tickers.command.escalate:
+    description: Pass your ticket up to the next staff tier with /ticket escalate.
+    default: op
+  tickers.command.mentor.manage:
+    description: Set up who mentors whom with /ticket mentor.
+    default: op
   tickers.command.return:
     description: Go back to where you were before a ticket moved you, with /ticket return.
     default: op
@@ -141,6 +156,11 @@ permissions:
       tickers.command.close: true
       tickers.command.reject: true
       tickers.command.reload: true
+      tickers.command.transfer: true
+      tickers.command.join: true
+      tickers.command.join.any: true
+      tickers.command.escalate: true
+      tickers.command.mentor.manage: true
       tickers.command.return: true
       tickers.command.remove: true
       tickers.command.suspend: true

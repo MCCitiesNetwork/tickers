@@ -4,12 +4,17 @@ import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContai
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketEscalatedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketEscalationUnavailableEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketHeldEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketHelperJoinedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketHelperLeftEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketOpenedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRejectedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRemovedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRequeuedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketTransferredEvent;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
@@ -23,6 +28,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -45,10 +51,12 @@ class EventDeliveryTest {
     private final Map<UUID, String> knownNames = new HashMap<>();
     private final List<UUID> handlingEnded = new ArrayList<>();
     private final Set<UUID> offDuty = new HashSet<>();
+    private final List<UUID> handlingStarted = new ArrayList<>();
     private final EventDelivery delivery = new EventDelivery(this.players, this.messages, new FixedNames(),
             new AtomicReference<>(TestSettings.defaults()), category -> Component.text(category), this.fired::add,
             "lobby", Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC), this.handlingEnded::add,
-            staff -> !this.offDuty.contains(staff));
+            staff -> !this.offDuty.contains(staff), (staff, ticket) -> this.handlingStarted.add(staff),
+            tier -> Component.text(tier.toUpperCase(Locale.ROOT)));
 
     @Test
     void anOpenedTicketAlertsLocalStaffWithASoundButNotOtherPlayersOrItsOwner() {
@@ -268,6 +276,135 @@ class EventDeliveryTest {
 
         Assertions.assertTrue(ownerAudience.received.isEmpty());
         Assertions.assertEquals(1, this.fired.size());
+    }
+
+    @Test
+    void aTransferTellsTheOwnerTheNewHandlerAndStartsHandlingForThemOnTheirServer() {
+        UUID owner = UUID.randomUUID();
+        UUID from = UUID.randomUUID();
+        UUID to = UUID.randomUUID();
+        UUID bystander = UUID.randomUUID();
+        this.knownNames.put(owner, "Steve");
+        this.knownNames.put(to, "Senior");
+        RecordingAudience ownerAudience = this.players.player(owner);
+        RecordingAudience fromAudience = this.players.staff(from);
+        RecordingAudience toAudience = this.players.staff(to);
+        RecordingAudience bystanderAudience = this.players.staff(bystander);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.IN_PROGRESS,
+                Optional.of(to));
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.TRANSFERRED, "lobby", ticket, Optional.of(from),
+                Optional.of("Mod"), 2, Map.of(TicketEventMessage.FROM, from.toString(),
+                TicketEventMessage.TO, to.toString())));
+
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_CLAIMED_OWNER,
+                MessageContainer.value("staff", "Senior"))), ownerAudience.received);
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.TRANSFER_RECEIVED,
+                        MessageContainer.value("from", "Mod"), MessageContainer.value("owner", "Steve"))),
+                toAudience.received);
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_CLAIMED_STAFF,
+                        MessageContainer.value("staff", "Senior"), MessageContainer.value("owner", "Steve"),
+                        MessageContainer.value("waiting", "2"))), bystanderAudience.received);
+        // The one who handed it over has their own reply.
+        Assertions.assertTrue(fromAudience.received.isEmpty());
+        Assertions.assertEquals(List.of(to), this.handlingStarted);
+        TicketTransferredEvent event = Assertions.assertInstanceOf(TicketTransferredEvent.class, this.fired.getFirst());
+        Assertions.assertEquals(from, event.from());
+        Assertions.assertEquals(to, event.to());
+    }
+
+    @Test
+    void anEscalationTellsTheOwnerWhoHasItNowAndTheirTier() {
+        UUID owner = UUID.randomUUID();
+        UUID from = UUID.randomUUID();
+        UUID to = UUID.randomUUID();
+        this.knownNames.put(owner, "Steve");
+        this.knownNames.put(to, "Senior");
+        RecordingAudience ownerAudience = this.players.player(owner);
+        RecordingAudience toAudience = this.players.staff(to);
+        RecordingAudience bystanderAudience = this.players.staff(UUID.randomUUID());
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.IN_PROGRESS,
+                Optional.of(to));
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.ESCALATED, "lobby", ticket, Optional.of(from),
+                Optional.of("Mod"), 0, Map.of(TicketEventMessage.FROM, from.toString(),
+                TicketEventMessage.TO, to.toString(), TicketEventMessage.TIER, "moderator")));
+
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_ESCALATED_OWNER,
+                MessageContainer.value("staff", "Senior"),
+                MessageContainer.markup("tier", Component.text("MODERATOR")))), ownerAudience.received);
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ESCALATE_RECEIVED,
+                        MessageContainer.value("from", "Mod"), MessageContainer.value("owner", "Steve"))),
+                toAudience.received);
+        Assertions.assertTrue(bystanderAudience.received.isEmpty());
+        Assertions.assertEquals(List.of(to), this.handlingStarted);
+        Assertions.assertEquals("moderator",
+                Assertions.assertInstanceOf(TicketEscalatedEvent.class, this.fired.getFirst()).tier());
+    }
+
+    @Test
+    void aHelperJoiningOrLeavingTellsTheOwnerAndTheLeadButNotTheHelper() {
+        UUID owner = UUID.randomUUID();
+        UUID lead = UUID.randomUUID();
+        UUID helper = UUID.randomUUID();
+        RecordingAudience ownerAudience = this.players.player(owner);
+        RecordingAudience leadAudience = this.players.staff(lead);
+        RecordingAudience helperAudience = this.players.staff(helper);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.IN_PROGRESS,
+                Optional.of(lead));
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.HELPER_JOINED, "lobby", ticket,
+                Optional.of(helper), Optional.of("Senior"), 0, Map.of(TicketEventMessage.HELPER, helper.toString())));
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.HELPER_LEFT, "lobby", ticket,
+                Optional.of(helper), Optional.of("Senior"), 0, Map.of(TicketEventMessage.HELPER, helper.toString())));
+
+        List<Component> expected = List.of(
+                this.messages.messageFor(MessageKeys.ALERT_HELPER_JOINED, MessageContainer.value("helper", "Senior")),
+                this.messages.messageFor(MessageKeys.ALERT_HELPER_LEFT, MessageContainer.value("helper", "Senior")));
+        Assertions.assertEquals(expected, ownerAudience.received);
+        Assertions.assertEquals(expected, leadAudience.received);
+        Assertions.assertTrue(helperAudience.received.isEmpty());
+        Assertions.assertEquals(helper,
+                Assertions.assertInstanceOf(TicketHelperJoinedEvent.class, this.fired.getFirst()).helper());
+        Assertions.assertInstanceOf(TicketHelperLeftEvent.class, this.fired.get(1));
+    }
+
+    @Test
+    void escalationUnavailableTellsNobodyInChatButIsFiredForOtherPlugins() {
+        UUID owner = UUID.randomUUID();
+        UUID lead = UUID.randomUUID();
+        RecordingAudience ownerAudience = this.players.player(owner);
+        RecordingAudience leadAudience = this.players.staff(lead);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.IN_PROGRESS,
+                Optional.of(lead));
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.ESCALATION_UNAVAILABLE, "lobby", ticket,
+                Optional.of(lead), Optional.of("Mod"), 0, Map.of(TicketEventMessage.TIER, "moderator")));
+
+        // The lead has the reply to their own command; the request itself goes out through notifications.
+        Assertions.assertTrue(ownerAudience.received.isEmpty());
+        Assertions.assertTrue(leadAudience.received.isEmpty());
+        Assertions.assertEquals("moderator",
+                Assertions.assertInstanceOf(TicketEscalationUnavailableEvent.class, this.fired.getFirst()).tier());
+    }
+
+    @Test
+    void whenATicketIsClosedItsHelpersAreToldAndStopHandling() {
+        UUID owner = UUID.randomUUID();
+        UUID lead = UUID.randomUUID();
+        UUID helper = UUID.randomUUID();
+        this.knownNames.put(owner, "Steve");
+        this.players.player(owner);
+        RecordingAudience helperAudience = this.players.staff(helper);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.FINISHED,
+                Optional.empty());
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.CLOSED, "lobby", ticket, Optional.of(lead),
+                Optional.of("Mod"), 0, Map.of(TicketEventMessage.RELEASED, helper.toString())));
+
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_HELPER_ENDED,
+                MessageContainer.value("owner", "Steve"))), helperAudience.received);
+        Assertions.assertEquals(List.of(helper), this.handlingEnded);
     }
 
     @Test

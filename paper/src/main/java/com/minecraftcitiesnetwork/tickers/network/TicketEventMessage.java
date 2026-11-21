@@ -50,6 +50,14 @@ public record TicketEventMessage(@NotNull TicketEventType type, @NotNull String 
         data = Map.copyOf(data);
     }
 
+    /** On a transferred or escalated event: who led the ticket before, and who leads it now. */
+    public static final String FROM = "from";
+    public static final String TO = "to";
+    /** On a helper event: the helper. */
+    public static final String HELPER = "helper";
+    /** On an escalation event: the id of the tier the ticket went up to, or was asked to. */
+    public static final String TIER = "tier";
+
     /** The UUIDs in a comma-separated data value such as {@link #RELEASED}; none when the key is absent. */
     public @NotNull List<UUID> uuids(@NotNull String key) {
         String joined = this.data.getOrDefault(key, "");
