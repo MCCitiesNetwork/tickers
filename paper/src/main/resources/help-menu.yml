@@ -1,0 +1,97 @@
+# The help menu players see when they run /ticket. Reload with /ticket reload.
+# All text is MiniMessage: https://docs.advntr.dev/minimessage/format.html
+
+title: '<light_purple><bold>Staff Support</bold>'
+
+# Lines shown above the buttons.
+intro:
+  - '<white><bold>Need a hand?</bold>'
+  - '<gray>Pick a category below, or type your request in the box and click <#ffd166>Other help</#ffd166>.'
+
+# How many buttons per row, and how wide the dialog is.
+columns: 2
+width: 300
+
+close-label: '<red>Close'
+
+# The free-text box. Its limits are description.max-length and max-lines in settings.yml.
+other:
+  label: '<#ffd166><bold>Other Help</bold></#ffd166> <gray>(describe your issue)'
+  placeholder: 'Type your request here...'
+
+# Categories tickets are opened under. The label carries the category's colour, and is shown
+# wherever the ticket is: the queue, alerts and ticket details.
+# description-required: whether the player must describe their problem.
+categories:
+  land-claiming:
+    label: '<#52b788>Land Claiming'
+    description-required: false
+  vaulting:
+    label: '<#ffb703>Vaulting'
+    description-required: false
+  regioning:
+    label: '<#c77dff>Plot & Apartment Regioning'
+    description-required: false
+  question:
+    label: '<#4cc9f0>Question'
+    description-required: true
+  general:
+    label: '<#ffd60a>General Help'
+    description-required: false
+  report:
+    label: '<#ef476f>Report a Player'
+    description-required: true
+  exploit:
+    label: '<#f77f00>Report an Exploit'
+    description-required: true
+  locked-items:
+    label: '<#8d99ae>Locked Items'
+    description-required: false
+  other:
+    label: '<#ffd166>Other help'
+    description-required: true
+
+# The buttons, in order. Each runs its actions from top to bottom. The actions are:
+#   message: '<text>'            send the player a message
+#   player-command: 'command'    run a command as the player, without the slash
+#   open-ticket: 'type category' open a ticket; the types are "help" and "report"
+#   submit-other: true           open a help ticket from the text box above
+# Add "permission: some.node" to a button to show it only to players with that permission.
+buttons:
+  - label: '<#52b788>Land Claiming'
+    tooltip: '<white>Need help understanding claiming. <gray>Runs <yellow>/claimhelp</yellow> for more information.'
+    actions:
+      - player-command: 'claimhelp'
+  - label: '<#ffb703>Vaulting'
+    tooltip: '<white>What is vaulting?<newline><gray>It''s how we store inactive player items. Vault with <yellow>/vault capture</yellow>.'
+    actions:
+      - message: '<#00aaff><bold>SERVER</bold></#00aaff> <dark_gray>»</dark_gray> <white>To unlock items, use <yellow>/vault capture</yellow> and right click the locked block.'
+  - label: '<#c77dff>Plot & Apartment Regioning'
+    tooltip: '<white>Help for creating new regions.<newline><gray>You can do this yourself via the Developer License at <yellow>/university</yellow>.'
+    actions:
+      - message: '<#00aaff><bold>SERVER</bold></#00aaff> <dark_gray>»</dark_gray> <white>Take the <yellow>Developer License</yellow> at <yellow>/university</yellow> to create and manage your own regions.'
+      - player-command: 'compass 2023 87 3768'
+  - label: '<#4cc9f0>Question'
+    tooltip: '<white>We are happy to help!<newline><gray>Have you read all our guides on the forums?'
+    actions:
+      - open-ticket: 'help question'
+  - label: '<#ffd60a>General Help'
+    tooltip: '<white>Shortcut to our handy help menu!'
+    actions:
+      - player-command: 'help'
+  - label: '<#ef476f>Report a Player'
+    tooltip: '<white>Request Staff Assistance regarding an individual.'
+    actions:
+      - open-ticket: 'report report'
+  - label: '<#f77f00>Report an Exploit'
+    tooltip: '<white>Assist staff in fixing bugs and exploits!<newline><gray>Or provide more info in a Discord ticket.'
+    actions:
+      - open-ticket: 'help exploit'
+  - label: '<#8d99ae>Locked Items'
+    tooltip: '<white>Locked doors/chests/furnaces etc.<newline><gray>Unlock them yourself with <yellow>/vault capture</yellow>.'
+    actions:
+      - message: '<#00aaff><bold>SERVER</bold></#00aaff> <dark_gray>»</dark_gray> <white>To unlock items, use <yellow>/vault capture</yellow> and right click the locked block.'
+  - label: '<#ffd166><bold>Other help'
+    tooltip: '<white>Submit the request typed in the box above.'
+    actions:
+      - submit-other: true
