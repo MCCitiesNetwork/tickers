@@ -289,7 +289,7 @@ Each piece adds its own migration, `V1` to `V5`. Nothing is deployed before piec
 ```sql
 CREATE TABLE IF NOT EXISTS Ticket (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    type VARCHAR(64) NOT NULL,                    -- TicketType.id(): 'help', 'report', or a module's type
+    type VARCHAR(64) NOT NULL,                    -- TicketType.id(): 'help' or 'report'
     category VARCHAR(64) NOT NULL,
     ownerUuid UUID NOT NULL,
     description TEXT NOT NULL,
