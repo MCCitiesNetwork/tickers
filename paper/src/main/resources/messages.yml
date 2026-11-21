@@ -268,6 +268,16 @@ mentor:
   # <mentor> <mentee>
   list-row: ' <dark_gray>•</dark_gray> <gold><mentor></gold> <gray>mentors <gold><mentee></gold>'
   list-empty: '<prefix> <gray>No mentors are set up.'
+  dialog-title: '<gold><b>Mentors'
+  dialog-body: '<gray>A mentor can join the tickets of the staff they mentor.<newline>Click a row to remove it.'
+  dialog-empty: '<gray>No mentors are set up. Type two names below to add the first.'
+  # <mentor> <mentee>
+  dialog-row: '<gold><mentor></gold> <gray>mentors</gray> <gold><mentee></gold>'
+  dialog-row-tooltip: '<red>Click to remove'
+  dialog-mentor-label: '<yellow>Mentor'
+  dialog-mentee-label: '<yellow>Mentors whom'
+  dialog-add: '<green>Add'
+  dialog-missing: '<prefix> <red>Type both names to add a mentor.'
 
 transcript:
   # <id> <page> <pages>

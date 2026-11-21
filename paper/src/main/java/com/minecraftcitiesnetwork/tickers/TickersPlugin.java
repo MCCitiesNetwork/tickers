@@ -23,6 +23,8 @@ import com.minecraftcitiesnetwork.tickers.dialog.EscalateBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.HistoryDialogs;
+import com.minecraftcitiesnetwork.tickers.dialog.MentorBuilder;
+import com.minecraftcitiesnetwork.tickers.dialog.MentorDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.QueueDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.QueuePageBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.RejectBuilder;
@@ -275,7 +277,9 @@ public final class TickersPlugin extends JavaPlugin {
                 statsService, pointsService, statsReplies, shopDialogs, historyDialogs,
                 () -> this.shop.get().enabled(), duty, collab, mentors,
                 new CollabDialogs(renderer, new EscalateBuilder(messages.container()), collab, names, replies,
-                        handling, this.tiers, mainThread), transcripts);
+                        handling, this.tiers, mainThread), transcripts,
+                new MentorDialogs(renderer, new MentorBuilder(messages.container()), mentors, names, replies,
+                        mainThread));
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar().register(
                 TicketCommand.create(commandDependencies), TicketCommand.DESCRIPTION, List.of(TicketCommand.ALIAS)));
 

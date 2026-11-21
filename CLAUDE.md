@@ -204,7 +204,8 @@ it with the same jar.
 - Piece 4 (collaboration) is built. Live checks: `docs/verification/piece-4-collaboration.md`.
   Almost all of it needs two staff and two servers, so it is mostly unverified live.
 - Staff tiers are in `tiers.yml`, lowest first. The three shipped tier permissions default to
-  `false`, so operators are in no tier until given one. Mentors are set with `/ticket mentor`.
+  `false`, so operators are in no tier until given one. Mentors are set with `/ticket mentor` (a dialog) or
+  `/ticket mentor add|remove|list`.
 - Piece 5 (integrations) is built. Live checks: `docs/verification/piece-5-integrations.md`.
   Every module was seen loading without its plugin; only webhooks was seen working. Ticket
   chat, notifications, placeholders, fireworks and Namebook have not run against their plugins.

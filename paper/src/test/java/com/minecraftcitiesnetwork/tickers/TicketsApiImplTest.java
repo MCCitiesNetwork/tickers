@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers;
 
+import com.minecraftcitiesnetwork.tickers.api.LeaderboardEntry;
 import com.minecraftcitiesnetwork.tickers.api.NameResolverApi;
 import com.minecraftcitiesnetwork.tickers.api.ProfileView;
 import com.minecraftcitiesnetwork.tickers.api.QueueCounts;
@@ -43,6 +44,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -205,7 +207,9 @@ class TicketsApiImplTest extends AbstractDatabaseTest {
         Assertions.assertEquals(1, numbers.resolved());
         Assertions.assertEquals(1, numbers.total());
         Assertions.assertTrue(numbers.points().isPresent());
-        Assertions.assertEquals(this.lead, this.api.leaderboard(5).join().getFirst().staff());
+        // The lead and the helper are both credited with one ticket, so they tie and either may be first.
+        Assertions.assertEquals(Set.of(this.lead, this.helper), this.api.leaderboard(5).join().stream()
+                .map(LeaderboardEntry::staff).collect(Collectors.toSet()));
         this.shopOn = false;
         Assertions.assertEquals(OptionalLong.empty(), this.api.staffNumbers(this.lead).join().points());
     }

@@ -140,6 +140,15 @@ public final class MessageKeys {
     public static final String MENTOR_LIST_HEADER = "mentor.list-header";
     public static final String MENTOR_LIST_ROW = "mentor.list-row";
     public static final String MENTOR_LIST_EMPTY = "mentor.list-empty";
+    public static final String MENTOR_DIALOG_TITLE = "mentor.dialog-title";
+    public static final String MENTOR_DIALOG_BODY = "mentor.dialog-body";
+    public static final String MENTOR_DIALOG_EMPTY = "mentor.dialog-empty";
+    public static final String MENTOR_DIALOG_ROW = "mentor.dialog-row";
+    public static final String MENTOR_DIALOG_ROW_TOOLTIP = "mentor.dialog-row-tooltip";
+    public static final String MENTOR_DIALOG_MENTOR_LABEL = "mentor.dialog-mentor-label";
+    public static final String MENTOR_DIALOG_MENTEE_LABEL = "mentor.dialog-mentee-label";
+    public static final String MENTOR_DIALOG_ADD = "mentor.dialog-add";
+    public static final String MENTOR_DIALOG_MISSING = "mentor.dialog-missing";
     public static final String TRANSCRIPT_HEADER = "transcript.header";
     public static final String TRANSCRIPT_LINE = "transcript.line";
     public static final String TRANSCRIPT_EMPTY = "transcript.empty";

@@ -7,6 +7,7 @@ import com.minecraftcitiesnetwork.tickers.collab.MentorService;
 import com.minecraftcitiesnetwork.tickers.dialog.CollabDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.HistoryDialogs;
+import com.minecraftcitiesnetwork.tickers.dialog.MentorDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.QueueDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.ShopDialogs;
 import com.minecraftcitiesnetwork.tickers.duty.DutyService;
@@ -105,7 +106,7 @@ public final class TicketCommand {
                                @NotNull HistoryDialogs historyDialogs, @NotNull BooleanSupplier shopEnabled,
                                @NotNull DutyService duty, @NotNull CollaborationService collab,
                                @NotNull MentorService mentors, @NotNull CollabDialogs collabDialogs,
-                               @NotNull TranscriptService transcripts) {
+                               @NotNull TranscriptService transcripts, @NotNull MentorDialogs mentorDialogs) {
     }
 
     public static @NotNull LiteralCommandNode<CommandSourceStack> create(@NotNull Dependencies deps) {
@@ -231,6 +232,7 @@ public final class TicketCommand {
                 .then(Commands.literal("leave").requires(has(Permissions.JOIN))
                         .executes(context -> player(deps, context, player -> leave(deps, player))))
                 .then(Commands.literal("mentor").requires(has(Permissions.MENTOR_MANAGE))
+                        .executes(context -> player(deps, context, deps.mentorDialogs()::open))
                         .then(Commands.literal("list")
                                 .executes(context -> lines(deps, sender(context), deps.mentors().list()
                                         .thenCompose(all -> deps.names().namesOf(all.stream()

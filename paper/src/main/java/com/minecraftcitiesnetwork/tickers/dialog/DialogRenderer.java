@@ -39,6 +39,8 @@ public final class DialogRenderer {
 
     static final String OTHER_INPUT = "other";
     private static final String REASON_INPUT = "reason";
+    private static final String MENTOR_INPUT = "mentor";
+    private static final String MENTEE_INPUT = "mentee";
     private static final int PLAYER_NAME_LENGTH = 16;
     private static final int REASON_LENGTH = 200;
     private static final int FORM_WIDTH = 300;
@@ -242,6 +244,37 @@ public final class DialogRenderer {
                 .build();
         ActionButton cancel = ActionButton.builder(this.messages.messageFor(MessageKeys.ESCALATE_CANCEL)).build();
         return dialog(base, DialogType.multiAction(buttons).columns(1).exitAction(cancel).build());
+    }
+
+    /** What the mentor dialog's Add button does with the two names typed. */
+    @FunctionalInterface
+    public interface MentorAdd {
+        void typed(@NotNull Player player, @NotNull String mentor, @NotNull String mentee);
+    }
+
+    public @NotNull Dialog mentors(@NotNull MentorModel model, @NotNull MentorAdd onAdd,
+                                   @NotNull BiConsumer<Player, MentorRow> onRemove) {
+        List<ActionButton> buttons = new ArrayList<>();
+        buttons.add(ActionButton.builder(this.messages.messageFor(MessageKeys.MENTOR_DIALOG_ADD)).width(ROW_WIDTH)
+                .action(click((player, response) -> onAdd.typed(player, text(response, MENTOR_INPUT),
+                        text(response, MENTEE_INPUT)))).build());
+        for (MentorRow row : model.rows()) {
+            buttons.add(ActionButton.builder(row.label()).width(ROW_WIDTH)
+                    .tooltip(this.messages.messageFor(MessageKeys.MENTOR_DIALOG_ROW_TOOLTIP))
+                    .action(click((player, response) -> onRemove.accept(player, row))).build());
+        }
+        DialogBase base = DialogBase.builder(model.title())
+                .canCloseWithEscape(true)
+                .afterAction(DialogBase.DialogAfterAction.CLOSE)
+                .body(List.of(DialogBody.plainMessage(model.body(), ROW_WIDTH)))
+                .inputs(List.of(
+                        DialogInput.text(MENTOR_INPUT, this.messages.messageFor(MessageKeys.MENTOR_DIALOG_MENTOR_LABEL))
+                                .width(ROW_WIDTH).maxLength(PLAYER_NAME_LENGTH).build(),
+                        DialogInput.text(MENTEE_INPUT, this.messages.messageFor(MessageKeys.MENTOR_DIALOG_MENTEE_LABEL))
+                                .width(ROW_WIDTH).maxLength(PLAYER_NAME_LENGTH).build()))
+                .build();
+        ActionButton close = ActionButton.builder(this.messages.messageFor(MessageKeys.DIALOG_CLOSE)).build();
+        return dialog(base, DialogType.multiAction(buttons).columns(1).exitAction(close).build());
     }
 
     public @NotNull Dialog shop(@NotNull ShopModel model, @NotNull BiConsumer<Player, String> onReward) {

@@ -39,6 +39,10 @@ list both servers in each one's `network.yml`.
       effects end and they are offered Return.
 - [ ] **Refused transfers:** to someone offline, off duty, already handling a ticket, the owner,
       or not staff, each gives its own reason.
+- [ ] **Mentor dialog:** `/ticket mentor` with no arguments opens a dialog listing every
+      mentorship. Typing two names and clicking Add adds one, and clicking a row removes it; each
+      time the reply appears in chat and the dialog reopens with the change. Leaving a box empty,
+      an unknown name and the same name twice each give their own message.
 - [ ] **Helpers:** after `mentor add A B`, A can `/ticket join` the owner of B's ticket, and a
       stranger cannot. The owner and B are told. A is invulnerable, and can use `tp` and `info`.
       `info` lists A as a helper.
