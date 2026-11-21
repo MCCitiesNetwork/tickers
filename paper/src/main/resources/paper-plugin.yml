@@ -1,0 +1,9 @@
+name: Tickers
+version: "${version}"
+main: com.minecraftcitiesnetwork.tickers.TickersPlugin
+api-version: "26.3"
+description: Network-wide support tickets.
+authors: [Technofied]
+
+# Every permission is declared here with a description and a default.
+permissions: {}
