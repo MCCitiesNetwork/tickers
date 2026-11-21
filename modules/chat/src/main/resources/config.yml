@@ -1,0 +1,25 @@
+# A private chat for each ticket that is being handled, through CarbonChat. Its owner and everyone
+# handling it are moved into it, and back to the channel they were in when the ticket ends.
+# For it to work across servers, CarbonChat's own cross-server messaging must be on.
+#
+# Changes here need a restart: CarbonChat registers a channel's command and prefix once.
+
+# Start a message with this to send it to ticket chat without switching channel.
+quick-prefix: "#"
+
+# The command that switches into ticket chat, or sends one message to it: /tc, /tc <message>.
+command-name: "tc"
+
+# How a ticket chat message looks (MiniMessage). <name> is the sender, <message> what they said.
+format: '<light_purple><b>TICKET</b></light_purple> <dark_gray>»</dark_gray> <name><gray>:</gray> <white><message>'
+
+texts:
+  # <name>
+  joined: '<light_purple><b>TICKET</b></light_purple> <dark_gray>»</dark_gray> <gold><name></gold> <gray>joined the ticket chat.'
+  # <name>
+  left: '<light_purple><b>TICKET</b></light_purple> <dark_gray>»</dark_gray> <gold><name></gold> <gray>left the ticket chat.'
+  # <prefix> <command>
+  switched-in: '<light_purple><b>TICKET</b></light_purple> <dark_gray>»</dark_gray> <gray>You are now talking in ticket chat. Use <yellow>/<command></yellow> or your usual channel command to switch, or start a message with <yellow><prefix></yellow> to send one message here.'
+  switched-back: '<light_purple><b>TICKET</b></light_purple> <dark_gray>»</dark_gray> <gray>The ticket chat has ended. You are back in your previous channel.'
+  saved-notice: '<light_purple><b>TICKET</b></light_purple> <dark_gray>»</dark_gray> <gray>Ticket chat is saved with your ticket, and staff can read it.'
+  not-member: '<red>You are not part of a ticket that is being handled.'

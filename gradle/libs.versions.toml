@@ -17,6 +17,7 @@ namebook = "1.0.1-SNAPSHOT"
 placeholderapi = "2.11.6"
 gson = "2.13.1"
 player-notifications = "1.5.0"
+carbonchat = "3.0.0-beta.39"
 
 [libraries]
 shadow-gradle-plugin = { module = "com.gradleup.shadow:shadow-gradle-plugin", version.ref = "shadow" }
@@ -38,6 +39,7 @@ namebook-api = { module = "com.minecraftcitiesnetwork:namebook-api", version.ref
 placeholderapi = { module = "me.clip:placeholderapi", version.ref = "placeholderapi" }
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 player-notifications-api = { module = "io.github.md5sha256:player-notifications-api", version.ref = "player-notifications" }
+carbonchat-api = { module = "de.hexaoxi:carbonchat-api", version.ref = "carbonchat" }
 
 [plugins]
 run-paper = { id = "xyz.jpenilla.run-paper", version.ref = "run-paper" }

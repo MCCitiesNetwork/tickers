@@ -1,0 +1,5 @@
+module-name: chat
+entry-class: com.minecraftcitiesnetwork.tickers.chat.ChatModule
+author: Technofied
+expected-plugin-class: com.minecraftcitiesnetwork.tickers.TickersPlugin
+reloadable: false
