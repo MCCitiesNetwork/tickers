@@ -21,7 +21,6 @@ class HelpMenuBuilderTest {
             close-label: 'c'
             other:
               label: 'o'
-              placeholder: 'p'
             categories:
               question:
                 label: 'Question'

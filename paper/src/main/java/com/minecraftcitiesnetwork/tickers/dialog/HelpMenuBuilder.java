@@ -33,7 +33,7 @@ public final class HelpMenuBuilder {
             }
         }
         return new HelpMenuModel(menu.title(), menu.intro(), menu.columns(), menu.width(), visible,
-                menu.closeLabel(), menu.otherLabel(), menu.otherPlaceholder(),
+                menu.closeLabel(), menu.otherLabel(),
                 settings.description().maxLength(), settings.description().maxLines());
     }
 

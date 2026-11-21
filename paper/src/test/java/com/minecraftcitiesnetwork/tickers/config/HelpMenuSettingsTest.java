@@ -55,7 +55,6 @@ class HelpMenuSettingsTest {
                         close-label: 'c'
                         other:
                           label: 'o'
-                          placeholder: 'p'
                         categories: {}
                         buttons:
                           - label: 'Broken'
@@ -78,7 +77,6 @@ class HelpMenuSettingsTest {
                 close-label: 'c'
                 other:
                   label: 'o'
-                  placeholder: 'p'
                 categories:
                   vip:
                     label: '<gold>VIP'

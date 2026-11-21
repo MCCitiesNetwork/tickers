@@ -16,8 +16,7 @@ close-label: '<red>Close'
 
 # The free-text box. Its limits are description.max-length and max-lines in settings.yml.
 other:
-  label: '<#ffd166><bold>Other Help</bold></#ffd166> <gray>(describe your issue)'
-  placeholder: 'Type your request here...'
+  label: '<#ffd166><bold>Other Help</bold></#ffd166> <gray>(type your request here)'
 
 # Categories tickets are opened under. The label carries the category's colour, and is shown
 # wherever the ticket is: the queue, alerts and ticket details.

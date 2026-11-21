@@ -7,8 +7,7 @@ import org.jetbrains.annotations.NotNull;
 /** The help menu as one player sees it: only the buttons they may use. */
 public record HelpMenuModel(@NotNull String title, @NotNull List<String> intro, int columns, int width,
                             @NotNull List<MenuButton> buttons, @NotNull String closeLabel,
-                            @NotNull String otherLabel, @NotNull String otherPlaceholder,
-                            int otherMaxLength, int otherMaxLines) {
+                            @NotNull String otherLabel, int otherMaxLength, int otherMaxLines) {
 
     public HelpMenuModel {
         intro = List.copyOf(intro);

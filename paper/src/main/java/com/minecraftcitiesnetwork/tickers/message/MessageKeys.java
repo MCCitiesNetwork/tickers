@@ -95,6 +95,12 @@ public final class MessageKeys {
     public static final String DIALOG_REPORT_PLAYER_LABEL = "dialog.report-player-label";
     public static final String DIALOG_REPORT_TITLE = "dialog.report-title";
     public static final String DIALOG_QUEUE_TITLE = "dialog.queue-title";
+    public static final String DIALOG_QUEUE_PAGE = "dialog.queue-page";
+    public static final String DIALOG_QUEUE_EMPTY = "dialog.queue-empty";
+    public static final String DIALOG_QUEUE_ROW = "dialog.queue-row";
+    public static final String DIALOG_QUEUE_ROW_SUSPENDED = "dialog.queue-row-suspended";
+    public static final String DIALOG_QUEUE_ROW_TOOLTIP = "dialog.queue-row-tooltip";
+    public static final String DIALOG_DETAIL_TITLE = "dialog.detail-title";
     public static final String DIALOG_QUEUE_CLAIM = "dialog.queue-claim";
     public static final String DIALOG_QUEUE_REJECT = "dialog.queue-reject";
     public static final String DIALOG_QUEUE_PREVIOUS = "dialog.queue-previous";

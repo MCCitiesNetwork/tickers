@@ -19,7 +19,7 @@ import org.spongepowered.configurate.ConfigurationNode;
  */
 public record HelpMenuSettings(@NotNull String title, @NotNull List<String> intro, int columns, int width,
                                @NotNull String closeLabel, @NotNull String otherLabel,
-                               @NotNull String otherPlaceholder, @NotNull Map<String, MenuCategory> categories,
+                               @NotNull Map<String, MenuCategory> categories,
                                @NotNull List<MenuButton> buttons) {
 
     /** The category a ticket opened from the "other" box goes under. */
@@ -73,7 +73,6 @@ public record HelpMenuSettings(@NotNull String title, @NotNull List<String> intr
         return new HelpMenuSettings(required(root.node("title"), "title"), intro, root.node("columns").getInt(),
                 root.node("width").getInt(), required(root.node("close-label"), "close-label"),
                 required(root.node("other", "label"), "other.label"),
-                required(root.node("other", "placeholder"), "other.placeholder"),
                 java.util.Collections.unmodifiableMap(categories), buttons);
     }
 

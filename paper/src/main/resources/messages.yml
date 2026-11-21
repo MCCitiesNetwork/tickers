@@ -186,6 +186,17 @@ dialog:
   report-player-label: '<white>Player to report'
   report-title: '<light_purple><b>Report a Player'
   queue-title: '<light_purple><b>Ticket Queue'
+  # <page> <pages>
+  queue-page: '<gray>Page <white><page></white> of <white><pages>'
+  queue-empty: '<gray>No tickets are waiting.'
+  # <position> <online> <owner> <category>
+  queue-row: '<white>#<position></white> <online><gold><owner></gold> <gray>· <category>'
+  # <position> <online> <owner> <category>
+  queue-row-suspended: '<gray>#<position> <online><owner> · suspended'
+  # <time> <server> <description>
+  queue-row-tooltip: '<gray><time> on <white><server></white><newline><white><description>'
+  # <id>
+  detail-title: '<light_purple><b>Ticket #<id>'
   queue-claim: '<#ffd166><b>Claim'
   queue-reject: '<red>Reject'
   queue-previous: '<gray>« Previous'
