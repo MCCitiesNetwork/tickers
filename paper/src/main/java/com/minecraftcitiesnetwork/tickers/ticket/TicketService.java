@@ -1,0 +1,308 @@
+package com.minecraftcitiesnetwork.tickers.ticket;
+
+import com.minecraftcitiesnetwork.tickers.api.Ticket;
+import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.name.NameResolver;
+import com.minecraftcitiesnetwork.tickers.network.EventBus;
+import com.minecraftcitiesnetwork.tickers.network.Presence;
+import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
+import com.minecraftcitiesnetwork.tickers.network.TicketEventMessage;
+import com.minecraftcitiesnetwork.tickers.network.TicketEventType;
+import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
+import com.minecraftcitiesnetwork.tickers.storage.TicketTransitions;
+import com.minecraftcitiesnetwork.tickers.type.TicketType;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * What commands and dialogs call. Each method runs its database work on the database executor
+ * and publishes an event only when its change won, so an event happens once on the network.
+ *
+ * <p>A returned future fails only for a broken database or similar; the cause is already logged.
+ */
+public final class TicketService {
+
+    /** How many waiting tickets "next" looks at in one go while searching for one it can take. */
+    private static final int NEXT_BATCH = 20;
+
+    private final TicketTransitions transitions;
+    private final TicketRepository repository;
+    private final NameResolver names;
+    private final Presence presence;
+    private final EventBus bus;
+    private final AtomicReference<TicketSettings> settings;
+    private final String serverId;
+    private final Clock clock;
+    private final Executor dbExecutor;
+    private final Logger logger;
+
+    public TicketService(@NotNull TicketTransitions transitions, @NotNull TicketRepository repository,
+                         @NotNull NameResolver names, @NotNull Presence presence, @NotNull EventBus bus,
+                         @NotNull AtomicReference<TicketSettings> settings, @NotNull String serverId,
+                         @NotNull Clock clock, @NotNull Executor dbExecutor, @NotNull Logger logger) {
+        this.transitions = transitions;
+        this.repository = repository;
+        this.names = names;
+        this.presence = presence;
+        this.bus = bus;
+        this.settings = settings;
+        this.serverId = serverId;
+        this.clock = clock;
+        this.dbExecutor = dbExecutor;
+        this.logger = logger;
+    }
+
+    /** Opens a ticket whose request the type has already validated. */
+    public <D> @NotNull CompletableFuture<OpenResult> open(@NotNull TicketType<D> type, @NotNull D details,
+                                                           @NotNull String description, @NotNull UUID owner,
+                                                           @NotNull String category, @NotNull String ownerName) {
+        return async("open a ticket", () -> {
+            if (!mayOpenWithoutStaff()) {
+                return new OpenResult.NoStaff();
+            }
+            long cooldown = this.settings.get().type(type.id()).cooldownSeconds();
+            OpenResult result = this.transitions.open(type, details, owner, category, description, this.serverId,
+                    cooldown);
+            if (result instanceof OpenResult.Opened opened) {
+                publish(TicketEventType.OPENED, opened.ticket(), Optional.of(owner), Optional.of(ownerName), Map.of());
+            }
+            return result;
+        });
+    }
+
+    /** Whether a ticket may be opened given who is on duty. True when the rule is off or presence cannot be read. */
+    public boolean mayOpenWithoutStaff() {
+        if (!this.settings.get().blockWithoutStaff() || !this.presence.healthy()) {
+            return true;
+        }
+        return this.presence.anyStaffOnDuty();
+    }
+
+    public @NotNull CompletableFuture<CancelResult> cancel(@NotNull UUID owner, @NotNull String ownerName) {
+        return async("cancel a ticket", () -> {
+            CancelResult result = this.transitions.cancel(owner);
+            if (result instanceof CancelResult.Cancelled cancelled) {
+                publish(TicketEventType.CANCELLED, cancelled.ticket(), Optional.of(owner), Optional.of(ownerName),
+                        Map.of());
+            }
+            return result;
+        });
+    }
+
+    public @NotNull CompletableFuture<StatusResult> status(@NotNull UUID player, boolean isStaff) {
+        return async("read a ticket's status", () -> {
+            if (isStaff) {
+                Optional<Ticket> leading = this.repository.ledBy(player);
+                if (leading.isPresent()) {
+                    return new StatusResult.StaffLeading(leading.get());
+                }
+            }
+            List<Ticket> open = this.repository.openTicketsOf(player);
+            if (open.isEmpty()) {
+                return isStaff ? new StatusResult.StaffIdle() : new StatusResult.NoTicket();
+            }
+            Ticket ticket = this.repository.openHelpTicketOf(player).orElse(open.getFirst());
+            if (ticket.stage() == TicketStage.WAITING) {
+                return new StatusResult.Waiting(ticket, this.repository.position(ticket.id()));
+            }
+            if (ticket.stage() == TicketStage.IN_PROGRESS && ticket.lead().isPresent()) {
+                return new StatusResult.InProgress(ticket, ticket.lead().get());
+            }
+            return new StatusResult.Other(ticket);
+        });
+    }
+
+    public @NotNull CompletableFuture<StatsResult> stats() {
+        return async("read ticket statistics", () -> {
+            Instant startOfToday = this.clock.instant().atZone(this.settings.get().zone()).toLocalDate()
+                    .atStartOfDay(this.settings.get().zone()).toInstant();
+            return new StatsResult(this.repository.countIn(TicketStage.WAITING),
+                    this.repository.countIn(TicketStage.IN_PROGRESS) + this.repository.countIn(TicketStage.ON_HOLD),
+                    this.repository.countIn(TicketStage.AWAITING_FEEDBACK),
+                    this.repository.finishedSince(startOfToday), this.repository.finishedAllTime(),
+                    OptionalInt.empty());
+        });
+    }
+
+    /** One page of the queue. A page past the end gives the last page. */
+    public @NotNull CompletableFuture<QueuePage> queue(int page, @NotNull Optional<String> category,
+                                                       @NotNull Optional<String> type) {
+        return async("read the queue", () -> {
+            int pageSize = this.settings.get().queuePageSize();
+            int total = this.repository.queueCount(category, type);
+            int pages = Math.max(1, (total + pageSize - 1) / pageSize);
+            int shown = Math.clamp(page, 1, pages);
+            List<Ticket> tickets = this.repository.queue((shown - 1) * pageSize, pageSize, category, type);
+            Map<UUID, PresenceEntry> present = this.presence.ofAll(tickets.stream().map(Ticket::owner).toList());
+            List<QueueEntry> entries = new ArrayList<>();
+            for (Ticket ticket : tickets) {
+                Optional<PresenceEntry> owner = Optional.ofNullable(present.get(ticket.owner()));
+                entries.add(new QueueEntry(ticket, this.repository.position(ticket.id()), owner.isPresent(),
+                        owner.map(PresenceEntry::server)));
+            }
+            return new QueuePage(entries, shown, pages);
+        });
+    }
+
+    /**
+     * Claims the oldest waiting ticket this staff member can take: not their own, and with its
+     * owner online. When presence cannot be read, every owner counts as online.
+     */
+    public @NotNull CompletableFuture<NextResult> next(@NotNull UUID staff, @NotNull String staffName,
+                                                       @NotNull Optional<String> category) {
+        return async("take the next ticket", () -> {
+            boolean sawWaiting = false;
+            boolean trustPresence = this.presence.healthy();
+            for (int offset = 0; ; offset += NEXT_BATCH) {
+                List<Ticket> batch = this.repository.queue(offset, NEXT_BATCH, category, Optional.empty());
+                if (batch.isEmpty()) {
+                    return sawWaiting ? new NextResult.NoneOnline() : new NextResult.NoneWaiting();
+                }
+                Map<UUID, PresenceEntry> present = trustPresence
+                        ? this.presence.ofAll(batch.stream().map(Ticket::owner).toList()) : Map.of();
+                for (Ticket ticket : batch) {
+                    if (ticket.stage() != TicketStage.WAITING) {
+                        continue;
+                    }
+                    sawWaiting = true;
+                    if (ticket.owner().equals(staff) || (trustPresence && !present.containsKey(ticket.owner()))) {
+                        continue;
+                    }
+                    ClaimResult result = claimAndPublish(ticket.id(), staff, staffName);
+                    switch (result) {
+                        case ClaimResult.Claimed claimed -> {
+                            return new NextResult.Claimed(claimed.ticket());
+                        }
+                        // Someone else took it, or it left the queue: try the one after.
+                        case ClaimResult.AlreadyClaimed ignored -> { }
+                        case ClaimResult.NotWaiting ignored -> { }
+                        case ClaimResult.OwnTicket ignored -> { }
+                        case ClaimResult.AlreadyLeading refused -> {
+                            return new NextResult.Refused(refused);
+                        }
+                        case ClaimResult.OwnTicketHandled refused -> {
+                            return new NextResult.Refused(refused);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /** Claims the waiting ticket of the player with this name. */
+    public @NotNull CompletableFuture<SelectResult> select(@NotNull UUID staff, @NotNull String staffName,
+                                                           @NotNull String ownerName) {
+        return this.names.uuidOf(ownerName).thenApplyAsync(resolved -> {
+            if (resolved.isEmpty()) {
+                return (SelectResult) new SelectResult.UnknownPlayer(ownerName);
+            }
+            UUID owner = resolved.get();
+            Optional<Ticket> waiting = this.repository.openTicketsOf(owner).stream()
+                    .filter(ticket -> ticket.stage() == TicketStage.WAITING).findFirst();
+            if (waiting.isEmpty()) {
+                return new SelectResult.NotWaiting(owner);
+            }
+            ClaimResult result = claimAndPublish(waiting.get().id(), staff, staffName);
+            if (result instanceof ClaimResult.Claimed claimed) {
+                return new SelectResult.Claimed(claimed.ticket());
+            }
+            return new SelectResult.Refused(owner, result);
+        }, this.dbExecutor).whenComplete((result, thrown) -> logFailure("select a ticket", thrown));
+    }
+
+    public @NotNull CompletableFuture<ClaimResult> claim(long ticketId, @NotNull UUID staff,
+                                                         @NotNull String staffName) {
+        return async("claim a ticket", () -> claimAndPublish(ticketId, staff, staffName));
+    }
+
+    private @NotNull ClaimResult claimAndPublish(long ticketId, @NotNull UUID staff, @NotNull String staffName) {
+        ClaimResult result = this.transitions.claim(ticketId, staff);
+        if (result instanceof ClaimResult.Claimed claimed) {
+            publish(TicketEventType.CLAIMED, claimed.ticket(), Optional.of(staff), Optional.of(staffName), Map.of());
+        }
+        return result;
+    }
+
+    /** The ticket this staff member is leading right now. */
+    public @NotNull CompletableFuture<Optional<Ticket>> current(@NotNull UUID staff) {
+        return async("read the current ticket", () -> this.repository.ledBy(staff));
+    }
+
+    public @NotNull CompletableFuture<Optional<Ticket>> ticket(long ticketId) {
+        return async("read a ticket", () -> this.repository.byId(ticketId));
+    }
+
+    public @NotNull CompletableFuture<FinishResult> drop(@NotNull UUID lead, @NotNull String leadName) {
+        return async("drop a ticket", () -> {
+            FinishResult result = this.transitions.drop(lead);
+            if (result instanceof FinishResult.Finished finished) {
+                publish(TicketEventType.DROPPED, finished.ticket(), Optional.of(lead), Optional.of(leadName), Map.of());
+            }
+            return result;
+        });
+    }
+
+    public @NotNull CompletableFuture<FinishResult> close(@NotNull UUID lead, @NotNull String leadName) {
+        return async("close a ticket", () -> {
+            FinishResult result = this.transitions.closeUnrated(lead);
+            if (result instanceof FinishResult.Finished finished) {
+                publish(TicketEventType.CLOSED, finished.ticket(), Optional.of(lead), Optional.of(leadName), Map.of());
+            }
+            return result;
+        });
+    }
+
+    /**
+     * @param staff     who rejected it; empty for the console
+     * @param actorName the name shown for whoever rejected it
+     */
+    public @NotNull CompletableFuture<RejectResult> reject(long ticketId, @NotNull Optional<UUID> staff,
+                                                           @NotNull String actorName, @NotNull String reason) {
+        return async("reject a ticket", () -> {
+            RejectResult result = this.transitions.reject(ticketId, staff.orElse(null), reason);
+            if (result instanceof RejectResult.Rejected rejected) {
+                publish(TicketEventType.REJECTED, rejected.ticket(), staff, Optional.of(actorName),
+                        Map.of(TicketEventMessage.REASON, reason));
+            }
+            return result;
+        });
+    }
+
+    public @NotNull CompletableFuture<Integer> waitingCount() {
+        return async("count waiting tickets", () -> this.repository.countIn(TicketStage.WAITING));
+    }
+
+    private void publish(@NotNull TicketEventType type, @NotNull Ticket ticket, @NotNull Optional<UUID> actor,
+                         @NotNull Optional<String> actorName, @NotNull Map<String, String> data) {
+        this.bus.publish(new TicketEventMessage(type, this.serverId, ticket, actor, actorName,
+                this.repository.countIn(TicketStage.WAITING), data));
+    }
+
+    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
+        return CompletableFuture.supplyAsync(work, this.dbExecutor)
+                .whenComplete((result, thrown) -> logFailure(what, thrown));
+    }
+
+    private void logFailure(@NotNull String what, Throwable thrown) {
+        if (thrown != null) {
+            Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
+                    ? thrown.getCause() : thrown;
+            this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
+        }
+    }
+}

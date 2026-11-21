@@ -1,0 +1,274 @@
+package com.minecraftcitiesnetwork.tickers.ticket;
+
+import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import com.minecraftcitiesnetwork.tickers.config.TestSettings;
+import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.name.ProfileNameResolver;
+import com.minecraftcitiesnetwork.tickers.network.FakePresence;
+import com.minecraftcitiesnetwork.tickers.network.LocalEventBus;
+import com.minecraftcitiesnetwork.tickers.network.TicketEventMessage;
+import com.minecraftcitiesnetwork.tickers.network.TicketEventType;
+import com.minecraftcitiesnetwork.tickers.storage.AbstractDatabaseTest;
+import com.minecraftcitiesnetwork.tickers.storage.Profile;
+import com.minecraftcitiesnetwork.tickers.storage.ProfileStore;
+import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
+import com.minecraftcitiesnetwork.tickers.storage.TicketTransitions;
+import com.minecraftcitiesnetwork.tickers.type.HelpDetails;
+import com.minecraftcitiesnetwork.tickers.type.TicketTypes;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Logger;
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class TicketServiceTest extends AbstractDatabaseTest {
+
+    private final List<TicketEventMessage> published = new ArrayList<>();
+    private final FakePresence presence = new FakePresence();
+    private final AtomicReference<TicketSettings> settings = new AtomicReference<>(TestSettings.defaults());
+    private MutableClock clock;
+    private TicketTypes types;
+    private ProfileStore profiles;
+    private TicketService service;
+
+    @BeforeEach
+    void setUp() {
+        this.clock = new MutableClock(Instant.parse("2026-11-21T12:00:00Z"));
+        this.types = new TicketTypes(new DescriptionRules(this.settings));
+        this.profiles = new ProfileStore(database);
+        LocalEventBus bus = new LocalEventBus(Logger.getLogger("test"));
+        bus.subscribe(this.published::add);
+        this.service = new TicketService(new TicketTransitions(database, this.clock), new TicketRepository(database),
+                new ProfileNameResolver(this.profiles, Runnable::run), this.presence, bus, this.settings, "lobby",
+                this.clock, Runnable::run, Logger.getLogger("test"));
+    }
+
+    @Test
+    void openingPublishesOneOpenedEventWithTheWaitingCount() {
+        UUID owner = UUID.randomUUID();
+
+        OpenResult result = open(owner);
+
+        Assertions.assertInstanceOf(OpenResult.Opened.class, result);
+        Assertions.assertEquals(1, this.published.size());
+        TicketEventMessage message = this.published.getFirst();
+        Assertions.assertEquals(TicketEventType.OPENED, message.type());
+        Assertions.assertEquals("lobby", message.originServer());
+        Assertions.assertEquals(Optional.of("Steve"), message.actorName());
+        Assertions.assertEquals(1, message.waitingCount());
+    }
+
+    @Test
+    void aRefusedOpenPublishesNothing() {
+        UUID owner = UUID.randomUUID();
+        open(owner);
+        this.published.clear();
+
+        Assertions.assertInstanceOf(OpenResult.AlreadyOpen.class, open(owner));
+        Assertions.assertTrue(this.published.isEmpty());
+    }
+
+    @Test
+    void openingIsRefusedWithoutStaffOnlyWhenTheSettingIsOnAndPresenceIsHealthy() {
+        TicketSettings defaults = TestSettings.defaults();
+        this.settings.set(new TicketSettings(defaults.types(), defaults.description(), defaults.autoTeleport(),
+                defaults.invulnerability(), defaults.newTicketSound(), true, defaults.joinNotice(), defaults.timeZone(),
+                defaults.rejectReasons(), defaults.queuePageSize()));
+
+        Assertions.assertInstanceOf(OpenResult.NoStaff.class, open(UUID.randomUUID()));
+
+        this.presence.staffOnline(UUID.randomUUID(), "survival", true);
+        Assertions.assertInstanceOf(OpenResult.Opened.class, open(UUID.randomUUID()));
+
+        // With Redis down nobody reads as present, so the check is skipped rather than blocking everyone.
+        FakePresence down = this.presence;
+        down.remove(down.all().keySet().iterator().next());
+        down.healthy = false;
+        Assertions.assertInstanceOf(OpenResult.Opened.class, open(UUID.randomUUID()));
+    }
+
+    @Test
+    void nextSkipsTicketsWhoseOwnerIsOffline() {
+        UUID offlineOwner = UUID.randomUUID();
+        UUID onlineOwner = UUID.randomUUID();
+        open(offlineOwner);
+        this.clock.advanceSeconds(1);
+        long second = ((OpenResult.Opened) open(onlineOwner)).ticket().id();
+        this.presence.online(onlineOwner, "survival");
+
+        NextResult.Claimed claimed = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+
+        Assertions.assertEquals(second, claimed.ticket().id());
+    }
+
+    @Test
+    void nextWithNobodyOnlineIsNoneOnlineAndWithNoTicketsIsNoneWaiting() {
+        Assertions.assertInstanceOf(NextResult.NoneWaiting.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+        open(UUID.randomUUID());
+
+        Assertions.assertInstanceOf(NextResult.NoneOnline.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+    }
+
+    @Test
+    void nextNeverOffersAStaffMemberTheirOwnTicket() {
+        UUID staff = UUID.randomUUID();
+        open(staff);
+        this.presence.online(staff, "lobby");
+
+        Assertions.assertInstanceOf(NextResult.NoneOnline.class,
+                this.service.next(staff, "Mod", Optional.empty()).join());
+    }
+
+    @Test
+    void aWonClaimPublishesOneClaimedEventAndALostClaimPublishesNothing() {
+        long id = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        this.published.clear();
+
+        Assertions.assertInstanceOf(ClaimResult.Claimed.class, this.service.claim(id, UUID.randomUUID(), "Mod").join());
+        Assertions.assertEquals(List.of(TicketEventType.CLAIMED), this.published.stream().map(TicketEventMessage::type).toList());
+        Assertions.assertEquals(0, this.published.getFirst().waitingCount());
+
+        this.published.clear();
+        Assertions.assertInstanceOf(ClaimResult.AlreadyClaimed.class,
+                this.service.claim(id, UUID.randomUUID(), "Other").join());
+        Assertions.assertTrue(this.published.isEmpty());
+    }
+
+    @Test
+    void selectFindsAPlayersWaitingTicketByNameWhateverTheCapitalisation() {
+        UUID owner = UUID.randomUUID();
+        this.profiles.upsert(new Profile(owner, "Steve", "lobby", this.clock.instant(), false, Optional.empty()));
+        open(owner);
+
+        Assertions.assertInstanceOf(SelectResult.Claimed.class,
+                this.service.select(UUID.randomUUID(), "Mod", "sTEVE").join());
+        Assertions.assertInstanceOf(SelectResult.UnknownPlayer.class,
+                this.service.select(UUID.randomUUID(), "Mod", "Nobody").join());
+        Assertions.assertInstanceOf(SelectResult.NotWaiting.class,
+                this.service.select(UUID.randomUUID(), "Mod", "Steve").join());
+    }
+
+    @Test
+    void statusFollowsTheTicketThroughItsStages() {
+        UUID owner = UUID.randomUUID();
+        UUID staff = UUID.randomUUID();
+        Assertions.assertInstanceOf(StatusResult.NoTicket.class, this.service.status(owner, false).join());
+        Assertions.assertInstanceOf(StatusResult.StaffIdle.class, this.service.status(staff, true).join());
+        long id = ((OpenResult.Opened) open(owner)).ticket().id();
+
+        StatusResult.Waiting waiting = Assertions.assertInstanceOf(StatusResult.Waiting.class,
+                this.service.status(owner, false).join());
+        Assertions.assertEquals(1, waiting.position());
+
+        this.service.claim(id, staff, "Mod").join();
+        StatusResult.InProgress inProgress = Assertions.assertInstanceOf(StatusResult.InProgress.class,
+                this.service.status(owner, false).join());
+        Assertions.assertEquals(staff, inProgress.lead());
+        Assertions.assertInstanceOf(StatusResult.StaffLeading.class, this.service.status(staff, true).join());
+    }
+
+    @Test
+    void statsCountFinishedTodayInTheConfiguredZone() {
+        TicketSettings defaults = TestSettings.defaults();
+        this.settings.set(new TicketSettings(defaults.types(), defaults.description(), defaults.autoTeleport(),
+                defaults.invulnerability(), defaults.newTicketSound(), false, defaults.joinNotice(), "Australia/Sydney",
+                defaults.rejectReasons(), defaults.queuePageSize()));
+        // 12:59 UTC is 23:59 in Sydney (UTC+11 in November): yesterday there once the clock passes 13:00 UTC.
+        this.clock.set(Instant.parse("2026-11-21T12:59:00Z"));
+        UUID owner = UUID.randomUUID();
+        open(owner);
+        this.service.cancel(owner, "Steve").join();
+        open(UUID.randomUUID());
+
+        this.clock.set(Instant.parse("2026-11-21T13:01:00Z"));
+        StatsResult stats = this.service.stats().join();
+
+        Assertions.assertEquals(1, stats.waiting());
+        Assertions.assertEquals(0, stats.finishedToday());
+        Assertions.assertEquals(1, stats.finishedAllTime());
+        Assertions.assertEquals(OptionalInt.empty(), stats.satisfactionPercent());
+    }
+
+    @Test
+    void theQueuePageCarriesPositionsAndWhoIsOnline() {
+        UUID online = UUID.randomUUID();
+        open(UUID.randomUUID());
+        this.clock.advanceSeconds(1);
+        open(online);
+        this.presence.online(online, "survival");
+
+        QueuePage page = this.service.queue(1, Optional.empty(), Optional.empty()).join();
+
+        Assertions.assertEquals(1, page.pages());
+        Assertions.assertEquals(List.of(1, 2), page.entries().stream().map(QueueEntry::position).toList());
+        Assertions.assertFalse(page.entries().get(0).ownerOnline());
+        Assertions.assertEquals(Optional.of("survival"), page.entries().get(1).ownerServer());
+    }
+
+    @Test
+    void droppingAndRejectingPublishTheirEvents() {
+        UUID staff = UUID.randomUUID();
+        long first = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        long second = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        this.service.claim(first, staff, "Mod").join();
+        this.published.clear();
+
+        Assertions.assertInstanceOf(FinishResult.Finished.class, this.service.drop(staff, "Mod").join());
+        Assertions.assertInstanceOf(RejectResult.Rejected.class,
+                this.service.reject(second, Optional.empty(), "Console", "Duplicate ticket").join());
+
+        Assertions.assertEquals(List.of(TicketEventType.DROPPED, TicketEventType.REJECTED),
+                this.published.stream().map(TicketEventMessage::type).toList());
+        Assertions.assertEquals("Duplicate ticket", this.published.get(1).data().get(TicketEventMessage.REASON));
+        Assertions.assertEquals(TicketStage.FINISHED, this.published.get(1).ticket().stage());
+    }
+
+    private @NotNull OpenResult open(@NotNull UUID owner) {
+        return this.service.open(this.types.help(), new HelpDetails(), "help me", owner, "question", "Steve").join();
+    }
+
+    /** A clock tests can move. */
+    private static final class MutableClock extends Clock {
+
+        private Instant now;
+
+        MutableClock(@NotNull Instant now) {
+            this.now = now;
+        }
+
+        void set(@NotNull Instant instant) {
+            this.now = instant;
+        }
+
+        void advanceSeconds(long seconds) {
+            this.now = this.now.plusSeconds(seconds);
+        }
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return this.now;
+        }
+    }
+}

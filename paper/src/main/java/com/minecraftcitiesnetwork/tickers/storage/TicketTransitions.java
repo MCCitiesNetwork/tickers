@@ -49,8 +49,8 @@ public final class TicketTransitions {
     }
 
     /**
-     * Opens a ticket: the cooldown check, the ticket with its limit key, the type's details and
-     * the new cooldown, all in one transaction.
+     * Opens a ticket: the limit and cooldown checks, the ticket with its limit key, the type's
+     * details and the new cooldown, all in one transaction.
      */
     public <D> @NotNull OpenResult open(@NotNull TicketType<D> type, @NotNull D details, @NotNull UUID owner,
                                         @NotNull String category, @NotNull String description,
@@ -58,6 +58,15 @@ public final class TicketTransitions {
         Instant now = now();
         Optional<String> limitKey = type.limitKey(owner, details);
         try (SqlSessionWrapper session = this.database.openSession()) {
+            // Checked before the cooldown: a player who already has a ticket should hear about that
+            // ticket, not be told to wait. The unique index below still decides a race.
+            if (limitKey.isPresent()) {
+                Optional<TicketEntity> holder = session.ticketMapper().selectOpenByLimitKey(limitKey.get());
+                if (holder.isPresent()) {
+                    return new OpenResult.AlreadyOpen(type.alreadyOpenKey(),
+                            Optional.of(TicketRepository.toTicket(session, holder.get())));
+                }
+            }
             Optional<Instant> expiry = session.cooldownMapper().selectExpiry(owner, type.id());
             if (expiry.isPresent() && expiry.get().isAfter(now)) {
                 return new OpenResult.OnCooldown(Duration.between(now, expiry.get()).toSeconds());

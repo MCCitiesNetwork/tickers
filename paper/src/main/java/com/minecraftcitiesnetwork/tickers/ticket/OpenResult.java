@@ -22,4 +22,8 @@ public sealed interface OpenResult {
 
     record OnCooldown(long secondsLeft) implements OpenResult {
     }
+
+    /** Tickets are blocked while no on-duty staff are online, and none are. */
+    record NoStaff() implements OpenResult {
+    }
 }

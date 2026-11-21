@@ -515,11 +515,12 @@ CREATE TABLE IF NOT EXISTS ChatReturn (
 **Opening a ticket (R2.4, R2.5, R2.7, R11.5)**
 1. The host resolves player fields, then calls `validate`. `Invalid` is shown to the player with the type's own message.
 2. Then, in one transaction:
-   1. Check the cooldown for the type's id.
-   2. Insert the `Ticket` with the type's `limitKey`. A duplicate on `idx_ticket_active_limit` means `AlreadyOpen`, and the message key used is `<type>.already-open`, so each type words it its own way.
-   3. Call the type's `insertDetails(...)` on the same session.
-   4. Upsert the cooldown, with `expiresTime = now + cooldownSeconds()`.
-   5. Commit.
+   1. If an open ticket already holds the type's `limitKey`, the result is `AlreadyOpen`. This comes before the cooldown, so a player who already has a ticket is told about that ticket, not told to wait (R2.4).
+   2. Check the cooldown for the type's id.
+   3. Insert the `Ticket` with the type's `limitKey`. A duplicate on `idx_ticket_active_limit` means `AlreadyOpen`, and the message key used is `<type>.already-open`, so each type words it its own way.
+   4. Call the type's `insertDetails(...)` on the same session.
+   5. Upsert the cooldown, with `expiresTime = now + cooldownSeconds()`.
+   6. Commit.
 
 The reply gives the player's place in the queue (R2.7).
 
