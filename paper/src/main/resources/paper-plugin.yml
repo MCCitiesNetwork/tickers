@@ -58,6 +58,21 @@ permissions:
   tickers.command.reject:
     description: Reject a waiting ticket with /ticket reject.
     default: op
+  tickers.command.remove:
+    description: Remove every ticket a player has with /ticket remove.
+    default: op
+  tickers.command.suspend:
+    description: Suspend and resume your own waiting ticket with /ticket suspend and /ticket resume.
+    default: op
+  tickers.command.duty:
+    description: Go off duty and come back with /ticket duty off and /ticket duty on.
+    default: op
+  tickers.command.duty.list:
+    description: See who is off duty with /ticket duty list.
+    default: op
+  tickers.command.duty.others:
+    description: Take another staff member off duty with /ticket duty off <player> <time>.
+    default: op
   tickers.command.reload:
     description: Reload settings and messages with /ticket reload.
     default: op
@@ -114,6 +129,11 @@ permissions:
       tickers.command.close: true
       tickers.command.reject: true
       tickers.command.reload: true
+      tickers.command.remove: true
+      tickers.command.suspend: true
+      tickers.command.duty: true
+      tickers.command.duty.list: true
+      tickers.command.duty.others: true
       tickers.command.stats.others: true
       tickers.command.top: true
       tickers.command.history: true

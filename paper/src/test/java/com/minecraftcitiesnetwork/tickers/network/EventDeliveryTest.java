@@ -21,9 +21,11 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
@@ -42,9 +44,11 @@ class EventDeliveryTest {
     private final List<TicketEvent> fired = new ArrayList<>();
     private final Map<UUID, String> knownNames = new HashMap<>();
     private final List<UUID> handlingEnded = new ArrayList<>();
+    private final Set<UUID> offDuty = new HashSet<>();
     private final EventDelivery delivery = new EventDelivery(this.players, this.messages, new FixedNames(),
             new AtomicReference<>(TestSettings.defaults()), category -> Component.text(category), this.fired::add,
-            "lobby", Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC), this.handlingEnded::add);
+            "lobby", Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC), this.handlingEnded::add,
+            staff -> !this.offDuty.contains(staff));
 
     @Test
     void anOpenedTicketAlertsLocalStaffWithASoundButNotOtherPlayersOrItsOwner() {
@@ -229,6 +233,41 @@ class EventDeliveryTest {
                 MessageContainer.value("owner", "Steve"))), releasedAudience.received);
         Assertions.assertEquals(List.of(released), this.handlingEnded);
         Assertions.assertInstanceOf(TicketRemovedEvent.class, this.fired.getFirst());
+    }
+
+    @Test
+    void offDutyStaffGetNoNewTicketAlertOrSoundAndNoClaimAlert() {
+        UUID owner = UUID.randomUUID();
+        UUID onDuty = UUID.randomUUID();
+        UUID away = UUID.randomUUID();
+        RecordingAudience onDutyAudience = this.players.staff(onDuty);
+        RecordingAudience awayAudience = this.players.staff(away);
+        this.offDuty.add(away);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.WAITING,
+                Optional.empty());
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.OPENED, "lobby", ticket, Optional.of(owner),
+                Optional.of("Steve"), 1, Map.of()));
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.CLAIMED, "lobby", ticket,
+                Optional.of(UUID.randomUUID()), Optional.of("Mod"), 0, Map.of()));
+
+        Assertions.assertEquals(2, onDutyAudience.received.size());
+        Assertions.assertTrue(awayAudience.received.isEmpty());
+        Assertions.assertEquals(List.of(onDuty), this.players.heardSound);
+    }
+
+    @Test
+    void anOwnerWhoSuspendedTheirTicketThemselvesIsNotToldAgain() {
+        UUID owner = UUID.randomUUID();
+        RecordingAudience ownerAudience = this.players.staff(owner);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.SUSPENDED,
+                Optional.empty());
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.SUSPENDED, "lobby", ticket, Optional.of(owner),
+                Optional.of("Mod"), 0, Map.of()));
+
+        Assertions.assertTrue(ownerAudience.received.isEmpty());
+        Assertions.assertEquals(1, this.fired.size());
     }
 
     @Test

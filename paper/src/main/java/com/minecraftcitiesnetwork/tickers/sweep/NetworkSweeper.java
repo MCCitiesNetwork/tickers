@@ -91,7 +91,8 @@ public final class NetworkSweeper implements Runnable {
     private void endExpiredDuty(@NotNull Instant now) {
         for (UUID staff : this.duty.expired(now)) {
             if (this.duty.endIfExpired(staff, now)) {
-                this.bus.publishDuty(new DutyMessage(this.serverId, staff, Optional.empty(), true));
+                this.bus.publishDuty(new DutyMessage(this.serverId, staff, Optional.empty(),
+                        DutyMessage.Cause.EXPIRED));
             }
         }
     }

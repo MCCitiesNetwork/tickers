@@ -17,6 +17,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
@@ -43,18 +44,21 @@ public final class ProfileListener implements Listener {
     private final Clock clock;
     private final Executor ioExecutor;
     private final Executor mainThread;
+    private final Predicate<UUID> onDuty;
 
     /**
      * @param recordProfile blocking: stores the profile
      * @param waitingCount  how many tickets are waiting
      * @param leading       the ticket a staff member is leading right now
+     * @param onDuty        whether a staff member is taking tickets
      */
     public ProfileListener(@NotNull Consumer<Profile> recordProfile, @NotNull Presence presence,
                            @NotNull Supplier<CompletableFuture<Integer>> waitingCount,
                            @NotNull Function<UUID, CompletableFuture<Optional<Ticket>>> leading,
                            @NotNull StaffEffects effects, @NotNull MessageContainer messages,
                            @NotNull AtomicReference<TicketSettings> settings, @NotNull String serverId,
-                           @NotNull Clock clock, @NotNull Executor ioExecutor, @NotNull Executor mainThread) {
+                           @NotNull Clock clock, @NotNull Executor ioExecutor, @NotNull Executor mainThread,
+                           @NotNull Predicate<UUID> onDuty) {
         this.recordProfile = recordProfile;
         this.presence = presence;
         this.waitingCount = waitingCount;
@@ -66,6 +70,7 @@ public final class ProfileListener implements Listener {
         this.clock = clock;
         this.ioExecutor = ioExecutor;
         this.mainThread = mainThread;
+        this.onDuty = onDuty;
     }
 
     @EventHandler
@@ -84,7 +89,9 @@ public final class ProfileListener implements Listener {
     void joined(@NotNull UUID player, @NotNull String name, boolean staff, @NotNull PlayerState state) {
         Profile profile = new Profile(player, name, this.serverId,
                 this.clock.instant().truncatedTo(ChronoUnit.SECONDS), staff, Optional.empty());
-        PresenceEntry entry = new PresenceEntry(this.serverId, staff, Optional.empty(), true);
+        // Players who are not staff always count as on duty: the flag only means something for staff.
+        PresenceEntry entry = new PresenceEntry(this.serverId, staff, Optional.empty(),
+                !staff || this.onDuty.test(player));
         this.ioExecutor.execute(() -> {
             this.recordProfile.accept(profile);
             this.presence.touch(player, entry);

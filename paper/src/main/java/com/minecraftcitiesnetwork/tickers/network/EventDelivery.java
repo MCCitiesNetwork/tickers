@@ -35,6 +35,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.NotNull;
 
@@ -57,18 +58,20 @@ public final class EventDelivery {
     private final Executor mainThread;
     private final Clock clock;
     private final Consumer<UUID> handlingEnded;
+    private final Predicate<UUID> onDuty;
 
     /**
      * @param categoryLabel how a category id is shown, in its own colour
      * @param firer         fires an api event; {@code Bukkit.getPluginManager()::callEvent} in production
      * @param handlingEnded told, on the main thread, of a staff member on this server who stopped
      *                      handling a ticket without doing anything themselves, so their effects end
+     * @param onDuty        whether a staff member is taking tickets; off-duty staff get no staff alerts
      */
     public EventDelivery(@NotNull LocalPlayers players, @NotNull MessageContainer messages,
                          @NotNull NameResolver names, @NotNull AtomicReference<TicketSettings> settings,
                          @NotNull Function<String, Component> categoryLabel, @NotNull Consumer<TicketEvent> firer,
                          @NotNull String serverId, @NotNull Executor mainThread, @NotNull Clock clock,
-                         @NotNull Consumer<UUID> handlingEnded) {
+                         @NotNull Consumer<UUID> handlingEnded, @NotNull Predicate<UUID> onDuty) {
         this.players = players;
         this.messages = messages;
         this.names = names;
@@ -79,6 +82,7 @@ public final class EventDelivery {
         this.mainThread = mainThread;
         this.clock = clock;
         this.handlingEnded = handlingEnded;
+        this.onDuty = onDuty;
     }
 
     /** Looks up the names the event needs, then delivers on the main thread. Safe from any thread. */
@@ -255,10 +259,12 @@ public final class EventDelivery {
         return Optional.ofNullable(message.data().get(ReportType.REPORTED_FIELD)).map(UUID::fromString);
     }
 
+    /** The staff on this server who are on duty, which is who staff alerts go to. */
     private @NotNull Set<UUID> localStaffExcept(@NotNull UUID excluded) {
         Set<UUID> staff = new HashSet<>();
         for (UUID player : this.players.online()) {
-            if (!player.equals(excluded) && this.players.hasPermission(player, Permissions.STAFF)) {
+            if (!player.equals(excluded) && this.players.hasPermission(player, Permissions.STAFF)
+                    && this.onDuty.test(player)) {
                 staff.add(player);
             }
         }

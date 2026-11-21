@@ -34,6 +34,7 @@ class ProfileListenerTest {
     private final StaffEffects effects = new StaffEffects(this.settings, this.messages);
     private final FakePlayerState state = new FakePlayerState();
     private final UUID player = UUID.randomUUID();
+    private boolean onDuty = true;
     private int waiting;
     private Optional<Ticket> leading = Optional.empty();
 
@@ -41,7 +42,18 @@ class ProfileListenerTest {
         return new ProfileListener(this.recorded::add, this.presence,
                 () -> CompletableFuture.completedFuture(this.waiting),
                 staff -> CompletableFuture.completedFuture(this.leading), this.effects, this.messages, this.settings,
-                "lobby", Clock.fixed(NOW, ZoneOffset.UTC), Runnable::run, Runnable::run);
+                "lobby", Clock.fixed(NOW, ZoneOffset.UTC), Runnable::run, Runnable::run, staff -> this.onDuty);
+    }
+
+    @Test
+    void aStaffMemberWhoJoinsWhileOffDutyIsPresentButOffDuty() {
+        this.onDuty = false;
+
+        listener().joined(this.player, "Steve", true, this.state);
+
+        Assertions.assertEquals(Optional.of(new PresenceEntry("lobby", true, Optional.empty(), false)),
+                this.presence.of(this.player));
+        Assertions.assertFalse(this.presence.anyStaffOnDuty());
     }
 
     @Test

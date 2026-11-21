@@ -238,7 +238,7 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         Assertions.assertEquals(1, this.duty.size());
         Assertions.assertEquals(staff, this.duty.getFirst().staff());
         Assertions.assertTrue(this.duty.getFirst().offUntil().isEmpty());
-        Assertions.assertTrue(this.duty.getFirst().expired());
+        Assertions.assertEquals(DutyMessage.Cause.EXPIRED, this.duty.getFirst().cause());
     }
 
     @Test

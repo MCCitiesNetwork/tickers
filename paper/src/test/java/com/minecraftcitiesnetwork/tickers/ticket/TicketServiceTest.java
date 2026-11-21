@@ -261,6 +261,95 @@ class TicketServiceTest extends AbstractDatabaseTest {
         Assertions.assertEquals(TicketStage.FINISHED, this.published.get(1).ticket().stage());
     }
 
+    @Test
+    void claimingWhileYourOwnTicketWaitsPublishesItsSuspensionToo() {
+        UUID staff = UUID.randomUUID();
+        long own = ((OpenResult.Opened) open(staff)).ticket().id();
+        long other = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        this.published.clear();
+
+        this.service.claim(other, staff, "Mod").join();
+
+        Assertions.assertEquals(List.of(TicketEventType.CLAIMED, TicketEventType.SUSPENDED),
+                this.published.stream().map(TicketEventMessage::type).toList());
+        TicketEventMessage suspended = this.published.get(1);
+        Assertions.assertEquals(own, suspended.ticket().id());
+        // Nobody chose this: the owner is told by the alert, so the event has no actor.
+        Assertions.assertEquals(Optional.empty(), suspended.actor());
+    }
+
+    @Test
+    void suspendingAndResumingByHandPublishWithTheOwnerAsActor() {
+        UUID owner = UUID.randomUUID();
+        open(UUID.randomUUID());
+        open(owner);
+        this.published.clear();
+
+        Assertions.assertInstanceOf(SuspendResult.Suspended.class, this.service.suspend(owner, "Steve").join());
+        ResumeResult resumed = this.service.resume(owner, "Steve").join();
+
+        Assertions.assertEquals(2, ((ResumeResult.Resumed) resumed).position());
+        Assertions.assertEquals(List.of(TicketEventType.SUSPENDED, TicketEventType.UNSUSPENDED),
+                this.published.stream().map(TicketEventMessage::type).toList());
+        Assertions.assertEquals(Optional.of(owner), this.published.getFirst().actor());
+        Assertions.assertEquals("2", this.published.get(1).data().get(TicketEventMessage.POSITION));
+    }
+
+    @Test
+    void aRefusedSuspendOrResumePublishesNothing() {
+        UUID owner = UUID.randomUUID();
+
+        Assertions.assertInstanceOf(SuspendResult.NothingToSuspend.class, this.service.suspend(owner, "Steve").join());
+        Assertions.assertInstanceOf(ResumeResult.NothingToResume.class, this.service.resume(owner, "Steve").join());
+        Assertions.assertTrue(this.published.isEmpty());
+    }
+
+    @Test
+    void removingAPlayersTicketsPublishesOneEventEachNamingWhoWasReleased() {
+        UUID owner = UUID.randomUUID();
+        UUID staff = UUID.randomUUID();
+        long id = ((OpenResult.Opened) open(owner)).ticket().id();
+        this.service.claim(id, staff, "Mod").join();
+        this.published.clear();
+
+        List<RemovedTicket> removed = this.service.remove(owner, Optional.empty(), "Console").join();
+
+        Assertions.assertEquals(1, removed.size());
+        Assertions.assertEquals(1, this.published.size());
+        TicketEventMessage message = this.published.getFirst();
+        Assertions.assertEquals(TicketEventType.REMOVED, message.type());
+        Assertions.assertEquals(List.of(staff), message.uuids(TicketEventMessage.RELEASED));
+        Assertions.assertEquals(Optional.of("Console"), message.actorName());
+        Assertions.assertTrue(this.service.remove(owner, Optional.empty(), "Console").join().isEmpty());
+        Assertions.assertEquals(1, this.published.size());
+    }
+
+    @Test
+    void statusOfATicketOnHoldSaysWhoIsAwayAndTheMinutesLeftRoundedUp() {
+        UUID owner = UUID.randomUUID();
+        UUID staff = UUID.randomUUID();
+        long id = ((OpenResult.Opened) open(owner)).ticket().id();
+        this.service.claim(id, staff, "Mod").join();
+        new TicketTransitions(database, this.clock, this.settings, new AtomicReference<>(TestShops.shipped()))
+                .hold(id, HoldParty.LEAD, this.clock.instant().plusSeconds(600));
+        this.clock.advanceSeconds(119);
+
+        StatusResult status = this.service.status(owner, false).join();
+
+        StatusResult.OnHold onHold = Assertions.assertInstanceOf(StatusResult.OnHold.class, status);
+        Assertions.assertEquals(HoldParty.LEAD, onHold.party());
+        Assertions.assertEquals(9, onHold.minutesLeft());
+    }
+
+    @Test
+    void statusOfASuspendedTicketSaysSo() {
+        UUID owner = UUID.randomUUID();
+        open(owner);
+        this.service.suspend(owner, "Steve").join();
+
+        Assertions.assertInstanceOf(StatusResult.Suspended.class, this.service.status(owner, false).join());
+    }
+
     private @NotNull OpenResult open(@NotNull UUID owner) {
         return this.service.open(this.types.help(), new HelpDetails(), "help me", owner, "question", "Steve").join();
     }

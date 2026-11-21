@@ -2,6 +2,8 @@ package com.minecraftcitiesnetwork.tickers.storage;
 
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import com.minecraftcitiesnetwork.tickers.sweep.HoldInfo;
+import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
 import com.minecraftcitiesnetwork.tickers.type.HelpType;
 import com.minecraftcitiesnetwork.tickers.type.TicketType;
 import java.time.Instant;
@@ -96,6 +98,18 @@ public final class TicketRepository {
         try (SqlSessionWrapper session = this.database.openSession(true)) {
             return type.loadDetails(session, ticketId);
         }
+    }
+
+    /** Why and until when a ticket is on hold; empty when it is not. */
+    public @NotNull Optional<HoldInfo> holdOf(long ticketId) {
+        try (SqlSessionWrapper session = this.database.openSession(true)) {
+            return session.ticketHoldMapper().selectByTicket(ticketId).map(TicketRepository::toHold);
+        }
+    }
+
+    static @NotNull HoldInfo toHold(@NotNull TicketHoldEntity row) {
+        return new HoldInfo(HoldParty.valueOf(row.party()), row.startedTime(), row.deadline(),
+                Optional.ofNullable(row.lastNoticeTime()));
     }
 
     static @NotNull Ticket toTicket(@NotNull SqlSessionWrapper session, @NotNull TicketEntity entity) {

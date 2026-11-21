@@ -5,19 +5,25 @@ import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.duty.DutyResult;
+import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.Names;
 import com.minecraftcitiesnetwork.tickers.ticket.CancelResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
+import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
 import com.minecraftcitiesnetwork.tickers.ticket.NextResult;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
 import com.minecraftcitiesnetwork.tickers.ticket.QueueEntry;
 import com.minecraftcitiesnetwork.tickers.ticket.QueuePage;
 import com.minecraftcitiesnetwork.tickers.ticket.RejectResult;
+import com.minecraftcitiesnetwork.tickers.ticket.RemovedTicket;
+import com.minecraftcitiesnetwork.tickers.ticket.ResumeResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SelectResult;
 import com.minecraftcitiesnetwork.tickers.ticket.StatsResult;
 import com.minecraftcitiesnetwork.tickers.ticket.StatusResult;
+import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
 import com.minecraftcitiesnetwork.tickers.ticket.Times;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import java.util.ArrayList;
@@ -145,11 +151,84 @@ public final class TicketReplies {
                     MessageContainer.value("position", String.valueOf(waiting.position())));
             case StatusResult.InProgress inProgress -> message(MessageKeys.STATUS_IN_PROGRESS,
                     MessageContainer.value("staff", Names.display(inProgress.lead(), names)));
+            case StatusResult.OnHold onHold -> onHold.party() == HoldParty.LEAD
+                    ? message(MessageKeys.STATUS_ON_HOLD_LEAD,
+                            MessageContainer.value("staff", onHold.ticket().lead()
+                                    .map(lead -> Names.display(lead, names)).orElse("")),
+                            MessageContainer.value("minutes", String.valueOf(onHold.minutesLeft())))
+                    : message(MessageKeys.STATUS_ON_HOLD_OWNER);
+            case StatusResult.Suspended ignored -> message(MessageKeys.STATUS_SUSPENDED);
             case StatusResult.Other other -> message(MessageKeys.STATUS_OTHER, stage(other.ticket().stage()));
             case StatusResult.StaffLeading leading -> message(MessageKeys.STATUS_STAFF_LEADING,
                     owner(leading.ticket(), names));
             case StatusResult.StaffIdle ignored -> message(MessageKeys.STATUS_STAFF_IDLE);
         };
+    }
+
+    public @NotNull Component suspend(@NotNull SuspendResult result) {
+        return switch (result) {
+            case SuspendResult.Suspended ignored -> message(MessageKeys.SUSPEND_DONE);
+            case SuspendResult.NothingToSuspend ignored -> message(MessageKeys.SUSPEND_NONE);
+        };
+    }
+
+    public @NotNull Component resume(@NotNull ResumeResult result) {
+        return switch (result) {
+            case ResumeResult.Resumed resumed -> message(MessageKeys.RESUME_DONE,
+                    MessageContainer.value("position", String.valueOf(resumed.position())));
+            case ResumeResult.NothingToResume ignored -> message(MessageKeys.RESUME_NONE);
+            case ResumeResult.StillHandling ignored -> message(MessageKeys.RESUME_STILL_HANDLING);
+        };
+    }
+
+    /** @param playerName the player whose tickets were removed, as typed */
+    public @NotNull Component removed(@NotNull List<RemovedTicket> removed, @NotNull String playerName) {
+        if (removed.isEmpty()) {
+            return message(MessageKeys.REMOVE_NONE, MessageContainer.value("player", playerName));
+        }
+        return message(MessageKeys.REMOVE_DONE, MessageContainer.value("count", String.valueOf(removed.size())),
+                MessageContainer.value("player", playerName));
+    }
+
+    /** The reply to someone changing their own duty. */
+    public @NotNull Component duty(@NotNull DutyResult result) {
+        return switch (result) {
+            case DutyResult.OffDuty off -> message(MessageKeys.DUTY_NOW_OFF,
+                    MessageContainer.value("duration", Times.duration(off.duration())),
+                    MessageContainer.value("until", Times.format(off.until(), this.settings.get().zone())));
+            case DutyResult.OnDuty ignored -> message(MessageKeys.DUTY_NOW_ON);
+            case DutyResult.AlreadyOnDuty ignored -> message(MessageKeys.DUTY_ALREADY_ON);
+            case DutyResult.StillLeading ignored -> message(MessageKeys.DUTY_STILL_LEADING);
+            case DutyResult.InvalidDuration invalid -> message(MessageKeys.DUTY_INVALID_DURATION,
+                    MessageContainer.value("input", invalid.input()));
+        };
+    }
+
+    /** The reply to someone taking another staff member off duty. */
+    public @NotNull Component dutyOther(@NotNull DutyResult result, @NotNull String staffName) {
+        return switch (result) {
+            case DutyResult.OffDuty off -> message(MessageKeys.DUTY_OTHER_OFF,
+                    MessageContainer.value("staff", staffName),
+                    MessageContainer.value("duration", Times.duration(off.duration())));
+            case DutyResult.StillLeading ignored -> message(MessageKeys.DUTY_OTHER_STILL_LEADING,
+                    MessageContainer.value("staff", staffName));
+            default -> duty(result);
+        };
+    }
+
+    public @NotNull List<Component> dutyList(@NotNull List<StaffDutyEntry> offDuty,
+                                             @NotNull Map<UUID, Optional<String>> names) {
+        if (offDuty.isEmpty()) {
+            return List.of(message(MessageKeys.DUTY_LIST_EMPTY));
+        }
+        List<Component> lines = new ArrayList<>();
+        lines.add(message(MessageKeys.DUTY_LIST_HEADER));
+        for (StaffDutyEntry entry : offDuty) {
+            lines.add(message(MessageKeys.DUTY_LIST_ROW,
+                    MessageContainer.value("staff", Names.display(entry.staff(), names)),
+                    MessageContainer.value("until", Times.format(entry.until(), this.settings.get().zone()))));
+        }
+        return lines;
     }
 
     public @NotNull List<Component> stats(@NotNull StatsResult stats) {

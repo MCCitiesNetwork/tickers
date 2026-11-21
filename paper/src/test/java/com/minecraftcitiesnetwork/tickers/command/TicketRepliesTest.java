@@ -7,21 +7,29 @@ import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
 import com.minecraftcitiesnetwork.tickers.config.TestMenus;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.duty.DutyResult;
+import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
 import com.minecraftcitiesnetwork.tickers.ticket.CancelResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
 import com.minecraftcitiesnetwork.tickers.ticket.Credits;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
+import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
 import com.minecraftcitiesnetwork.tickers.ticket.NextResult;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
 import com.minecraftcitiesnetwork.tickers.ticket.QueueEntry;
 import com.minecraftcitiesnetwork.tickers.ticket.QueuePage;
 import com.minecraftcitiesnetwork.tickers.ticket.RejectResult;
+import com.minecraftcitiesnetwork.tickers.ticket.RemovedTicket;
+import com.minecraftcitiesnetwork.tickers.ticket.ResumeResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SelectResult;
 import com.minecraftcitiesnetwork.tickers.ticket.StatsResult;
 import com.minecraftcitiesnetwork.tickers.ticket.StatusResult;
+import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
+import com.minecraftcitiesnetwork.tickers.ticket.Times;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -228,6 +236,82 @@ class TicketRepliesTest {
         Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.HELP_TEXT_PLAYER)), this.replies.help(false));
         Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.HELP_TEXT_PLAYER),
                 this.messages.messageFor(MessageKeys.HELP_TEXT_STAFF)), this.replies.help(true));
+    }
+
+    @Test
+    void statusOnHoldSaysWhoIsAwayAndHowLongIsLeft() {
+        Ticket held = new Ticket(7, "help", "question", this.owner, "", "lobby", Instant.EPOCH, TicketStage.ON_HOLD,
+                Optional.of(this.staff));
+
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATUS_ON_HOLD_LEAD,
+                        MessageContainer.value("staff", "Mod"), MessageContainer.value("minutes", "9")),
+                this.replies.status(new StatusResult.OnHold(held, HoldParty.LEAD, 9), this.names));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATUS_ON_HOLD_OWNER),
+                this.replies.status(new StatusResult.OnHold(held, HoldParty.OWNER, 9), this.names));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.STATUS_SUSPENDED),
+                this.replies.status(new StatusResult.Suspended(ticket(TicketStage.SUSPENDED)), this.names));
+    }
+
+    @Test
+    void suspendAndResumeEachHaveAReplyPerOutcome() {
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.SUSPEND_DONE),
+                this.replies.suspend(new SuspendResult.Suspended(ticket(TicketStage.SUSPENDED))));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.SUSPEND_NONE),
+                this.replies.suspend(new SuspendResult.NothingToSuspend()));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.RESUME_DONE,
+                        MessageContainer.value("position", "3")),
+                this.replies.resume(new ResumeResult.Resumed(ticket(TicketStage.WAITING), 3)));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.RESUME_NONE),
+                this.replies.resume(new ResumeResult.NothingToResume()));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.RESUME_STILL_HANDLING),
+                this.replies.resume(new ResumeResult.StillHandling()));
+    }
+
+    @Test
+    void removingSaysHowManyTicketsWentOrThatThereWereNone() {
+        RemovedTicket removed = new RemovedTicket(ticket(TicketStage.FINISHED), List.of());
+
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.REMOVE_DONE,
+                        MessageContainer.value("count", "2"), MessageContainer.value("player", "Steve")),
+                this.replies.removed(List.of(removed, removed), "Steve"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.REMOVE_NONE,
+                MessageContainer.value("player", "Steve")), this.replies.removed(List.of(), "Steve"));
+    }
+
+    @Test
+    void dutyRepliesCoverEveryOutcomeForYourselfAndForSomeoneElse() {
+        Instant until = Instant.parse("2026-11-21T13:30:00Z");
+        DutyResult off = new DutyResult.OffDuty(Duration.ofMinutes(90), until);
+
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.DUTY_NOW_OFF,
+                        MessageContainer.value("duration", "1h 30m"),
+                        MessageContainer.value("until", Times.format(until, this.settings.get().zone()))),
+                this.replies.duty(off));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.DUTY_NOW_ON),
+                this.replies.duty(new DutyResult.OnDuty()));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.DUTY_ALREADY_ON),
+                this.replies.duty(new DutyResult.AlreadyOnDuty()));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.DUTY_STILL_LEADING),
+                this.replies.duty(new DutyResult.StillLeading()));
+        // What was typed is shown as typed, never parsed.
+        Assertions.assertTrue(plain(this.replies.duty(new DutyResult.InvalidDuration("<red>x"))).contains("<red>x"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.DUTY_OTHER_OFF,
+                        MessageContainer.value("staff", "Mod"), MessageContainer.value("duration", "1h 30m")),
+                this.replies.dutyOther(off, "Mod"));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.DUTY_OTHER_STILL_LEADING,
+                MessageContainer.value("staff", "Mod")), this.replies.dutyOther(new DutyResult.StillLeading(), "Mod"));
+    }
+
+    @Test
+    void theDutyListNamesEveryoneOffDutyOrSaysEveryoneIsOn() {
+        Instant until = Instant.parse("2026-11-21T13:30:00Z");
+
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.DUTY_LIST_EMPTY)),
+                this.replies.dutyList(List.of(), this.names));
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.DUTY_LIST_HEADER),
+                        this.messages.messageFor(MessageKeys.DUTY_LIST_ROW, MessageContainer.value("staff", "Mod"),
+                                MessageContainer.value("until", Times.format(until, this.settings.get().zone())))),
+                this.replies.dutyList(List.of(new StaffDutyEntry(this.staff, until)), this.names));
     }
 
     private static @NotNull String plain(@NotNull Component component) {

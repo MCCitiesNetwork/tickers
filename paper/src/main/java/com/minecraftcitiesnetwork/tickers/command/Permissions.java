@@ -36,6 +36,16 @@ public final class Permissions {
     public static final String POINTS_LOG = "tickers.command.points.log";
     public static final String POINTS_ADJUST = "tickers.command.points.adjust";
 
+    /** Removing every ticket a player has. */
+    public static final String REMOVE = "tickers.command.remove";
+    /** Suspending and resuming your own waiting ticket. */
+    public static final String SUSPEND = "tickers.command.suspend";
+    /** Going off duty and coming back. */
+    public static final String DUTY = "tickers.command.duty";
+    public static final String DUTY_LIST = "tickers.command.duty.list";
+    /** Taking another staff member off duty. */
+    public static final String DUTY_OTHERS = "tickers.command.duty.others";
+
     /** Every player action. */
     public static final String PLAYER_ALL = "tickers.player.*";
     /** Every staff action, and being staff. */

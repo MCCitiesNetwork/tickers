@@ -12,11 +12,20 @@ import org.jetbrains.annotations.NotNull;
  *
  * @param originServer the server where it happened
  * @param offUntil     until when they are off duty; empty when they are on duty again
- * @param expired      whether they are on duty again because their time ran out, not because
- *                     someone said so. They are told only then: otherwise they already have a reply.
+ * @param cause        why it changed, which decides whether the staff member needs telling
  */
 public record DutyMessage(@NotNull String originServer, @NotNull UUID staff, @NotNull Optional<Instant> offUntil,
-                          boolean expired) {
+                          @NotNull Cause cause) {
+
+    /** Why someone's duty changed. */
+    public enum Cause {
+        /** They did it themselves, and already have their reply. */
+        SELF,
+        /** Another staff member, or the console, did it. */
+        OTHER,
+        /** Their time off duty ran out. */
+        EXPIRED
+    }
 
     /** Marks a message on the shared channel as a duty message, not a ticket event. */
     static final String KIND = "duty";
@@ -27,7 +36,7 @@ public record DutyMessage(@NotNull String originServer, @NotNull UUID staff, @No
         json.addProperty("originServer", this.originServer);
         json.addProperty("staff", this.staff.toString());
         this.offUntil.ifPresent(until -> json.addProperty("offUntil", until.toString()));
-        json.addProperty("expired", this.expired);
+        json.addProperty("cause", this.cause.name());
         return json.toString();
     }
 
@@ -35,6 +44,6 @@ public record DutyMessage(@NotNull String originServer, @NotNull UUID staff, @No
     static @NotNull DutyMessage fromJson(@NotNull JsonObject json) {
         return new DutyMessage(json.get("originServer").getAsString(), UUID.fromString(json.get("staff").getAsString()),
                 json.has("offUntil") ? Optional.of(Instant.parse(json.get("offUntil").getAsString())) : Optional.empty(),
-                json.get("expired").getAsBoolean());
+                Cause.valueOf(json.get("cause").getAsString()));
     }
 }

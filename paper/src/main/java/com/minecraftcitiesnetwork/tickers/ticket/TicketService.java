@@ -11,8 +11,10 @@ import com.minecraftcitiesnetwork.tickers.network.TicketEventMessage;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventType;
 import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
 import com.minecraftcitiesnetwork.tickers.storage.TicketTransitions;
+import com.minecraftcitiesnetwork.tickers.sweep.HoldInfo;
 import com.minecraftcitiesnetwork.tickers.type.TicketType;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,7 +28,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -123,6 +124,16 @@ public final class TicketService {
             }
             if (ticket.stage() == TicketStage.IN_PROGRESS && ticket.lead().isPresent()) {
                 return new StatusResult.InProgress(ticket, ticket.lead().get());
+            }
+            if (ticket.stage() == TicketStage.SUSPENDED) {
+                return new StatusResult.Suspended(ticket);
+            }
+            Optional<HoldInfo> hold = ticket.stage() == TicketStage.ON_HOLD ? this.repository.holdOf(ticket.id())
+                    : Optional.empty();
+            if (hold.isPresent()) {
+                long secondsLeft = Duration.between(this.clock.instant(), hold.get().deadline()).toSeconds();
+                // Rounded up: never promise less time than there is.
+                return new StatusResult.OnHold(ticket, hold.get().party(), Math.max(1, (secondsLeft + 59) / 60));
             }
             return new StatusResult.Other(ticket);
         });
@@ -233,6 +244,9 @@ public final class TicketService {
         ClaimResult result = this.transitions.claim(ticketId, staff);
         if (result instanceof ClaimResult.Claimed claimed) {
             publish(TicketEventType.CLAIMED, claimed.ticket(), Optional.of(staff), Optional.of(staffName), Map.of());
+            // Their own waiting ticket was suspended for them. No actor: nobody chose it, so they are told.
+            claimed.suspendedOwn().ifPresent(own -> publish(TicketEventType.SUSPENDED, own, Optional.empty(),
+                    Optional.empty(), Map.of()));
         }
         return result;
     }
@@ -292,12 +306,54 @@ public final class TicketService {
         });
     }
 
+    /** Suspends the owner's waiting help ticket by hand. */
+    public @NotNull CompletableFuture<SuspendResult> suspend(@NotNull UUID owner, @NotNull String ownerName) {
+        return async("suspend a ticket", () -> {
+            SuspendResult result = this.transitions.suspendOwn(owner);
+            if (result instanceof SuspendResult.Suspended suspended) {
+                publish(TicketEventType.SUSPENDED, suspended.ticket(), Optional.of(owner), Optional.of(ownerName),
+                        Map.of());
+            }
+            return result;
+        });
+    }
+
+    /** Puts the owner's suspended help ticket back in the queue by hand. */
+    public @NotNull CompletableFuture<ResumeResult> resume(@NotNull UUID owner, @NotNull String ownerName) {
+        return async("resume a ticket", () -> {
+            ResumeResult result = this.transitions.resumeOwn(owner);
+            if (result instanceof ResumeResult.Resumed resumed) {
+                publish(TicketEventType.UNSUSPENDED, resumed.ticket(), Optional.of(owner), Optional.of(ownerName),
+                        Map.of(TicketEventMessage.POSITION, String.valueOf(resumed.position())));
+            }
+            return result;
+        });
+    }
+
+    /**
+     * Removes every open ticket a player has, at whatever stage.
+     *
+     * @param by     who removed them; empty for the console
+     * @param byName the name shown for whoever removed them
+     */
+    public @NotNull CompletableFuture<List<RemovedTicket>> remove(@NotNull UUID player, @NotNull Optional<UUID> by,
+                                                                  @NotNull String byName) {
+        return async("remove a player's tickets", () -> {
+            List<RemovedTicket> removed = this.transitions.remove(player, by.orElse(null));
+            for (RemovedTicket ticket : removed) {
+                publish(TicketEventType.REMOVED, ticket.ticket(), by, Optional.of(byName),
+                        Map.of(TicketEventMessage.RELEASED, TicketEventMessage.joined(ticket.released())));
+            }
+            return removed;
+        });
+    }
+
     public @NotNull CompletableFuture<Integer> waitingCount() {
         return async("count waiting tickets", () -> this.repository.countIn(TicketStage.WAITING));
     }
 
     private static @NotNull String joined(@NotNull Credits credits) {
-        return credits.staff().stream().map(UUID::toString).collect(Collectors.joining(","));
+        return TicketEventMessage.joined(credits.staff());
     }
 
     /** One event per staff member who earned points, so each is told on whichever server they are on. */

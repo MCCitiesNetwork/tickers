@@ -3,7 +3,6 @@ package com.minecraftcitiesnetwork.tickers.storage;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.sweep.HandledTicket;
 import com.minecraftcitiesnetwork.tickers.sweep.HoldInfo;
-import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,8 +28,7 @@ public final class SweepStore {
             for (TicketEntity entity : session.ticketMapper().selectQueue(HANDLED_STAGES, null, null, 0,
                     Integer.MAX_VALUE)) {
                 Optional<HoldInfo> hold = session.ticketHoldMapper().selectByTicket(entity.id())
-                        .map(row -> new HoldInfo(HoldParty.valueOf(row.party()), row.startedTime(), row.deadline(),
-                                Optional.ofNullable(row.lastNoticeTime())));
+                        .map(TicketRepository::toHold);
                 handled.add(new HandledTicket(TicketRepository.toTicket(session, entity), hold));
             }
             return handled;

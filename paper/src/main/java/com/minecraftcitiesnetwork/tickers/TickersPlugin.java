@@ -22,27 +22,34 @@ import com.minecraftcitiesnetwork.tickers.dialog.RejectBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.ShopBuilder;
 import com.minecraftcitiesnetwork.tickers.dialog.ShopDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.TicketFormBuilder;
+import com.minecraftcitiesnetwork.tickers.duty.DutyCache;
+import com.minecraftcitiesnetwork.tickers.duty.DutyService;
 import com.minecraftcitiesnetwork.tickers.message.Messages;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.name.ProfileNameResolver;
+import com.minecraftcitiesnetwork.tickers.network.AwayTracker;
 import com.minecraftcitiesnetwork.tickers.network.BukkitLocalPlayers;
 import com.minecraftcitiesnetwork.tickers.network.EventDelivery;
 import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
 import com.minecraftcitiesnetwork.tickers.network.RedisConnection;
 import com.minecraftcitiesnetwork.tickers.network.RedisEventBus;
 import com.minecraftcitiesnetwork.tickers.network.RedisPresence;
+import com.minecraftcitiesnetwork.tickers.player.DutyDelivery;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
 import com.minecraftcitiesnetwork.tickers.player.PresenceHeartbeat;
 import com.minecraftcitiesnetwork.tickers.player.ProfileListener;
 import com.minecraftcitiesnetwork.tickers.player.StaffEffects;
 import com.minecraftcitiesnetwork.tickers.shop.PointsService;
 import com.minecraftcitiesnetwork.tickers.stats.StatsService;
+import com.minecraftcitiesnetwork.tickers.storage.DutyStore;
 import com.minecraftcitiesnetwork.tickers.storage.MariaDatabase;
 import com.minecraftcitiesnetwork.tickers.storage.PointsStore;
 import com.minecraftcitiesnetwork.tickers.storage.ProfileStore;
 import com.minecraftcitiesnetwork.tickers.storage.StatsStore;
+import com.minecraftcitiesnetwork.tickers.storage.SweepStore;
 import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
 import com.minecraftcitiesnetwork.tickers.storage.TicketTransitions;
+import com.minecraftcitiesnetwork.tickers.sweep.NetworkSweeper;
 import com.minecraftcitiesnetwork.tickers.ticket.DescriptionRules;
 import com.minecraftcitiesnetwork.tickers.ticket.TicketDetails;
 import com.minecraftcitiesnetwork.tickers.ticket.TicketService;
@@ -77,6 +84,8 @@ public final class TickersPlugin extends JavaPlugin {
 
     private static final int DB_THREADS = 4;
     private static final long HEARTBEAT_TICKS = 400;
+    /** How often tickets are checked for holds, reminders and requeues: every 5 seconds. */
+    private static final long SWEEP_TICKS = 100;
     private static final int SHUTDOWN_SECONDS = 30;
 
     private final AtomicReference<TicketSettings> settings = new AtomicReference<>();
@@ -135,8 +144,16 @@ public final class TickersPlugin extends JavaPlugin {
         TicketRepository repository = new TicketRepository(mariaDatabase);
         ProfileStore profiles = new ProfileStore(mariaDatabase);
         NameResolver names = new ProfileNameResolver(profiles, dbExec);
-        TicketService service = new TicketService(new TicketTransitions(mariaDatabase, clock, this.settings, this.shop), repository, names,
-                redisPresence, bus, this.settings, network.serverId(), clock, dbExec, getLogger());
+        TicketTransitions transitions = new TicketTransitions(mariaDatabase, clock, this.settings, this.shop);
+        TicketService service = new TicketService(transitions, repository, names, redisPresence, bus,
+                this.settings, network.serverId(), clock, dbExec, getLogger());
+        DutyStore dutyStore = new DutyStore(mariaDatabase);
+        DutyCache dutyCache = new DutyCache(clock);
+        DutyService duty = new DutyService(dutyStore, repository, dutyCache, bus, network.serverId(), clock, dbExec,
+                getLogger());
+        // First, so the cache is current before anything else hears of a duty change.
+        bus.subscribeDuty(dutyCache::apply);
+        duty.load();
         TicketDetails details = new TicketDetails(repository, types, dbExec);
         TicketReplies replies = new TicketReplies(messages.container(), this.settings, this.menu);
         StaffEffects effects = new StaffEffects(this.settings, messages.container());
@@ -146,8 +163,16 @@ public final class TickersPlugin extends JavaPlugin {
         EventDelivery delivery = new EventDelivery(new BukkitLocalPlayers(getServer()), messages.container(), names,
                 this.settings, category -> this.menu.get().categoryLabel(category),
                 getServer().getPluginManager()::callEvent, network.serverId(), mainThread, clock,
-                released -> Optional.ofNullable(getServer().getPlayer(released)).ifPresent(handling::stopped));
+                released -> Optional.ofNullable(getServer().getPlayer(released)).ifPresent(handling::stopped),
+                dutyCache::isOnDuty);
         bus.subscribe(delivery::deliver);
+        BukkitLocalPlayers localPlayers = new BukkitLocalPlayers(getServer());
+        bus.subscribeDuty(new DutyDelivery(localPlayers, messages.container(), staff -> {
+            PresenceEntry entry = localPresence(network.serverId(), dutyCache).get(staff);
+            if (entry != null) {
+                dbExec.execute(() -> redisPresence.touch(staff, entry));
+            }
+        }, clock, mainThread)::deliver);
         bus.start();
 
         HelpMenuBuilder menuBuilder = new HelpMenuBuilder(types);
@@ -161,10 +186,15 @@ public final class TickersPlugin extends JavaPlugin {
 
         getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, redisPresence,
                 service::waitingCount, service::current, effects, messages.container(), this.settings,
-                network.serverId(), clock, dbExec, mainThread), this);
+                network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty), this);
         getServer().getScheduler().runTaskTimer(this,
-                new PresenceHeartbeat(redisPresence, () -> localPresence(network.serverId()), dbExec),
+                new PresenceHeartbeat(redisPresence, () -> localPresence(network.serverId(), dutyCache), dbExec),
                 HEARTBEAT_TICKS, HEARTBEAT_TICKS);
+        // Every server sweeps. Each change is conditional, so only one of them makes it.
+        NetworkSweeper sweeper = new NetworkSweeper(transitions, new SweepStore(mariaDatabase), dutyStore,
+                redisPresence, new AwayTracker(redisConnection), bus, this.settings, network.serverId(), clock,
+                getLogger());
+        getServer().getScheduler().runTaskTimer(this, () -> dbExec.execute(sweeper), SWEEP_TICKS, SWEEP_TICKS);
 
         StatsService statsService = new StatsService(new StatsStore(mariaDatabase), this.settings, clock, dbExec,
                 getLogger());
@@ -191,7 +221,7 @@ public final class TickersPlugin extends JavaPlugin {
                 }, dbExec),
                 getPluginMeta().getVersion(), String.join(", ", getPluginMeta().getAuthors()), mainThread,
                 statsService, pointsService, statsReplies, shopDialogs, historyDialogs,
-                () -> this.shop.get().enabled());
+                () -> this.shop.get().enabled(), duty);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar().register(
                 TicketCommand.create(commandDependencies), TicketCommand.DESCRIPTION, List.of(TicketCommand.ALIAS)));
 
@@ -225,11 +255,12 @@ public final class TickersPlugin extends JavaPlugin {
     }
 
     /** The presence entry of every player on this server. Main thread only. */
-    private @NotNull Map<UUID, PresenceEntry> localPresence(@NotNull String serverId) {
+    private @NotNull Map<UUID, PresenceEntry> localPresence(@NotNull String serverId, @NotNull DutyCache duty) {
         Map<UUID, PresenceEntry> entries = new HashMap<>();
         for (Player player : getServer().getOnlinePlayers()) {
-            entries.put(player.getUniqueId(), new PresenceEntry(serverId, player.hasPermission(Permissions.STAFF),
-                    Optional.empty(), true));
+            boolean staff = player.hasPermission(Permissions.STAFF);
+            entries.put(player.getUniqueId(), new PresenceEntry(serverId, staff, Optional.empty(),
+                    !staff || duty.isOnDuty(player.getUniqueId())));
         }
         return entries;
     }

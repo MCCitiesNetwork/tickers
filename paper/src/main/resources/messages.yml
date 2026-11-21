@@ -97,6 +97,10 @@ status:
   waiting: '<prefix> <yellow>Your ticket is waiting.</yellow> <gray>You are <white>#<position></white> in the queue.'
   # <staff>
   in-progress: '<prefix> <gold><staff></gold> <yellow>is helping you.'
+  # <staff> <minutes>
+  on-hold-lead: '<prefix> <yellow>Your ticket is on hold: <gold><staff></gold> has disconnected.</yellow> <gray>If they are not back within <white><minutes></white> min, it returns to the queue at its original place.'
+  on-hold-owner: '<prefix> <yellow>Your ticket is on hold because you were away.</yellow> <gray>It will carry on in a moment.'
+  suspended: '<prefix> <yellow>Your ticket is suspended.</yellow> <gray>It keeps its place in the queue, but nobody can claim it until it is resumed.'
   # <stage>
   other: '<prefix> <yellow>Your ticket is <gold><stage></gold>.'
   # <owner>
@@ -176,9 +180,47 @@ reject:
   not-waiting: '<prefix> <gold><owner></gold> <red>has no waiting ticket.'
   reason-required: '<prefix> <red>Give a reason: <yellow>/ticket reject \<player> \<reason></yellow>'
 
+suspend:
+  done: '<prefix> <yellow>Your ticket is suspended.</yellow> <gray>It keeps its place. Use <yellow>/ticket resume</yellow> when you want it taken.'
+  none: '<prefix> <red>You have no waiting ticket to suspend.'
+
+resume:
+  # <position>
+  done: '<prefix> <green>Your ticket is waiting again.</green> <gray>You are <white>#<position></white> in the queue.'
+  none: '<prefix> <red>You have no suspended ticket.'
+  still-handling: '<prefix> <red>You are still handling a ticket.</red> <gray>Your own ticket resumes by itself when you finish.'
+
+remove:
+  # <count> <player>
+  done: '<prefix> <green>Removed <white><count></white> ticket(s) of <gold><player></gold>.'
+  # <player>
+  none: '<prefix> <gold><player></gold> <red>has no open tickets.'
+
+duty:
+  # <duration> <until>
+  now-off: '<prefix> <yellow>You are off duty for <white><duration></white>.</yellow> <gray>No ticket alerts until <white><until></white>. Use <yellow>/ticket duty on</yellow> to return early.'
+  now-on: '<prefix> <green>You are back on duty.'
+  already-on: '<prefix> <gray>You are already on duty.'
+  still-leading: '<prefix> <red>You cannot go off duty while handling a ticket.</red> <gray>Close or drop it first.'
+  # <input>
+  invalid-duration: '<prefix> <red><white><input></white> is not a duration.</red> <gray>Use something like <white>30m</white>, <white>2h</white> or <white>1h30m</white>.'
+  back: '<prefix> <green>Your time off duty is over. You are back on duty.'
+  # <duration>
+  set-off: '<prefix> <yellow>You were taken off duty for <white><duration></white>.</yellow> <gray>Use <yellow>/ticket duty on</yellow> to return early.'
+  set-on: '<prefix> <green>You were put back on duty.'
+  # <staff> <duration>
+  other-off: '<prefix> <gold><staff></gold> <yellow>is off duty for <white><duration></white>.'
+  # <staff>
+  other-still-leading: '<prefix> <gold><staff></gold> <red>is handling a ticket and cannot be taken off duty.'
+  usage-others: '<prefix> <red>Give a staff member and a time: <yellow>/ticket duty off \<player> \<time></yellow>'
+  list-header: '<prefix> <yellow>Off duty:'
+  # <staff> <until>
+  list-row: ' <dark_gray>•</dark_gray> <gold><staff></gold> <gray>until <white><until></white>'
+  list-empty: '<prefix> <gray>Everyone is on duty.'
+
 help-text:
   player: '<prefix> <white><b>Support</b></white><newline><yellow>/ticket</yellow> <gray>open the help menu<newline><yellow>/ticket report</yellow> <gray>report a player<newline><yellow>/ticket status</yellow> <gray>check your ticket<newline><yellow>/ticket cancel</yellow> <gray>cancel your waiting ticket<newline><yellow>/ticket stats</yellow> <gray>see ticket statistics'
-  staff: '<white><b>Staff</b></white><newline><yellow>/ticket list</yellow> <gray>view the queue<newline><yellow>/ticket next</yellow> <gray>take the next ticket<newline><yellow>/ticket select \<player></yellow> <gray>take a player''s ticket<newline><yellow>/ticket info · tp · fly</yellow> <gray>work on your ticket<newline><yellow>/ticket close · drop</yellow> <gray>finish your ticket<newline><yellow>/ticket reject \<player></yellow> <gray>turn down a waiting ticket<newline><yellow>/ticket stats [name] · top · history</yellow> <gray>see who finished what'
+  staff: '<white><b>Staff</b></white><newline><yellow>/ticket list</yellow> <gray>view the queue<newline><yellow>/ticket next</yellow> <gray>take the next ticket<newline><yellow>/ticket select \<player></yellow> <gray>take a player''s ticket<newline><yellow>/ticket info · tp · fly</yellow> <gray>work on your ticket<newline><yellow>/ticket close · drop</yellow> <gray>finish your ticket<newline><yellow>/ticket reject \<player></yellow> <gray>turn down a waiting ticket<newline><yellow>/ticket suspend · resume</yellow> <gray>pause your own waiting ticket<newline><yellow>/ticket remove \<player></yellow> <gray>remove all of a player''s tickets<newline><yellow>/ticket duty off \<time> · on · list</yellow> <gray>stop or start getting tickets<newline><yellow>/ticket stats [name] · top · history</yellow> <gray>see who finished what'
 
 # <version> <authors>
 about: '<prefix> <white>Tickers <gray>v<white><version></white> by <white><authors>'

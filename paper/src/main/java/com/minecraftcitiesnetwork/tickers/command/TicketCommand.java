@@ -6,6 +6,8 @@ import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.HistoryDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.QueueDialogs;
 import com.minecraftcitiesnetwork.tickers.dialog.ShopDialogs;
+import com.minecraftcitiesnetwork.tickers.duty.DutyService;
+import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
@@ -66,6 +68,8 @@ public final class TicketCommand {
     private static final String COUNT = "count";
     private static final int DEFAULT_TOP = 10;
     private static final int MAX_TOP = 50;
+    private static final String TIME = "time";
+    private static final String DURATION = "duration";
     private static final String CONSOLE_NAME = "Console";
 
     private TicketCommand() {
@@ -85,7 +89,8 @@ public final class TicketCommand {
                                @NotNull String authors, @NotNull Executor mainThread,
                                @NotNull StatsService stats, @NotNull PointsService points,
                                @NotNull StatsReplies statsReplies, @NotNull ShopDialogs shopDialogs,
-                               @NotNull HistoryDialogs historyDialogs, @NotNull BooleanSupplier shopEnabled) {
+                               @NotNull HistoryDialogs historyDialogs, @NotNull BooleanSupplier shopEnabled,
+                               @NotNull DutyService duty) {
     }
 
     public static @NotNull LiteralCommandNode<CommandSourceStack> create(@NotNull Dependencies deps) {
@@ -190,6 +195,42 @@ public final class TicketCommand {
                                 .then(Commands.argument(REASON, StringArgumentType.greedyString())
                                         .executes(context -> reject(deps, context,
                                                 Optional.of(StringArgumentType.getString(context, REASON)))))))
+                .then(Commands.literal("suspend").requires(has(Permissions.SUSPEND))
+                        .executes(context -> player(deps, context, player -> reply(deps, player,
+                                deps.service().suspend(player.getUniqueId(), player.getName())
+                                        .thenApply(deps.replies()::suspend)))))
+                .then(Commands.literal("resume").requires(has(Permissions.SUSPEND))
+                        .executes(context -> player(deps, context, player -> reply(deps, player,
+                                deps.service().resume(player.getUniqueId(), player.getName())
+                                        .thenApply(deps.replies()::resume)))))
+                .then(Commands.literal("remove").requires(has(Permissions.REMOVE))
+                        .then(Commands.argument(PLAYER, StringArgumentType.word())
+                                .executes(context -> named(deps, context, PLAYER, (target, name) -> reply(deps,
+                                        sender(context), deps.service().remove(target, senderId(context),
+                                                        senderName(context))
+                                                .thenApply(removed -> deps.replies().removed(removed, name)))))))
+                .then(Commands.literal("duty")
+                        .requires(has(Permissions.DUTY).or(has(Permissions.DUTY_LIST)).or(has(Permissions.DUTY_OTHERS)))
+                        .then(Commands.literal("on").requires(has(Permissions.DUTY))
+                                .executes(context -> player(deps, context, player -> reply(deps, player,
+                                        deps.duty().goOn(player.getUniqueId()).thenApply(deps.replies()::duty)))))
+                        .then(Commands.literal("list").requires(has(Permissions.DUTY_LIST))
+                                .executes(context -> lines(deps, sender(context), deps.duty().list()
+                                        .thenCompose(offDuty -> deps.names()
+                                                .namesOf(offDuty.stream().map(StaffDutyEntry::staff).toList())
+                                                .thenApply(names -> deps.replies().dutyList(offDuty, names))))))
+                        .then(Commands.literal("off")
+                                // One argument is the sender's own time off; two are a staff member and theirs.
+                                .then(Commands.argument(TIME, StringArgumentType.word())
+                                        .executes(context -> dutyOff(deps, context))
+                                        .then(Commands.argument(DURATION, StringArgumentType.word())
+                                                .requires(has(Permissions.DUTY_OTHERS))
+                                                .executes(context -> named(deps, context, TIME,
+                                                        (target, name) -> reply(deps, sender(context),
+                                                                deps.duty().goOff(target, StringArgumentType
+                                                                                .getString(context, DURATION), true)
+                                                                        .thenApply(result -> deps.replies()
+                                                                                .dutyOther(result, name)))))))))
                 .then(Commands.literal("help").requires(has(Permissions.HELP))
                         .executes(context -> help(deps, context)))
                 .then(Commands.literal("about").requires(has(Permissions.ABOUT))
@@ -267,8 +308,14 @@ public final class TicketCommand {
      */
     private static int named(@NotNull Dependencies deps, @NotNull CommandContext<CommandSourceStack> context,
                              @NotNull BiConsumer<UUID, String> action) {
+        return named(deps, context, PLAYER, action);
+    }
+
+    /** The same, for a player's name held in another argument. */
+    private static int named(@NotNull Dependencies deps, @NotNull CommandContext<CommandSourceStack> context,
+                             @NotNull String argument, @NotNull BiConsumer<UUID, String> action) {
         CommandSender sender = sender(context);
-        String name = StringArgumentType.getString(context, PLAYER);
+        String name = StringArgumentType.getString(context, argument);
         deps.names().uuidOf(name).thenAcceptAsync(target -> {
             if (target.isEmpty()) {
                 sender.sendMessage(deps.replies().message(MessageKeys.COMMON_UNKNOWN_PLAYER,
@@ -278,6 +325,23 @@ public final class TicketCommand {
             }
         }, deps.mainThread()).exceptionally(thrown -> failed(deps, sender));
         return Command.SINGLE_SUCCESS;
+    }
+
+    /** /ticket duty off with one argument: the sender's own time off. */
+    private static int dutyOff(@NotNull Dependencies deps, @NotNull CommandContext<CommandSourceStack> context) {
+        if (!sender(context).hasPermission(Permissions.DUTY)) {
+            // Someone who may only take others off duty left out the duration.
+            sender(context).sendMessage(deps.replies().message(MessageKeys.DUTY_USAGE_OTHERS));
+            return Command.SINGLE_SUCCESS;
+        }
+        return player(deps, context, player -> reply(deps, player, deps.duty()
+                .goOff(player.getUniqueId(), StringArgumentType.getString(context, TIME), false)
+                .thenApply(deps.replies()::duty)));
+    }
+
+    /** The name shown for whoever ran the command. */
+    private static @NotNull String senderName(@NotNull CommandContext<CommandSourceStack> context) {
+        return sender(context) instanceof Player player ? player.getName() : CONSOLE_NAME;
     }
 
     /** The sender as a player's UUID; empty for the console. */
@@ -310,6 +374,8 @@ public final class TicketCommand {
                     Set<UUID> involved = new HashSet<>();
                     switch (result) {
                         case StatusResult.InProgress inProgress -> involved.add(inProgress.lead());
+                        case StatusResult.OnHold onHold -> onHold.ticket().lead().ifPresent(involved::add);
+                        case StatusResult.Suspended ignored -> { }
                         case StatusResult.StaffLeading leading -> involved.add(leading.ticket().owner());
                         case StatusResult.NoTicket ignored -> { }
                         case StatusResult.Waiting ignored -> { }
