@@ -4,6 +4,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.configurate.objectmapping.ConfigSerializable;
 import org.spongepowered.configurate.objectmapping.meta.Required;
 import org.spongepowered.configurate.objectmapping.meta.Setting;
@@ -21,19 +22,30 @@ public record TicketSettings(
         @Setting("time-zone") @Required @NotNull String timeZone,
         @Setting("reject-reasons") @Required @NotNull List<String> rejectReasons,
         @Setting("queue-page-size") int queuePageSize,
-        @Setting("credit-mode") @Required @NotNull CreditMode creditMode
+        @Setting("credit-mode") @Nullable CreditMode creditMode
 ) {
     private static final int DEFAULT_QUEUE_PAGE_SIZE = 8;
     private static final TypeSettings NO_COOLDOWN = new TypeSettings(0);
 
     public TicketSettings {
         types = Map.copyOf(types);
+        // Added after the first settings file existed, so a file without it must still load:
+        // an upgrade never breaks a server over a new key.
+        if (creditMode == null) {
+            creditMode = CreditMode.ALL_HANDLERS;
+        }
         rejectReasons = List.copyOf(rejectReasons);
         if (queuePageSize <= 0) {
             queuePageSize = DEFAULT_QUEUE_PAGE_SIZE;
         }
         // Fails the load on a bad zone, rather than on the first stats query.
         ZoneId.of(timeZone);
+    }
+
+    /** Never null: a missing key means every handler is credited. */
+    @Override
+    public @NotNull CreditMode creditMode() {
+        return this.creditMode;
     }
 
     public @NotNull ZoneId zone() {

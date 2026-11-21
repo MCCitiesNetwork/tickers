@@ -31,6 +31,19 @@ class BundledConfigTest {
     }
 
     @Test
+    void aSettingsFileFromBeforeCreditModeExistedStillLoadsWithTheDefault(@TempDir Path dataFolder) throws IOException {
+        ConfigFiles files = new ConfigFiles(dataFolder, name -> getClass().getResourceAsStream("/" + name),
+                Logger.getLogger("test"));
+        files.load("settings");
+        Path live = dataFolder.resolve("settings.yml");
+        String withoutCreditMode = Files.readString(live).replace("credit-mode: ALL_HANDLERS", "");
+        Assertions.assertFalse(withoutCreditMode.contains("credit-mode:"));
+        Files.writeString(live, withoutCreditMode);
+
+        Assertions.assertEquals(CreditMode.ALL_HANDLERS, files.load("settings", TicketSettings.class).creditMode());
+    }
+
+    @Test
     void anOperatorFileIsNeverOverwrittenAndTheReferenceCopyAlwaysIs(@TempDir Path dataFolder) throws IOException {
         Files.writeString(dataFolder.resolve("settings.yml"), "queue-page-size: 3\n");
         Files.createDirectories(dataFolder.resolve("defaults"));
