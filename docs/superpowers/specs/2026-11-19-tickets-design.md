@@ -10,7 +10,7 @@ A support-ticket plugin for a network of Paper servers that share one MariaDB da
 - the help menu, with a single queue for the whole network;
 - the staff workflow, with suspension, transfer, helpers, mentors and escalation;
 - grace periods and surviving restarts;
-- ratings, stats and the rewards shop;
+- staff stats and the rewards shop, with points earned for finishing tickets (players are never asked for feedback);
 - staff moving between servers without a proxy;
 - integrations with player-notifications, Discord webhooks, PlaceholderAPI, CarbonChat (ticket chat and transcripts), packet-based fireworks and Namebook (name lookups).
 
@@ -19,7 +19,7 @@ It is built in five pieces. Each piece gets its own plan. This spec is the desig
 | Piece | Delivers |
 |---|---|
 | 1. Core | Help menu and reports, queue, claim, drop, close, reject, cancel, status, stats, live alerts, commands, settings, theme |
-| 2. Feedback and shop | Awaiting-feedback stage, ratings and reminders, credits, stats, leaderboard, history, shop |
+| 2. Stats and shop | Credits, staff stats, leaderboard, history, points, shop |
 | 3. Resilience | Grace periods, restart recovery, removal, duty, suspension |
 | 4. Collaboration | Moving staff across servers and the return button, transfer, helpers and mentors, escalation |
 | 5. Integrations | Feature modules: `notifications`, `webhooks`, `placeholders`, `chat`, `fireworks`, `namebook` |
@@ -51,7 +51,6 @@ Each column holds its key while the row is active and `NULL` otherwise, and `NUL
   - `TicketHandler`: who is or was working on it;
   - `TicketHold`: only while on hold;
   - `TicketSuspension`: only while suspended;
-  - `TicketFeedback`: from close until rated;
   - `TicketResolution`: once finished.
 - **Why `stage` stays on `Ticket`:**
   - D1 needs a single row to compare-and-set. If the stage were worked out from which rows exist, servers could see half-finished states and decide differently.
@@ -125,12 +124,16 @@ It serves:
 - `help-menu.yml`, `shop.yml`, `webhooks.yml` and the tier list hold keys the server owner invents, so they're read by hand with `childrenMap()`.
 - Everything the plugin itself says is in `messages.yml`.
 
-**D12. Ratings are credited to staff at close time.**
-- When a ticket closes, one `TicketCredit` row is written for each credited staff member: all handlers by default, or the lead only (R7.7). Ratings and points then go to exactly those rows.
-- *Why:* changing the setting later must not rewrite old stats.
+**D12. Finished tickets are credited to staff when they finish. Players are never asked for feedback.**
+- **Resolved:** when a ticket is closed as resolved, one `TicketCredit` row is written for each credited staff member: all handlers by default, or the lead only (R7.7).
+- **Rejected:** when a waiting ticket is rejected, one row is written for the staff member who rejected it.
+- Stats and points both come from exactly those rows, in the same transaction that finishes the ticket.
+- *Why credits are stored and not worked out later:* changing `credit-mode` must not rewrite old stats.
+- *Why there are no ratings:* the server owner removed player feedback from scope. Closing a ticket therefore finishes it at once. There's no awaiting-feedback stage, no rating prompt and no satisfaction figure.
+- *Accepted risk:* nothing checks that a resolved ticket was really helped, or how quickly it was closed. The server owner chose to have no farming guard.
 
 **D13. Resetting stats doesn't delete anything.**
-- `StatsReset(staffUuid, resetTime)` records when a reset happened, and stats only count credits rated after that time.
+- `StatsReset(staffUuid, resetTime)` records when a reset happened, and stats only count credits earned after that time.
 - History, transcripts and shop points are untouched (R7.16), and the reset leaves an audit trail.
 
 **D14. Points use a balance plus a ledger, in one transaction.**
@@ -146,7 +149,7 @@ It serves:
 **D16. Name lookups go through one replaceable `NameResolver`.**
 - Every place the system turns a typed name into a player, or a player into their current name, calls `NameResolver`:
   - reports;
-  - `select`, `remove`, `transfer`, `join`, `duty … <player>`, `mentor …`, `hpstats`, `hpreset` and `points`;
+  - `select`, `remove`, `transfer`, `join`, `duty … <player>`, `mentor …`, `stats`, `reset` and `points`;
   - current names shown in stats, the leaderboard and history.
 - The `NameResolver` interface has two methods:
   - `uuidOf(String)`: returns `CompletableFuture<Optional<UUID>>`;
@@ -155,7 +158,7 @@ It serves:
 - **With Namebook:** the optional `namebook` module replaces the default, through `TicketsApi.nameResolver(NameResolver)`, when the Namebook plugin is installed. Namebook then answers first, and the host's resolver is used for any name Namebook doesn't know.
 - *Why:* Namebook already knows players from before this plugin was installed, handles Bedrock (Floodgate) names, and falls back to playerdb.co and Mojang. Making it replaceable keeps Namebook optional.
 - `PlayerProfile` stays either way. Namebook doesn't hold last server, staff status or tier (D5).
-- **Only UUIDs are stored. Names are looked up when they're shown.** No ticket, handler, credit, resolution, feedback or transcript row stores a name. Every screen and message that shows one calls `NameResolver.namesOf` once, for all the UUIDs on that page or message.
+- **Only UUIDs are stored. Names are looked up when they're shown.** No ticket, handler, credit, resolution or transcript row stores a name. Every screen and message that shows one calls `NameResolver.namesOf` once, for all the UUIDs on that page or message.
   - *Why:* names change, and a UUID never does. A stored copy of a name would freeze an old one, so history, the leaderboard and alerts could disagree after a rename (R7.5).
 - **The one place a name is kept** is `PlayerProfile.name`: the player's *current* name, refreshed on every join. It's what the default resolver answers from.
 - **Live events** carry the acting player's name in the Redis message, because that player is online at that moment. It's used for that delivery only and never stored.
@@ -185,7 +188,7 @@ It serves:
   4. a `types.<id>` block in `settings.yml`.
 
   The stage, the queue, the stage-change code, `TicketHandler` and the other stage tables don't change.
-- **Lifecycle is shared by every type.** A type adds data and opening rules only. Stages, the queue, claiming, holds, ratings, credits and points are the same for all types.
+- **Lifecycle is shared by every type.** A type adds data and opening rules only. Stages, the queue, claiming, holds, credits and points are the same for all types.
 - **One limit index for every type.** `limitKey` is written once, when the ticket is created, and never updated. So a new type's "only one open" rule needs no schema change.
 - **What `api` exposes:** the type only as its id `String`, on the `Ticket` record and on events.
 
@@ -229,8 +232,7 @@ Action on server A (command, dialog button, or sweeper)
    chat          → membership changes; transcript lines from local senders
 ```
 
-The event types are opened, claimed, cancelled, rejected, dropped, closed and rating requested. They also cover:
-- rated and dismissed;
+The event types are opened, claimed, cancelled, rejected, dropped and closed. They also cover:
 - held, held reminder, resumed and requeued;
 - removed and transferred;
 - helper joined and helper left;
@@ -253,8 +255,7 @@ stateDiagram-v2
     IN_PROGRESS --> ON_HOLD: owner or lead away longer than the debounce
     ON_HOLD --> IN_PROGRESS: absent party back within grace
     ON_HOLD --> WAITING: grace expired, requeued in original place
-    IN_PROGRESS --> AWAITING_FEEDBACK: close
-    AWAITING_FEEDBACK --> FINISHED: thumbs up, thumbs down, dismiss
+    IN_PROGRESS --> FINISHED: close (resolved)
     WAITING --> FINISHED: cancel, reject
     SUSPENDED --> FINISHED: cancel
     IN_PROGRESS --> FINISHED: drop
@@ -264,7 +265,7 @@ stateDiagram-v2
 
 Staff can also `remove` a ticket from any open stage, which finishes it with outcome `REMOVED`. That's left out of the diagram, because it applies to every stage.
 
-**Outcomes:** `RATED_UP`, `RATED_DOWN`, `UNRATED`, `CANCELLED`, `REJECTED`, `DROPPED` and `REMOVED`.
+**Outcomes:** `RESOLVED`, `CANCELLED`, `REJECTED`, `DROPPED` and `REMOVED`.
 
 **Queue order:** `ORDER BY openedTime, id`. A ticket's place in the queue is 1 plus the number of `WAITING` and `SUSPENDED` tickets ahead of it. Requeueing keeps `openedTime`, so the ticket goes back to its original place (R8.1).
 
@@ -297,7 +298,7 @@ CREATE TABLE IF NOT EXISTS Ticket (
     originServer VARCHAR(64) NOT NULL,
     openedTime DATETIME NOT NULL,
     limitKey VARCHAR(255) NULL,                   -- from TicketType.limitKey(); NULL = this ticket has no limit
-    stage VARCHAR(24) NOT NULL,                   -- WAITING | SUSPENDED | IN_PROGRESS | ON_HOLD | AWAITING_FEEDBACK | FINISHED
+    stage VARCHAR(24) NOT NULL,                   -- WAITING | SUSPENDED | IN_PROGRESS | ON_HOLD | FINISHED
     activeLimitKey VARCHAR(255) AS (IF(stage <> 'FINISHED', limitKey, NULL)) PERSISTENT,
     UNIQUE KEY idx_ticket_active_limit (activeLimitKey)
 );
@@ -332,7 +333,7 @@ CREATE INDEX IF NOT EXISTS idx_ticket_handler_staff ON TicketHandler (staffUuid,
 
 CREATE TABLE IF NOT EXISTS TicketResolution (
     ticketId BIGINT NOT NULL PRIMARY KEY,
-    outcome VARCHAR(24) NOT NULL,                 -- RATED_UP | RATED_DOWN | UNRATED | CANCELLED | REJECTED | DROPPED | REMOVED
+    outcome VARCHAR(24) NOT NULL,                 -- RESOLVED | CANCELLED | REJECTED | DROPPED | REMOVED
     finishedTime DATETIME NOT NULL,
     finishedByUuid UUID NULL,                     -- NULL = console or the system
     rejectReason TEXT NULL,                       -- set exactly when outcome = 'REJECTED'
@@ -368,7 +369,6 @@ CREATE INDEX IF NOT EXISTS idx_player_profile_staff ON PlayerProfile (isStaff, l
 | Reported player | `TicketReport`. Each type's own details go in its own table. |
 | Current lead, claim time (the lead row's `joinedTime`) | `TicketHandler`: role `LEAD`, `leftTime IS NULL` |
 | Helpers, previous leads | `TicketHandler`: rows with `leftTime` set |
-| Close time, last rating prompt | `TicketFeedback` |
 | Finish time, outcome, who finished it, reject reason | `TicketResolution` |
 | Hold party, deadline, last notice | `TicketHold` |
 | Suspension mode | `TicketSuspension` |
@@ -377,27 +377,19 @@ CREATE INDEX IF NOT EXISTS idx_player_profile_staff ON PlayerProfile (isStaff, l
 - `help`: `help:<ownerUuid>` (R2.4).
 - `report`: `report:<ownerUuid>:<reportedUuid>` (R11.4). A player can therefore hold one help ticket and several reports about different players at once.
 
-**V2 (feedback and shop)**
+**V2 (stats and shop)**
 
 ```sql
-CREATE TABLE IF NOT EXISTS TicketFeedback (
-    ticketId BIGINT NOT NULL PRIMARY KEY,         -- exists while stage = 'AWAITING_FEEDBACK', kept after
-    closedTime DATETIME NOT NULL,
-    closedByUuid UUID NOT NULL,
-    lastPromptTime DATETIME NULL,                 -- NULL = not prompted yet
-    CONSTRAINT fk_ticket_feedback_ticket FOREIGN KEY (ticketId) REFERENCES Ticket (id)
-);
-
 CREATE TABLE IF NOT EXISTS TicketCredit (
     ticketId BIGINT NOT NULL,
     staffUuid UUID NOT NULL,
-    role VARCHAR(16) NOT NULL,                    -- LEAD | HELPER | PRIOR_LEAD
-    rating VARCHAR(8) NULL,                       -- UP | DOWN | NULL = unrated or dismissed
-    ratedTime DATETIME NULL,
+    role VARCHAR(16) NOT NULL,                    -- LEAD | HELPER | PRIOR_LEAD | REJECTER
+    kind VARCHAR(16) NOT NULL,                    -- RESOLVED | REJECTED
+    creditedTime DATETIME NOT NULL,
     PRIMARY KEY (ticketId, staffUuid),
     CONSTRAINT fk_ticket_credit_ticket FOREIGN KEY (ticketId) REFERENCES Ticket (id)
 );
-CREATE INDEX IF NOT EXISTS idx_ticket_credit_staff ON TicketCredit (staffUuid, ratedTime);
+CREATE INDEX IF NOT EXISTS idx_ticket_credit_staff ON TicketCredit (staffUuid, creditedTime);
 
 CREATE TABLE IF NOT EXISTS StatsReset (
     staffUuid UUID NOT NULL PRIMARY KEY,
@@ -415,7 +407,7 @@ CREATE TABLE IF NOT EXISTS PointLedger (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     staffUuid UUID NOT NULL,
     delta BIGINT NOT NULL,
-    kind VARCHAR(16) NOT NULL,                    -- EARN_CLOSE | EARN_RATING | PURCHASE | ADJUST
+    kind VARCHAR(16) NOT NULL,                    -- EARN_RESOLVE | EARN_REJECT | PURCHASE | ADJUST
     ticketId BIGINT NULL,                         -- set for EARN_*
     rewardId VARCHAR(64) NULL,                    -- set for PURCHASE
     actorUuid UUID NULL,                          -- set for ADJUST; NULL = console
@@ -557,7 +549,7 @@ The reply gives the player's place in the queue (R2.7).
 **Claiming (R4.2–R4.4, R2.6, R4.17)**
 
 One transaction:
-1. Check R4.17: the staff member has no open help ticket of their own in `IN_PROGRESS`, `ON_HOLD` or `AWAITING_FEEDBACK`.
+1. Check R4.17: the staff member has no open help ticket of their own in `IN_PROGRESS` or `ON_HOLD`.
 2. `UPDATE Ticket SET stage='IN_PROGRESS' WHERE id=? AND stage='WAITING' AND ownerUuid <> ?`. Zero rows means `AlreadyClaimed` or `OwnTicket`, told apart by re-reading the row.
 3. Insert the `TicketHandler` row with role `LEAD`. A duplicate on `idx_ticket_handler_active_lead_staff` means `AlreadyLeading`. The session closes without committing, so step 2 is undone.
 4. If the staff member has their own `WAITING` ticket, it's set to `SUSPENDED` and a `TicketSuspension` row is inserted with mode `AUTO` (R4.15; piece 3).
@@ -590,11 +582,11 @@ One transaction:
 **Drop and close (R4.13, R4.14)**
 - **Drop:** `finish` from `IN_PROGRESS` or `ON_HOLD`, with outcome `DROPPED`.
 - **Close** is one transaction:
-  1. conditional update from `IN_PROGRESS` to `AWAITING_FEEDBACK`;
-  2. `leftTime` set on every active handler row;
-  3. the `TicketFeedback` row inserted;
-  4. credits written (D12) and points earned (D14).
-  - In piece 1, before ratings exist, close is `finish` with outcome `UNRATED` instead.
+  1. read every handler row, to decide who is credited (D12);
+  2. `finish` from `IN_PROGRESS`, with outcome `RESOLVED`;
+  3. credits written and points earned (D14).
+  - In piece 1, before credits exist, close is just the `finish`.
+- **Reject** is `finish` from `WAITING` with outcome `REJECTED`. From piece 2, the same transaction also writes a credit for the staff member who rejected it and earns their points. A rejection from the console credits nobody.
 - Both clear `StaffEffects` for every handler.
 - Both offer the return button (R12.5; piece 4).
 - Both trigger auto-resume of suspended tickets (R4.15; piece 3).
@@ -609,55 +601,40 @@ One transaction:
 **Status and stats (R3.2–R3.4)**
 - `status` reports the owner's stage, with their place in the queue or the time left on hold.
 - For staff, `status` reports the ticket they're leading or helping on.
-- `stats` shows counts by stage, the number finished today (by `time-zone`) and all-time, and satisfaction: thumbs up divided by thumbs up plus thumbs down, across rated tickets.
+- `stats` shows the counts waiting and being handled, and the number finished today (by `time-zone`) and all-time. For a staff member it adds their own resolved and rejected counts. `stats <name>` shows another staff member's.
 
 **Alerts and the join notice (R2.8, R2.9, R4.7, R4.8, R8.7)**
 - Delivered by `EventDelivery` on every server to local staff who are on duty, and to the local owner.
 - The new-ticket sound is on by default.
 - On join, staff are told how many tickets are waiting.
 
-### 5.3 Feedback, stats and shop (piece 2)
-
-**Asking for a rating (R6.1–R6.3)**
-- When a ticket closes, the owner gets the rating dialog wherever they are: **Thumbs up**, **Thumbs down** and **Dismiss**.
-- If they don't answer, every server re-prompts its own online owners whose tickets are awaiting feedback. It runs every `review.reminder-seconds` (default 60), using `TicketFeedback.lastPromptTime`.
-- The owner is also prompted on join.
-- Because the state lives in the database, reminders survive moving servers and restarts.
-
-**Rating (R6.2)**
-- It's `finish` from `AWAITING_FEEDBACK`, with outcome `RATED_UP`, `RATED_DOWN` or `UNRATED`.
-- It writes `TicketCredit.rating` and `ratedTime` on every credit row.
-- A thumbs up also adds 2 points for each credited staff member (D14).
-- All of this is one transaction.
-
-**Telling staff about the rating (R6.4)**
-- The rated event goes to every handler who's online, wherever they are.
-- Handlers who are offline get it through the `notifications` module.
+### 5.3 Stats and shop (piece 2)
 
 **Who gets credit (R7.7, D12)**
-- `credit-mode: ALL_HANDLERS` (the default): every `TicketHandler` row of the ticket, so the lead, helpers and earlier leads.
-- `credit-mode: LEAD_ONLY`: only the current lead.
-- Closing also adds 1 point for each credited staff member.
+- **A resolved ticket:**
+  - `credit-mode: ALL_HANDLERS` (the default): every staff member with a `TicketHandler` row on the ticket. The current lead has role `LEAD`, earlier leads `PRIOR_LEAD`, and helpers `HELPER`.
+  - `credit-mode: LEAD_ONLY`: only the current lead.
+- **A rejected ticket:** the staff member who rejected it, with role `REJECTER`.
 
 **Stats (R7.1, R7.2, R7.5)**
-- Aggregated from `TicketCredit` where `ratedTime` is after the staff member's `StatsReset`.
-- They give thumbs up, thumbs down, total rated and satisfaction.
-- The leaderboard is ordered by thumbs up, then satisfaction, then name.
-- Names are looked up through `PlayerProfile`, so they aren't case-sensitive and survive name changes.
+- Counted from `TicketCredit` rows whose `creditedTime` is after the staff member's `StatsReset`.
+- They give tickets resolved, tickets rejected and the total.
+- The leaderboard is ordered by the total, then by resolved, then by UUID.
+- Names are looked up through `NameResolver`, so they aren't case-sensitive and survive name changes.
 
 **History (R7.3)**
 - A paginated dialog of finished tickets, also available in chat or the console.
 - Each entry opens its details: owner, handlers, outcome, reason, times, and the transcript (R17.7).
 
 **Resetting stats (R7.4)**
-- A confirmation dialog first (on the console, `hpreset <name> confirm`).
+- `reset <name>` opens a confirmation dialog first. On the console it's `reset <name> confirm`.
 - It then upserts `StatsReset`.
 
 **The shop (R7.8–R7.17), from `shop.yml`**
 - **`enabled`:** when off, no points are earned, there's no shop command, nothing is mentioned in messages, and no balance placeholders exist.
-- **`points.close`:** default 1.
-- **`points.thumbs-up`:** default 2.
-- **Rewards:** `id → {name, colour, tooltip, cost, permission?, commands[]}`.
+- **`points.resolve`:** what each credited staff member earns for a resolved ticket. Default 1.
+- **`points.reject`:** what the staff member who rejected a ticket earns. Default 1.
+- **Rewards:** `id → {name, tooltip, cost, permission?, commands[]}`.
 
 **Buying a reward**
 1. A confirmation dialog shows the cost and the balance afterwards (R7.13).
@@ -750,8 +727,7 @@ Every module has its own `module-manifest.yml` with `expected-plugin-class: com.
   - new tickets;
   - claimed or transferred;
   - on-hold updates;
-  - closed and rating request;
-  - rating received;
+  - closed;
   - dropped or rejected;
   - escalations.
 - **Default channels (R14.5):** player-notifications reads default channels per notification type only from its own `delivery-defaults.yml`, which the server owner owns, and it has no API for a plugin to set them.
@@ -769,7 +745,7 @@ Every module has its own `module-manifest.yml` with `expected-plugin-class: com.
 - **Stale alerts (R14.8):**
   - New-ticket alerts use the key `tickers:new:<ticketId>` and expire after 1 hour.
   - On the claim, reject, cancel or remove event, every server calls `clearNotification` for that key on its own player-notifications.
-  - Rating received and dropped or rejected are kept.
+  - Closed, dropped and rejected notifications are kept.
 
 **`webhooks` (`reloadable: true`)**
 - **Configuration (R14.3):** `webhooks.yml` maps event types to webhook URLs and message templates. Templates are Discord JSON with `<placeholders>`, and values are JSON-escaped.
@@ -781,7 +757,7 @@ Every module has its own `module-manifest.yml` with `expected-plugin-class: com.
 - **Replaces commands (R14.4):** server commands are not run on ticket events.
 
 **`placeholders` (PlaceholderAPI; `reloadable: false`)**
-- Registers the `tickers` expansion: waiting, in-progress and awaiting counts; finished today; a staff member's thumbs up, down, total and %; leaderboard name and value by rank; and shop balance (R7.6, R7.17).
+- Registers the `tickers` expansion: waiting and in-progress counts; finished today; a staff member's resolved, rejected and total counts; leaderboard name and value by rank; and shop balance (R7.6, R7.17).
 - PlaceholderAPI calls happen on the main thread, so values come from a cache refreshed asynchronously every `refresh-seconds` (default 30). A placeholder never queries the database.
 
 **`chat` (CarbonChat 3; `reloadable: true`)**
@@ -801,7 +777,7 @@ Every module has its own `module-manifest.yml` with `expected-plugin-class: com.
 - **Viewing transcripts (R17.7):** a host feature, through `transcript <ticketId>` (dialog or console) and from history.
 
 **`fireworks` (packetevents; `reloadable: true`)**
-- **Trigger (R6.5):** the rated-up event, for each credited handler who is online on this server.
+- **Trigger (R6.5):** the closed event, for each credited handler who is online on this server. The event carries the credited staff.
 - **Visual only (R6.6):** sends packets to spawn a firework rocket entity to players nearby, then the "explode" entity status, then the destroy packet. Nothing exists on the server, so there's no damage and no knockback.
 - **Configuration:** colours, fade colours, shape, trail, flicker and flight time come from the module's `config.yml`.
 
@@ -826,7 +802,7 @@ There's one Brigadier root, `ticket`, with the alias `tickets` (R15.1). No comma
 | `info`, `tp`, `fly`, `drop`, `close` | same names | no | 1 |
 | `reject <player> [reason…]` | `reject` | yes (reason required) | 1 |
 | `help`, `about`, `reload` | `help` (true), `about` (true), `reload` | yes | 1 |
-| `hpstats [name]`, `hptop [count]`, `history [page]`, `hpreset <name> [confirm]` | `hpstats`, `hpstats.others`, `hptop`, `history`, `hpreset` | yes | 2 |
+| `stats <name>`, `top [count]`, `history [page]`, `reset <name> [confirm]` | `stats.others`, `top`, `history`, `reset` | yes | 2 |
 | `shop`, `points [name]`, `points log [name]`, `points add/remove <name> <n> <reason…>` | `shop`, `points`, `points.others`, `points.log`, `points.adjust` | all but `shop` | 2 |
 | `remove <player>` | `remove` | yes | 3 |
 | `duty off <duration>`, `duty on`, `duty list`, `duty off <player> <duration>` | `duty`, `duty.list`, `duty.others` | list, others | 3 |
@@ -985,10 +961,10 @@ Every permission is declared in `paper-plugin.yml`.
 ## 11. Importing old data (outside this repository)
 
 The importer is a standalone tool in `importer/`, which git ignores (`.gitignore`).
-- It reads the old plugin's ratings table.
+- It reads the old plugin's ratings table. Each old record becomes one resolved ticket, and its up or down vote is discarded.
 - For each old record, it writes:
   - one `FINISHED` `Ticket`;
-  - its `TicketResolution` (outcome `RATED_UP` or `RATED_DOWN`);
+  - its `TicketResolution` (outcome `RESOLVED`);
   - a closed `TicketHandler` lead row;
   - one `TicketCredit` row with role `LEAD`.
 - It maps names to UUIDs through `PlayerProfile` first, then through the Mojang profile API for names never seen. It writes a `PlayerProfile` row for each player it resolves, so imported history can show names. Names that can't be resolved are skipped and logged.

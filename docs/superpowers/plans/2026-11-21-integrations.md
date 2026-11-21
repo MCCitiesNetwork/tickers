@@ -154,9 +154,9 @@ The host's `NameResolver` implements `NameResolverApi`. A module's replacement i
 - test: `PlaceholderCacheTest`.
 
 **The placeholders** (identifier `tickers`):
-- **Queue counts:** `%tickers_waiting%`, `%tickers_in_progress%`, `%tickers_awaiting%`, `%tickers_finished_today%` and `%tickers_satisfaction%`.
-- **The viewing player's stats:** `%tickers_my_up%`, `%tickers_my_down%`, `%tickers_my_total%`, `%tickers_my_satisfaction%` and `%tickers_my_points%`.
-- **The leaderboard:** `%tickers_top_<n>_name%` and `%tickers_top_<n>_up%`.
+- **Queue counts:** `%tickers_waiting%`, `%tickers_in_progress%`, `%tickers_finished_today%` and `%tickers_finished_total%`.
+- **The viewing player's stats:** `%tickers_my_resolved%`, `%tickers_my_rejected%`, `%tickers_my_total%` and `%tickers_my_points%`.
+- **The leaderboard:** `%tickers_top_<n>_name%` and `%tickers_top_<n>_total%`.
 
 When the shop is off, `points` placeholders return `""`.
 
@@ -187,7 +187,7 @@ When the shop is off, `points` placeholders return `""`.
   - the manifest, with `reloadable: true`.
 - test: `TemplateRendererTest`, `WebhookSenderTest` (a local `com.sun.net.httpserver.HttpServer`), `WebhookSettingsTest`.
 
-**`config.yml`:** `webhooks: {staff-log: {url: "", events: [opened, claimed, transferred, closed, rating-requested, rated, dropped, rejected, escalated]}}`, plus one template per event, in Discord JSON with `<placeholders>`.
+**`config.yml`:** `webhooks: {staff-log: {url: "", events: [opened, claimed, transferred, closed, dropped, rejected, escalated]}}`, plus one template per event, in Discord JSON with `<placeholders>`.
 - An empty `url` means the webhook is off.
 - Names are resolved through `TicketsApi.names()` before rendering.
 
@@ -224,7 +224,7 @@ When the shop is off, `points` placeholders return `""`.
 - test: `RecipientRouterTest`, `DefaultsSnippetWriterTest`, `PnBindingTest` (with a fake `NotificationService`).
 
 **Registering categories (spec §5.6):**
-- **Registered:** the categories are `tickers-new`, `tickers-claimed`, `tickers-hold`, `tickers-feedback`, `tickers-rated`, `tickers-ended` and `tickers-escalation`. Each claims one data type with the same name.
+- **Registered:** the categories are `tickers-new`, `tickers-claimed`, `tickers-hold`, `tickers-closed`, `tickers-ended` and `tickers-escalation`. Each claims one data type with the same name.
 - **Rendering:** each data type is registered with `registerJsonRenderable`, and renders a title and body from the module's messages.
 
 **Who receives what:**
@@ -323,7 +323,7 @@ class RecipientRouterTest {
 - test: `FireworkSettingsTest`.
 
 **How it works:**
-- **When:** on `TicketRatedEvent` with `UP`, for each credited handler who is online on this server.
+- **When:** on `TicketClosedEvent`, for each credited handler who is online on this server. The event carries the credited staff.
 - **What players see:** the binding sends `WrapperPlayServerSpawnEntity` for a firework rocket with the configured explosion metadata, to every player within `view-distance`. After `flight-ticks` it sends `WrapperPlayServerEntityStatus` (status 17, the explosion), then `WrapperPlayServerDestroyEntities`.
 - **Visual only:** nothing is spawned on the server, so the firework can't cause damage or knockback (R6.6).
 - **Entity ids:** they come from a counter starting at `Integer.MAX_VALUE / 2`, decreasing, to avoid clashing with real entities.
@@ -337,7 +337,7 @@ class RecipientRouterTest {
 - [ ] Implement it. The packets themselves can only be checked by hand, in Task 10.
 - [ ] Run the same command and expect PASS.
 - [ ] Run `./gradlew build`.
-- [ ] Commit: `feat(fireworks): add visual-only packet fireworks for thumbs-up ratings`.
+- [ ] Commit: `feat(fireworks): add visual-only packet fireworks when a ticket is resolved`.
 
 ---
 
@@ -384,7 +384,7 @@ class RecipientRouterTest {
   - the new-ticket notification is gone from their inbox after it's claimed.
 - [ ] **Webhooks:** with a real webhook URL, every listed event posts once, even with two servers running.
 - [ ] **Placeholders:** `/papi parse me %tickers_waiting%` matches `/ticket stats`.
-- [ ] **Fireworks:** a thumbs up shows a green creeper firework that does no damage when exploded next to a player.
+- [ ] **Fireworks:** closing a ticket shows each handler a green creeper firework that does no damage when exploded next to a player.
 - [ ] **Namebook:** with Namebook installed, reporting a Bedrock player by their prefixed name works, and so does reporting a player who joined before Tickers was installed.
 
 **Then:**

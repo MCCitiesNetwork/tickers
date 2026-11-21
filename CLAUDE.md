@@ -104,4 +104,5 @@ it with the same jar.
 ## Status
 
 - Piece 1 (core) is built. Live checks: `docs/verification/piece-1-core.md`.
-- In piece 1, `close` finishes a ticket with outcome `UNRATED`; piece 2 adds the rating step.
+- Players are never asked for feedback. Closing a ticket finishes it as `RESOLVED`.
+- Piece 2 (stats and shop) is in progress: `docs/superpowers/plans/2026-11-21-stats-and-shop.md`.
