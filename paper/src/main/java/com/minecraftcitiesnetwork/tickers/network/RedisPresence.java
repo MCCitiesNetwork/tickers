@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.network;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -23,16 +24,27 @@ import redis.clients.jedis.resps.ScanResult;
 public final class RedisPresence implements Presence {
 
     public static final int DEFAULT_TTL_SECONDS = 60;
+    /**
+     * How long Redis must have been connected before absence is trusted. It covers the slowest
+     * server's reconnect (retried at most every 30 seconds) plus its next heartbeat (20 seconds).
+     */
+    public static final Duration DEFAULT_SETTLE = Duration.ofSeconds(60);
 
     private static final String PREFIX = "tickers:presence:";
     private static final int SCAN_COUNT = 200;
 
     private final RedisConnection redis;
     private final int ttlSeconds;
+    private final Duration settle;
 
     public RedisPresence(@NotNull RedisConnection redis, int ttlSeconds) {
+        this(redis, ttlSeconds, DEFAULT_SETTLE);
+    }
+
+    public RedisPresence(@NotNull RedisConnection redis, int ttlSeconds, @NotNull Duration settle) {
         this.redis = redis;
         this.ttlSeconds = ttlSeconds;
+        this.settle = settle;
     }
 
     @Override
@@ -110,6 +122,11 @@ public final class RedisPresence implements Presence {
     @Override
     public boolean healthy() {
         return this.redis.healthy();
+    }
+
+    @Override
+    public boolean settled() {
+        return this.redis.healthyFor().map(connected -> connected.compareTo(this.settle) >= 0).orElse(false);
     }
 
     private static @NotNull String toJson(@NotNull PresenceEntry entry) {

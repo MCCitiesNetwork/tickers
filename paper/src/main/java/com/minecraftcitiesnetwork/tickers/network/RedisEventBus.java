@@ -1,5 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -35,12 +37,7 @@ public final class RedisEventBus implements EventBus {
     @Override
     public void publish(@NotNull TicketEventMessage message) {
         this.local.publish(message);
-        try {
-            this.redis.client().publish(CHANNEL, message.toJson());
-        } catch (JedisException ex) {
-            // The subscription loop reports the outage once; repeating it per event would flood the log.
-            this.logger.log(Level.FINE, "Could not publish a ticket event to Redis.", ex);
-        }
+        send(message.toJson());
     }
 
     @Override
@@ -48,18 +45,43 @@ public final class RedisEventBus implements EventBus {
         this.local.subscribe(listener);
     }
 
-    private void received(@NotNull String raw) {
-        TicketEventMessage message;
+    @Override
+    public void publishDuty(@NotNull DutyMessage message) {
+        this.local.publishDuty(message);
+        send(message.toJson());
+    }
+
+    @Override
+    public void subscribeDuty(@NotNull Consumer<DutyMessage> listener) {
+        this.local.subscribeDuty(listener);
+    }
+
+    private void send(@NotNull String json) {
         try {
-            message = TicketEventMessage.fromJson(raw);
+            this.redis.client().publish(CHANNEL, json);
+        } catch (JedisException ex) {
+            // The subscription loop reports the outage once; repeating it per event would flood the log.
+            this.logger.log(Level.FINE, "Could not publish to Redis.", ex);
+        }
+    }
+
+    private void received(@NotNull String raw) {
+        try {
+            JsonObject json = JsonParser.parseString(raw).getAsJsonObject();
+            if (json.has("kind") && DutyMessage.KIND.equals(json.get("kind").getAsString())) {
+                DutyMessage duty = DutyMessage.fromJson(json);
+                if (!duty.originServer().equals(this.serverId)) {
+                    this.local.publishDuty(duty);
+                }
+                return;
+            }
+            TicketEventMessage message = TicketEventMessage.fromJson(raw);
+            if (!message.originServer().equals(this.serverId)) {
+                this.local.publish(message);
+            }
         } catch (RuntimeException ex) {
-            this.logger.log(Level.WARNING, "Ignored a ticket event this version does not understand."
+            this.logger.log(Level.WARNING, "Ignored a message this version does not understand."
                     + " Are all servers on the same version of Tickers?", ex);
-            return;
         }
-        if (message.originServer().equals(this.serverId)) {
-            return;
-        }
-        this.local.publish(message);
     }
 }

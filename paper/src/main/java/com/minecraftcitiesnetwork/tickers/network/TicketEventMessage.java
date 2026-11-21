@@ -6,10 +6,14 @@ import com.google.gson.JsonParser;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -34,9 +38,27 @@ public record TicketEventMessage(@NotNull TicketEventType type, @NotNull String 
     public static final String STAFF = "staff";
     public static final String POINTS = "points";
     public static final String BALANCE = "balance";
+    /** On a held event or reminder: who is away ({@code LEAD} or {@code OWNER}) and when the hold runs out. */
+    public static final String PARTY = "party";
+    public static final String DEADLINE = "deadline";
+    /** On a requeued or unsuspended event: the ticket's 1-based place in the queue. */
+    public static final String POSITION = "position";
+    /** On a requeued or removed event: the UUIDs of the staff who were handling it, comma-separated. */
+    public static final String RELEASED = "released";
 
     public TicketEventMessage {
         data = Map.copyOf(data);
+    }
+
+    /** The UUIDs in a comma-separated data value such as {@link #RELEASED}; none when the key is absent. */
+    public @NotNull List<UUID> uuids(@NotNull String key) {
+        String joined = this.data.getOrDefault(key, "");
+        return joined.isEmpty() ? List.of() : Arrays.stream(joined.split(",")).map(UUID::fromString).toList();
+    }
+
+    /** Joins UUIDs into one data value, to be read back with {@link #uuids(String)}. */
+    public static @NotNull String joined(@NotNull Collection<UUID> uuids) {
+        return uuids.stream().map(UUID::toString).collect(Collectors.joining(","));
     }
 
     public @NotNull String toJson() {

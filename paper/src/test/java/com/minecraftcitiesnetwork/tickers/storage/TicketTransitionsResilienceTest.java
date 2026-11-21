@@ -11,6 +11,7 @@ import com.minecraftcitiesnetwork.tickers.ticket.DescriptionRules;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
 import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
+import com.minecraftcitiesnetwork.tickers.ticket.RemovedTicket;
 import com.minecraftcitiesnetwork.tickers.ticket.RequeueResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ResumeResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
@@ -218,9 +219,13 @@ class TicketTransitionsResilienceTest extends AbstractDatabaseTest {
         long someoneElses = open(UUID.randomUUID());
         this.transitions.claim(help, staff);
 
-        List<Ticket> removed = this.transitions.remove(player, null);
+        List<RemovedTicket> removed = this.transitions.remove(player, null);
 
-        Assertions.assertEquals(List.of(help, report), removed.stream().map(Ticket::id).sorted().toList());
+        Assertions.assertEquals(List.of(help, report),
+                removed.stream().map(entry -> entry.ticket().id()).sorted().toList());
+        // The ticket that was being handled names the staff member it released; the report names nobody.
+        Assertions.assertEquals(List.of(staff), removed.stream().filter(entry -> entry.ticket().id() == help)
+                .findFirst().orElseThrow().released());
         StageAgreement.assertConsistent(help);
         StageAgreement.assertConsistent(report);
         Assertions.assertEquals(TicketStage.WAITING, this.repository.byId(someoneElses).orElseThrow().stage());

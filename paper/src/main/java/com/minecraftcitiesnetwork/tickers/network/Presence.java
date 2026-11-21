@@ -10,7 +10,7 @@ import org.jetbrains.annotations.NotNull;
  * Who is online, and on which server, across the network. Every method does network IO.
  *
  * <p>When Redis is unreachable every player reads as absent, so callers that would act on
- * absence must check {@link #healthy()} first.
+ * absence must check {@link #settled()} first.
  */
 public interface Presence {
 
@@ -29,6 +29,14 @@ public interface Presence {
 
     void remove(@NotNull UUID player);
 
-    /** Whether presence can be trusted right now. */
+    /** Whether presence can be read right now. */
     boolean healthy();
+
+    /**
+     * Whether a missing player really is absent: presence has been readable for long enough that
+     * every server has reported its players again. After Redis restarts it may come back empty,
+     * and for a while nobody is in it. Anything that acts on absence checks this, not
+     * {@link #healthy()}.
+     */
+    boolean settled();
 }

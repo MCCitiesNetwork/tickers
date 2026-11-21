@@ -66,4 +66,14 @@ public interface MariaTicketHoldMapper extends TicketHoldMapper {
             WHERE ticketId = #{ticketId}
             """)
     int touchNotice(@Param("ticketId") long ticketId, @Param("when") @NotNull Instant when);
+
+    @Override
+    @Update("""
+            UPDATE TicketHold
+            SET lastNoticeTime = #{when}
+            WHERE ticketId = #{ticketId}
+            AND COALESCE(lastNoticeTime, startedTime) <= #{notAfter}
+            """)
+    int claimNotice(@Param("ticketId") long ticketId, @Param("when") @NotNull Instant when,
+                    @Param("notAfter") @NotNull Instant notAfter);
 }

@@ -145,7 +145,8 @@ public final class TickersPlugin extends JavaPlugin {
 
         EventDelivery delivery = new EventDelivery(new BukkitLocalPlayers(getServer()), messages.container(), names,
                 this.settings, category -> this.menu.get().categoryLabel(category),
-                getServer().getPluginManager()::callEvent, network.serverId(), mainThread);
+                getServer().getPluginManager()::callEvent, network.serverId(), mainThread, clock,
+                released -> Optional.ofNullable(getServer().getPlayer(released)).ifPresent(handling::stopped));
         bus.subscribe(delivery::deliver);
         bus.start();
 

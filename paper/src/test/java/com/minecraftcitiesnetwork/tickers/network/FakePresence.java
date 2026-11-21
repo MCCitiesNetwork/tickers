@@ -13,6 +13,7 @@ public final class FakePresence implements Presence {
 
     private final Map<UUID, PresenceEntry> entries = new ConcurrentHashMap<>();
     public volatile boolean healthy = true;
+    public volatile boolean settled = true;
 
     public @NotNull FakePresence online(@NotNull UUID player, @NotNull String server) {
         this.entries.put(player, new PresenceEntry(server, false, Optional.empty(), true));
@@ -64,5 +65,10 @@ public final class FakePresence implements Presence {
     @Override
     public boolean healthy() {
         return this.healthy;
+    }
+
+    @Override
+    public boolean settled() {
+        return this.healthy && this.settled;
     }
 }

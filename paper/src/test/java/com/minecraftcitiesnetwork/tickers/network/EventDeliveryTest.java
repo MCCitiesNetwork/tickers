@@ -5,14 +5,19 @@ import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketHeldEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketOpenedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRejectedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketRemovedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketRequeuedEvent;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -30,13 +35,16 @@ import org.junit.jupiter.api.Test;
 
 class EventDeliveryTest {
 
+    private static final Instant NOW = Instant.parse("2026-11-21T12:00:00Z");
+
     private final MessageContainer messages = TestMessages.shipped();
     private final FakeLocalPlayers players = new FakeLocalPlayers();
     private final List<TicketEvent> fired = new ArrayList<>();
     private final Map<UUID, String> knownNames = new HashMap<>();
+    private final List<UUID> handlingEnded = new ArrayList<>();
     private final EventDelivery delivery = new EventDelivery(this.players, this.messages, new FixedNames(),
             new AtomicReference<>(TestSettings.defaults()), category -> Component.text(category), this.fired::add,
-            "lobby", Runnable::run);
+            "lobby", Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC), this.handlingEnded::add);
 
     @Test
     void anOpenedTicketAlertsLocalStaffWithASoundButNotOtherPlayersOrItsOwner() {
@@ -150,6 +158,94 @@ class EventDeliveryTest {
         Assertions.assertEquals(earner, event.staff());
         Assertions.assertEquals(1, event.points());
         Assertions.assertEquals(7, event.balance());
+    }
+
+    @Test
+    void whenTheLeadIsAwayTheOwnerIsToldTheMinutesLeftAndWhenTheOwnerIsAwayTheLeadIs() {
+        UUID owner = UUID.randomUUID();
+        UUID lead = UUID.randomUUID();
+        this.knownNames.put(owner, "Steve");
+        this.knownNames.put(lead, "Mod");
+        RecordingAudience ownerAudience = this.players.player(owner);
+        RecordingAudience leadAudience = this.players.staff(lead);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.ON_HOLD,
+                Optional.of(lead));
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.HELD, "survival", ticket, Optional.empty(),
+                Optional.empty(), 0, Map.of(TicketEventMessage.PARTY, "LEAD",
+                TicketEventMessage.DEADLINE, NOW.plusSeconds(600).toString())));
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.HELD_REMINDER, "survival", ticket, Optional.empty(),
+                Optional.empty(), 0, Map.of(TicketEventMessage.PARTY, "OWNER",
+                TicketEventMessage.DEADLINE, NOW.plusSeconds(61).toString())));
+
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_HELD_LEAD_AWAY,
+                MessageContainer.value("staff", "Mod"), MessageContainer.value("minutes", "10"))), ownerAudience.received);
+        // 61 seconds left is shown as 2 minutes: never promise less time than there is.
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_HELD_OWNER_AWAY,
+                MessageContainer.value("owner", "Steve"), MessageContainer.value("minutes", "2"))), leadAudience.received);
+        // The reminder is not a new event for other plugins: only the hold itself is fired.
+        Assertions.assertEquals(1, this.fired.size());
+        Assertions.assertInstanceOf(TicketHeldEvent.class, this.fired.getFirst());
+    }
+
+    @Test
+    void aRequeueTellsTheOwnerTheirPlaceAndReleasesTheHandlerOnThisServer() {
+        UUID owner = UUID.randomUUID();
+        UUID released = UUID.randomUUID();
+        this.knownNames.put(owner, "Steve");
+        RecordingAudience ownerAudience = this.players.player(owner);
+        RecordingAudience releasedAudience = this.players.staff(released);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.WAITING,
+                Optional.empty());
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.REQUEUED, "survival", ticket, Optional.empty(),
+                Optional.empty(), 3, Map.of(TicketEventMessage.POSITION, "1",
+                TicketEventMessage.RELEASED, released.toString())));
+
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_REQUEUED_OWNER,
+                MessageContainer.value("position", "1"))), ownerAudience.received);
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_REQUEUED_HANDLER,
+                MessageContainer.value("owner", "Steve"))), releasedAudience.received);
+        Assertions.assertEquals(List.of(released), this.handlingEnded);
+        TicketRequeuedEvent event = Assertions.assertInstanceOf(TicketRequeuedEvent.class, this.fired.getFirst());
+        Assertions.assertEquals(1, event.position());
+    }
+
+    @Test
+    void aRemovedTicketTellsItsOwnerAndReleasesWhoeverWasHandlingIt() {
+        UUID owner = UUID.randomUUID();
+        UUID released = UUID.randomUUID();
+        this.knownNames.put(owner, "Steve");
+        RecordingAudience ownerAudience = this.players.player(owner);
+        RecordingAudience releasedAudience = this.players.staff(released);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.FINISHED,
+                Optional.empty());
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.REMOVED, "lobby", ticket, Optional.empty(),
+                Optional.of("Console"), 0, Map.of(TicketEventMessage.RELEASED, released.toString())));
+
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_REMOVED)), ownerAudience.received);
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_REMOVED_HANDLER,
+                MessageContainer.value("owner", "Steve"))), releasedAudience.received);
+        Assertions.assertEquals(List.of(released), this.handlingEnded);
+        Assertions.assertInstanceOf(TicketRemovedEvent.class, this.fired.getFirst());
+    }
+
+    @Test
+    void suspendingAndUnsuspendingTellTheOwner() {
+        UUID owner = UUID.randomUUID();
+        RecordingAudience ownerAudience = this.players.staff(owner);
+        Ticket ticket = new Ticket(6, "help", "question", owner, "", "lobby", Instant.EPOCH, TicketStage.SUSPENDED,
+                Optional.empty());
+
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.SUSPENDED, "lobby", ticket, Optional.empty(),
+                Optional.empty(), 0, Map.of()));
+        this.delivery.deliver(new TicketEventMessage(TicketEventType.UNSUSPENDED, "lobby", ticket, Optional.empty(),
+                Optional.empty(), 0, Map.of(TicketEventMessage.POSITION, "2")));
+
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.ALERT_SUSPENDED),
+                this.messages.messageFor(MessageKeys.ALERT_UNSUSPENDED, MessageContainer.value("position", "2"))),
+                ownerAudience.received);
     }
 
     @Test

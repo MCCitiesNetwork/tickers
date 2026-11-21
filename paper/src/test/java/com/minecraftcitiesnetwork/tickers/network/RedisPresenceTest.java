@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +28,24 @@ class RedisPresenceTest extends AbstractRedisTest {
     void tearDown() {
         this.connection.close();
         this.executor.shutdownNow();
+    }
+
+    @Test
+    void absenceIsTrustedOnlyOnceRedisHasBeenConnectedForTheSettleTime() throws InterruptedException {
+        RedisPresence quick = new RedisPresence(this.connection, 60, Duration.ZERO);
+        RedisPresence slow = new RedisPresence(this.connection, 60, Duration.ofHours(1));
+        // Not connected yet: nothing can be trusted.
+        Assertions.assertFalse(quick.settled());
+
+        this.connection.subscribe("tickers:test", message -> { });
+        for (int attempt = 0; attempt < 100 && !this.connection.healthy(); attempt++) {
+            Thread.sleep(50);
+        }
+
+        Assertions.assertTrue(quick.settled());
+        // Just reconnected: other servers have not reported their players again yet.
+        Assertions.assertTrue(slow.healthy());
+        Assertions.assertFalse(slow.settled());
     }
 
     @Test

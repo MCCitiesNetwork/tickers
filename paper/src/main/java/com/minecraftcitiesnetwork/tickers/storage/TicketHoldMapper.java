@@ -18,4 +18,10 @@ public interface TicketHoldMapper {
     @NotNull List<TicketHoldEntity> selectAll();
 
     int touchNotice(long ticketId, @NotNull Instant when);
+
+    /**
+     * Records that a reminder is being sent, only if none has been sent since {@code notAfter}.
+     * Every server sweeps for reminders that are due, and the one whose update returns 1 sends it.
+     */
+    int claimNotice(long ticketId, @NotNull Instant when, @NotNull Instant notAfter);
 }

@@ -13,6 +13,7 @@ import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
 import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
 import com.minecraftcitiesnetwork.tickers.ticket.RejectResult;
+import com.minecraftcitiesnetwork.tickers.ticket.RemovedTicket;
 import com.minecraftcitiesnetwork.tickers.ticket.RequeueResult;
 import com.minecraftcitiesnetwork.tickers.ticket.ResumeResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
@@ -23,8 +24,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -398,18 +400,22 @@ public final class TicketTransitions {
      * Finishes every open ticket a player has, at whatever stage, as removed.
      *
      * @param by who removed them; null for the console
-     * @return the tickets that were removed
+     * @return the tickets that were removed, each with the staff it released
      */
-    public @NotNull List<Ticket> remove(@NotNull UUID player, @Nullable UUID by) {
+    public @NotNull List<RemovedTicket> remove(@NotNull UUID player, @Nullable UUID by) {
         try (SqlSessionWrapper session = this.database.openSession()) {
-            List<Long> removed = new ArrayList<>();
+            Map<Long, List<UUID>> removed = new LinkedHashMap<>();
             for (TicketEntity ticket : session.ticketMapper().selectOpenByOwner(player)) {
+                // Read before finishing, which ends the handler rows.
+                List<UUID> handlers = session.ticketHandlerMapper().selectActiveOf(ticket.id()).stream()
+                        .map(TicketHandlerEntity::staffUuid).toList();
                 if (finish(session, ticket.id(), OPEN_STAGES, TicketOutcome.REMOVED, by, null)) {
-                    removed.add(ticket.id());
+                    removed.put(ticket.id(), handlers);
                 }
             }
             session.session().commit();
-            return removed.stream().map(id -> reload(session, id)).toList();
+            return removed.entrySet().stream()
+                    .map(entry -> new RemovedTicket(reload(session, entry.getKey()), entry.getValue())).toList();
         }
     }
 

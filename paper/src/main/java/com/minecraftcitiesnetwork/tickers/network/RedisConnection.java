@@ -3,6 +3,8 @@ package com.minecraftcitiesnetwork.tickers.network;
 import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
 import java.io.Closeable;
 import java.net.URI;
+import java.time.Duration;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,6 +35,8 @@ public final class RedisConnection implements Closeable {
     private final ExecutorService redisExecutor;
     private final Logger logger;
     private volatile boolean healthy;
+    /** {@code System.nanoTime()} when the subscription last connected. Only meaningful while healthy. */
+    private volatile long healthySinceNanos;
     private volatile boolean closed;
     private volatile @Nullable JedisPubSub subscription;
 
@@ -83,6 +87,7 @@ public final class RedisConnection implements Closeable {
             JedisPubSub pubSub = new JedisPubSub() {
                 @Override
                 public void onSubscribe(String subscribedChannel, int subscribedChannels) {
+                    RedisConnection.this.healthySinceNanos = System.nanoTime();
                     RedisConnection.this.healthy = true;
                     if (warned.getAndSet(false)) {
                         RedisConnection.this.logger.info("Reconnected to Redis. Alerts reach every server again.");
@@ -132,6 +137,12 @@ public final class RedisConnection implements Closeable {
     /** Whether the subscription is connected, which is the plugin's measure of Redis being up. */
     public boolean healthy() {
         return this.healthy;
+    }
+
+    /** How long the subscription has been connected without a break; empty while it is not. */
+    public @NotNull Optional<Duration> healthyFor() {
+        long since = this.healthySinceNanos;
+        return this.healthy ? Optional.of(Duration.ofNanos(System.nanoTime() - since)) : Optional.empty();
     }
 
     @Override

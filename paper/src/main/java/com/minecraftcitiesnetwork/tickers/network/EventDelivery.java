@@ -8,14 +8,24 @@ import com.minecraftcitiesnetwork.tickers.api.event.TicketClaimedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClosedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketDroppedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketHeldEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketOpenedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRejectedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketRemovedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketRequeuedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketResumedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketSuspendedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketUnsuspendedEvent;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.name.Names;
+import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
@@ -45,15 +55,20 @@ public final class EventDelivery {
     private final Consumer<TicketEvent> firer;
     private final String serverId;
     private final Executor mainThread;
+    private final Clock clock;
+    private final Consumer<UUID> handlingEnded;
 
     /**
      * @param categoryLabel how a category id is shown, in its own colour
      * @param firer         fires an api event; {@code Bukkit.getPluginManager()::callEvent} in production
+     * @param handlingEnded told, on the main thread, of a staff member on this server who stopped
+     *                      handling a ticket without doing anything themselves, so their effects end
      */
     public EventDelivery(@NotNull LocalPlayers players, @NotNull MessageContainer messages,
                          @NotNull NameResolver names, @NotNull AtomicReference<TicketSettings> settings,
                          @NotNull Function<String, Component> categoryLabel, @NotNull Consumer<TicketEvent> firer,
-                         @NotNull String serverId, @NotNull Executor mainThread) {
+                         @NotNull String serverId, @NotNull Executor mainThread, @NotNull Clock clock,
+                         @NotNull Consumer<UUID> handlingEnded) {
         this.players = players;
         this.messages = messages;
         this.names = names;
@@ -62,6 +77,8 @@ public final class EventDelivery {
         this.firer = firer;
         this.serverId = serverId;
         this.mainThread = mainThread;
+        this.clock = clock;
+        this.handlingEnded = handlingEnded;
     }
 
     /** Looks up the names the event needs, then delivers on the main thread. Safe from any thread. */
@@ -137,6 +154,84 @@ public final class EventDelivery {
                         MessageContainer.value("points", points), MessageContainer.value("balance", balance)));
                 this.firer.accept(new PointsEarnedEvent(ticket, local, earner, Long.parseLong(points),
                         Long.parseLong(balance)));
+            }
+            case HELD -> {
+                sendHoldNotice(message, ownerName, staffName);
+                boolean leadAway = HoldParty.LEAD.name().equals(message.data().get(TicketEventMessage.PARTY));
+                this.firer.accept(new TicketHeldEvent(ticket, message.actor(), local, leadAway, deadline(message)));
+            }
+            // Only tells whoever is waiting how long is left: nothing happened to the ticket.
+            case HELD_REMINDER -> sendHoldNotice(message, ownerName, staffName);
+            case RESUMED -> {
+                Component alert = this.messages.messageFor(MessageKeys.ALERT_RESUMED);
+                send(ticket.owner(), alert);
+                ticket.lead().ifPresent(lead -> send(lead, alert));
+                this.firer.accept(new TicketResumedEvent(ticket, message.actor(), local));
+            }
+            case REQUEUED -> {
+                String position = message.data().getOrDefault(TicketEventMessage.POSITION, "1");
+                send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_REQUEUED_OWNER,
+                        MessageContainer.value("position", position)));
+                release(message, this.messages.messageFor(MessageKeys.ALERT_REQUEUED_HANDLER,
+                        MessageContainer.value("owner", ownerName)));
+                this.firer.accept(new TicketRequeuedEvent(ticket, message.actor(), local, Integer.parseInt(position)));
+            }
+            case SUSPENDED -> {
+                // An owner who suspended it themselves already has their reply.
+                if (message.actor().isEmpty()) {
+                    send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_SUSPENDED));
+                }
+                this.firer.accept(new TicketSuspendedEvent(ticket, message.actor(), local));
+            }
+            case UNSUSPENDED -> {
+                String position = message.data().getOrDefault(TicketEventMessage.POSITION, "1");
+                if (message.actor().isEmpty()) {
+                    send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_UNSUSPENDED,
+                            MessageContainer.value("position", position)));
+                }
+                this.firer.accept(new TicketUnsuspendedEvent(ticket, message.actor(), local,
+                        Integer.parseInt(position)));
+            }
+            case REMOVED -> {
+                send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_REMOVED));
+                release(message, this.messages.messageFor(MessageKeys.ALERT_REMOVED_HANDLER,
+                        MessageContainer.value("owner", ownerName)));
+                this.firer.accept(new TicketRemovedEvent(ticket, message.actor(), local));
+            }
+        }
+    }
+
+    /** Tells whoever is still here that the other is away, and how long the ticket stays on hold. */
+    private void sendHoldNotice(@NotNull TicketEventMessage message, @NotNull String ownerName,
+                                @NotNull String leadName) {
+        Ticket ticket = message.ticket();
+        long secondsLeft = Duration.between(this.clock.instant(), deadline(message)).toSeconds();
+        // Rounded up: never promise less time than there is.
+        String minutes = String.valueOf(Math.max(1, (secondsLeft + 59) / 60));
+        if (HoldParty.LEAD.name().equals(message.data().get(TicketEventMessage.PARTY))) {
+            send(ticket.owner(), this.messages.messageFor(MessageKeys.ALERT_HELD_LEAD_AWAY,
+                    MessageContainer.value("staff", leadName), MessageContainer.value("minutes", minutes)));
+        } else {
+            ticket.lead().ifPresent(lead -> send(lead, this.messages.messageFor(MessageKeys.ALERT_HELD_OWNER_AWAY,
+                    MessageContainer.value("owner", ownerName), MessageContainer.value("minutes", minutes))));
+        }
+    }
+
+    private @NotNull Instant deadline(@NotNull TicketEventMessage message) {
+        String deadline = message.data().get(TicketEventMessage.DEADLINE);
+        return deadline == null ? this.clock.instant() : Instant.parse(deadline);
+    }
+
+    /** Ends handling for the released staff who are on this server, and tells them why. */
+    private void release(@NotNull TicketEventMessage message, @NotNull Component alert) {
+        for (UUID staff : message.uuids(TicketEventMessage.RELEASED)) {
+            if (this.players.audience(staff).isEmpty()) {
+                continue;
+            }
+            this.handlingEnded.accept(staff);
+            // Staff who did it themselves already have their reply.
+            if (!message.actor().map(staff::equals).orElse(false)) {
+                send(staff, alert);
             }
         }
     }

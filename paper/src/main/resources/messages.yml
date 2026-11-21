@@ -65,6 +65,21 @@ alert:
   dropped-owner: '<prefix> <red>Your ticket was dropped by <gold><staff></gold>.</red> <gray>Please make sure it follows our rules.'
   # <staff>
   closed-owner: '<prefix> <gold><staff></gold> <green>has marked your ticket as resolved.'
+  # <staff> <minutes>
+  held-lead-away: '<prefix> <gold><staff></gold> <yellow>has disconnected, so your ticket is on hold.</yellow> <gray>If they are not back within <white><minutes></white> min, it returns to the queue at its original place.'
+  # <owner> <minutes>
+  held-owner-away: '<prefix> <gold><owner></gold> <yellow>has disconnected, so their ticket is on hold.</yellow> <gray>If they are not back within <white><minutes></white> min, it returns to the queue.'
+  resumed: '<prefix> <green>The ticket is off hold and being handled again.'
+  # <position>
+  requeued-owner: '<prefix> <yellow>Your ticket is back in the queue.</yellow> <gray>You are <white>#<position></white>.'
+  # <owner>
+  requeued-handler: '<prefix> <gold><owner></gold><yellow>''s ticket went back in the queue.</yellow> <gray>You are no longer handling it.'
+  suspended: '<prefix> <yellow>Your own ticket is suspended while you handle another.</yellow> <gray>It keeps its place in the queue.'
+  # <position>
+  unsuspended: '<prefix> <green>Your own ticket is waiting again.</green> <gray>You are <white>#<position></white> in the queue.'
+  removed: '<prefix> <red>Your ticket was removed by staff.'
+  # <owner>
+  removed-handler: '<prefix> <gold><owner></gold><yellow>''s ticket was removed.</yellow> <gray>You are no longer handling it.'
   join-notice-none: '<prefix> <gray>No tickets are waiting.'
   join-notice-one: '<prefix> <yellow><white>1</white> ticket is waiting.</yellow> <gray>Use <yellow>/ticket list</yellow>.'
   # <count>

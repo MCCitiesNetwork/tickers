@@ -30,6 +30,15 @@ public final class MessageKeys {
     public static final String ALERT_REJECTED_OWNER = "alert.rejected-owner";
     public static final String ALERT_DROPPED_OWNER = "alert.dropped-owner";
     public static final String ALERT_CLOSED_OWNER = "alert.closed-owner";
+    public static final String ALERT_HELD_LEAD_AWAY = "alert.held-lead-away";
+    public static final String ALERT_HELD_OWNER_AWAY = "alert.held-owner-away";
+    public static final String ALERT_RESUMED = "alert.resumed";
+    public static final String ALERT_REQUEUED_OWNER = "alert.requeued-owner";
+    public static final String ALERT_REQUEUED_HANDLER = "alert.requeued-handler";
+    public static final String ALERT_SUSPENDED = "alert.suspended";
+    public static final String ALERT_UNSUSPENDED = "alert.unsuspended";
+    public static final String ALERT_REMOVED = "alert.removed";
+    public static final String ALERT_REMOVED_HANDLER = "alert.removed-handler";
     public static final String ALERT_JOIN_NOTICE_NONE = "alert.join-notice-none";
     public static final String ALERT_JOIN_NOTICE_ONE = "alert.join-notice-one";
     public static final String ALERT_JOIN_NOTICE_MANY = "alert.join-notice-many";

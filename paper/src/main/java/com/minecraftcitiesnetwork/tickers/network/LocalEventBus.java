@@ -11,6 +11,7 @@ import org.jetbrains.annotations.NotNull;
 public final class LocalEventBus implements EventBus {
 
     private final List<Consumer<TicketEventMessage>> listeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<DutyMessage>> dutyListeners = new CopyOnWriteArrayList<>();
     private final Logger logger;
 
     public LocalEventBus(@NotNull Logger logger) {
@@ -32,5 +33,21 @@ public final class LocalEventBus implements EventBus {
     @Override
     public void subscribe(@NotNull Consumer<TicketEventMessage> listener) {
         this.listeners.add(listener);
+    }
+
+    @Override
+    public void publishDuty(@NotNull DutyMessage message) {
+        for (Consumer<DutyMessage> listener : this.dutyListeners) {
+            try {
+                listener.accept(message);
+            } catch (RuntimeException ex) {
+                this.logger.log(Level.SEVERE, "A duty listener failed.", ex);
+            }
+        }
+    }
+
+    @Override
+    public void subscribeDuty(@NotNull Consumer<DutyMessage> listener) {
+        this.dutyListeners.add(listener);
     }
 }
