@@ -1,0 +1,195 @@
+# Every message Tickers sends. MiniMessage only: https://docs.advntr.dev/minimessage/format.html
+# Reload with /ticket reload. Keys you leave out fall back to the built-in wording.
+#
+# Theme
+#   <light_purple><b>  titles           <white><b>  headings        <gray>  body and hints
+#   <#ffd166>          the main action  <yellow>    commands        <red>   close, or something did not happen
+#   <green>            something happened           <gold>  the player or thing acted on
+#   <white>            a live value                 <dark_gray>  structure only
+#
+# <prefix> is on lines that stand alone, not on rows inside a list.
+# The comment above a message lists the placeholders it may use.
+prefix: '<light_purple><b>SUPPORT</b></light_purple> <dark_gray>»</dark_gray>'
+
+common:
+  error: '<prefix> <red>Something went wrong. Please tell an admin.'
+  players-only: '<prefix> <red>Only players can do that.'
+  # <name>
+  unknown-player: '<prefix> <red>No player called <gold><name></gold> has joined this network.'
+  # <stage>
+  ticket-changed: '<prefix> <red>That ticket has changed. It is now <gold><stage></gold>.'
+  # <uuid>
+  unknown-name: '<gray><uuid>'
+
+# One per ticket stage, used wherever a message has <stage>.
+stage:
+  waiting: 'waiting'
+  suspended: 'suspended'
+  in-progress: 'being handled'
+  on-hold: 'on hold'
+  awaiting-feedback: 'waiting for your feedback'
+  finished: 'finished'
+
+open:
+  # <position> <description>
+  confirmed: '<prefix> <green>Ticket opened.</green> <gray>You are <white>#<position></white> in the queue.<newline><gray>Details: <white><description>'
+  # <seconds>
+  cooldown: '<prefix> <red>Please wait <white><seconds>s</white> before opening another.'
+  no-staff: '<prefix> <red>No staff are available right now. Please try again later.'
+  description-required: '<prefix> <red>Please describe your problem.'
+  # <max>
+  description-too-long: '<prefix> <red>That description is too long. Keep it under <white><max></white> characters.'
+  # <max>
+  too-many-lines: '<prefix> <red>That description has too many lines. Use at most <white><max></white>.'
+
+help:
+  # <stage>
+  already-open: '<prefix> <red>You already have a ticket that is <gold><stage></gold>.</red> <gray>Use <yellow>/ticket status</yellow>.'
+
+report:
+  # <reported>
+  already-open: '<prefix> <red>You already have an open report about <gold><reported></gold>.'
+  self: '<prefix> <red>You cannot report yourself.'
+  # <reported>
+  reported-line: '<gray>Reported: <gold><reported>'
+
+alert:
+  # <owner> <category> <waiting> <details>
+  opened: '<prefix> <gold><owner></gold> <white>opened a <category> <white>ticket <gray>(<white><waiting></white> waiting)<newline><gray><details>'
+  # <staff> <owner> <waiting>
+  claimed-staff: '<prefix> <gold><staff></gold> <white>is handling <gold><owner></gold>''s ticket. <gray>(<white><waiting></white> waiting)'
+  # <staff>
+  claimed-owner: '<prefix> <gold><staff></gold> <green>is now helping you.'
+  # <reason>
+  rejected-owner: '<prefix> <red>Your ticket was not accepted.</red> <gray>Reason: <white><reason>'
+  # <staff>
+  dropped-owner: '<prefix> <red>Your ticket was dropped by <gold><staff></gold>.</red> <gray>Please make sure it follows our rules.'
+  # <staff>
+  closed-owner: '<prefix> <gold><staff></gold> <green>has marked your ticket as resolved.'
+  join-notice-none: '<prefix> <gray>No tickets are waiting.'
+  join-notice-one: '<prefix> <yellow><white>1</white> ticket is waiting.</yellow> <gray>Use <yellow>/ticket list</yellow>.'
+  # <count>
+  join-notice-many: '<prefix> <yellow><white><count></white> tickets are waiting.</yellow> <gray>Use <yellow>/ticket list</yellow>.'
+
+cancel:
+  done: '<prefix> <green>Your ticket was cancelled.'
+  none: '<prefix> <red>You have no ticket to cancel.'
+  # <stage>
+  not-waiting: '<prefix> <red>Your ticket is <gold><stage></gold> and can no longer be cancelled.'
+
+status:
+  none: '<prefix> <gray>You have no open ticket. Use <yellow>/ticket</yellow> to open one.'
+  # <position>
+  waiting: '<prefix> <yellow>Your ticket is waiting.</yellow> <gray>You are <white>#<position></white> in the queue.'
+  # <staff>
+  in-progress: '<prefix> <gold><staff></gold> <yellow>is helping you.'
+  # <stage>
+  other: '<prefix> <yellow>Your ticket is <gold><stage></gold>.'
+  # <owner>
+  staff-leading: '<prefix> <yellow>You are handling <gold><owner></gold>''s ticket.</yellow> <gray>Use <yellow>/ticket info</yellow>.'
+  staff-idle: '<prefix> <gray>You are not handling a ticket. Use <yellow>/ticket next</yellow>.'
+
+stats:
+  header: '<prefix> <white><b>Ticket statistics'
+  # <count>
+  waiting: '<gray>Waiting: <white><count>'
+  # <count>
+  in-progress: '<gray>Being handled: <white><count>'
+  # <count>
+  awaiting-feedback: '<gray>Waiting for feedback: <white><count>'
+  # <count>
+  today: '<gray>Finished today: <white><count>'
+  # <count>
+  all-time: '<gray>Finished all-time: <white><count>'
+  # <percent>
+  satisfaction: '<gray>Satisfaction: <white><percent>%'
+  satisfaction-none: '<gray>Satisfaction: <white>no ratings yet'
+
+list:
+  # <page> <pages>
+  header: '<prefix> <white><b>Queue</b></white> <gray>page <white><page></white> of <white><pages>'
+  # <position> <time> <online> <owner> <server> <category> <description>
+  row: '<white>#<position></white> <gray><time></gray> <online><gold><owner></gold> <gray>on <white><server></white> · <category> <gray>· <white><description>'
+  # <position> <time> <online> <owner> <category>
+  suspended-row: '<white>#<position></white> <gray><time></gray> <online><gold><owner></gold> <gray>(suspended) · <category>'
+  online: '<green>● '
+  offline: '<dark_gray>● '
+  no-server: 'offline'
+  empty: '<prefix> <gray>No tickets are waiting.'
+
+claim:
+  # <owner>
+  claimed: '<prefix> <green>You are now handling <gold><owner></gold>''s ticket.'
+  already-claimed: '<prefix> <red>That ticket was already claimed.'
+  own-ticket: '<prefix> <red>You cannot claim your own ticket.'
+  already-leading: '<prefix> <red>You are already handling a ticket.</red> <gray>Close or drop it first.'
+  own-ticket-handled: '<prefix> <red>Someone is handling your own ticket. Finish it before taking others.'
+  none-waiting: '<prefix> <gray>No tickets are waiting.'
+  none-online: '<prefix> <gray>No waiting tickets have an owner online right now.'
+  # <owner>
+  not-waiting: '<prefix> <gold><owner></gold> <red>has no waiting ticket.'
+  # <owner> <server>
+  owner-elsewhere: '<prefix> <gold><owner></gold> <yellow>is on <white><server></white>.'
+  # <owner>
+  owner-offline: '<prefix> <gold><owner></gold> <yellow>is offline right now.'
+
+effects:
+  invulnerable-on: '<prefix> <gray>You cannot take damage while handling this ticket.'
+  invulnerable-off: '<prefix> <gray>You can take damage again.'
+  fly-on: '<prefix> <green>Flight on.'
+  fly-off: '<prefix> <gray>Flight off.'
+
+handling:
+  not-handling: '<prefix> <red>You are not handling a ticket.'
+  # <owner>
+  teleported: '<prefix> <green>Teleported to <gold><owner></gold>.'
+  # <owner>
+  dropped: '<prefix> <gray>You dropped <gold><owner></gold>''s ticket.'
+  # <owner>
+  closed: '<prefix> <green>You closed <gold><owner></gold>''s ticket.'
+
+info:
+  # <id>
+  header: '<prefix> <white><b>Ticket #<id>'
+  # <owner>
+  owner: '<gray>Owner: <gold><owner>'
+  # <type> <category>
+  type: '<gray>Type: <white><type></white> · <category>'
+  # <time> <server>
+  opened: '<gray>Opened: <white><time></white> on <white><server>'
+  # <description>
+  description: '<gray>Details: <white><description>'
+
+reject:
+  # <owner>
+  rejected: '<prefix> <gray>You rejected <gold><owner></gold>''s ticket.'
+  # <owner>
+  not-waiting: '<prefix> <gold><owner></gold> <red>has no waiting ticket.'
+  reason-required: '<prefix> <red>Give a reason: <yellow>/ticket reject \<player> \<reason></yellow>'
+
+help-text:
+  player: '<prefix> <white><b>Support</b></white><newline><yellow>/ticket</yellow> <gray>open the help menu<newline><yellow>/ticket report</yellow> <gray>report a player<newline><yellow>/ticket status</yellow> <gray>check your ticket<newline><yellow>/ticket cancel</yellow> <gray>cancel your waiting ticket<newline><yellow>/ticket stats</yellow> <gray>see ticket statistics'
+  staff: '<white><b>Staff</b></white><newline><yellow>/ticket list</yellow> <gray>view the queue<newline><yellow>/ticket next</yellow> <gray>take the next ticket<newline><yellow>/ticket select \<player></yellow> <gray>take a player''s ticket<newline><yellow>/ticket info · tp · fly</yellow> <gray>work on your ticket<newline><yellow>/ticket close · drop</yellow> <gray>finish your ticket<newline><yellow>/ticket reject \<player></yellow> <gray>turn down a waiting ticket'
+
+# <version> <authors>
+about: '<prefix> <white>Tickers <gray>v<white><version></white> by <white><authors>'
+
+reload:
+  done: '<prefix> <green>Settings and messages reloaded.'
+  failed: '<prefix> <red>Reload failed. The previous settings are still in use. See the console.'
+
+dialog:
+  close: '<red>Close'
+  submit: '<#ffd166><b>Submit'
+  back: '<gray>Back'
+  description-label: '<white>Describe your problem'
+  report-player-label: '<white>Player to report'
+  report-title: '<light_purple><b>Report a Player'
+  queue-title: '<light_purple><b>Ticket Queue'
+  queue-claim: '<#ffd166><b>Claim'
+  queue-reject: '<red>Reject'
+  queue-previous: '<gray>« Previous'
+  queue-next: '<gray>Next »'
+  reject-title: '<light_purple><b>Reject Ticket'
+  reject-custom-label: '<white>Or write your own reason'
+  reject-custom-submit: '<#ffd166><b>Reject with this reason'
