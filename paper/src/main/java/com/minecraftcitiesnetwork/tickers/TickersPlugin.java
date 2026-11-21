@@ -264,7 +264,10 @@ public final class TickersPlugin extends JavaPlugin {
                         menuBuilder.problems(this.menu.get()).forEach(getLogger()::warning);
                         // The shop commands appear and disappear with the shop, so players' command
                         // lists are sent again.
-                        mainThread.execute(() -> getServer().getOnlinePlayers().forEach(Player::updateCommands));
+                        mainThread.execute(() -> {
+                            getServer().getOnlinePlayers().forEach(Player::updateCommands);
+                            reloadModules();
+                        });
                     }
                     return loaded;
                 }, dbExec),
@@ -342,6 +345,23 @@ public final class TickersPlugin extends JavaPlugin {
         return new ExecutorState(getServer().getScheduler().getMainThreadExecutor(this),
                 Executors.newFixedThreadPool(DB_THREADS, threadFactory),
                 Executors.newSingleThreadExecutor(threadFactory));
+    }
+
+    /** Has every module that can re-read its own config do so. Main thread only: the manager is not thread-safe. */
+    private void reloadModules() {
+        ModuleLifecycleManager<TickersPlugin> manager = this.modules;
+        if (manager == null) {
+            return;
+        }
+        manager.getActiveModules().forEach((name, loaded) -> {
+            if (loaded.manifest().reloadable()) {
+                manager.reloadAsync(name).exceptionally(thrown -> {
+                    // The module keeps its previous config; the rest of the reload stands.
+                    getLogger().warning("The " + name + " module kept its previous config: " + thrown.getMessage());
+                    return null;
+                });
+            }
+        });
     }
 
     private void startModules() {

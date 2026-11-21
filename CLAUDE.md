@@ -22,6 +22,8 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 - `api` — the ticket model and the Bukkit events other plugins and feature modules compile
   against. It depends on Paper because its events extend Bukkit's `Event`.
 - `paper` — the plugin (`com.minecraftcitiesnetwork.tickers.TickersPlugin`).
+- `modules/*` — feature modules, each a separate jar the plugin loads from
+  `plugins/Tickers/modules/`. See "Feature modules" below.
 
 ## Layout of `paper` (`com.minecraftcitiesnetwork.tickers`)
 
@@ -40,6 +42,8 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 | `sweep` | `NetworkSweeper` and the pure `SweepPlanner`: holds, reminders, requeues, duty expiry |
 | `duty` | `DutyService` and `DutyCache`: staff going off duty for a set time |
 | `collab` | `CollaborationService` (transfer, helpers, escalation) and `MentorService` |
+| `transcript` | `TranscriptService`: saved ticket chat, written by the chat module |
+| (root) | `TicketsApiImpl`, the api for modules and other plugins, and `ModuleManifests` |
 | `dialog` | Pure dialog models and builders, plus `DialogRenderer` and the dialog flows |
 | `command` | `/ticket`, `TicketReplies`, `StatsReplies`, `Permissions` |
 
@@ -113,6 +117,51 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   Gson, SLF4J and `net.kyori:option` are excluded in `paper/build.gradle.kts` because Paper
   provides them. After adding a library, check `jar tf` shows nothing unrelocated.
 
+## Feature modules
+
+Each is optional, and does nothing but log one INFO line when the plugin it needs is missing.
+
+| Module | Needs | Config (in `modules/<name>/`) | What it does |
+|---|---|---|---|
+| `namebook` | Namebook | none | Looks names up through Namebook first; Tickers' own profiles are the fallback |
+| `placeholders` | PlaceholderAPI | `config.yml`: refresh interval | `%tickers_waiting%`, `%tickers_my_total%`, `%tickers_top_1_name%` and friends |
+| `webhooks` | nothing | `config.yml`: webhooks and JSON templates | Posts ticket events to Discord webhooks |
+| `notifications` | PlayerNotifications 1.5+ | `config.yml`: wording, new-ticket expiry | Six notification categories people set their own channels for |
+| `chat` | CarbonChat | `config.yml`: prefix, command, wording | A private chat per handled ticket, saved as its transcript |
+| `fireworks` | packetevents | `config.yml`: the firework | A packet-only firework for staff credited with a resolved ticket |
+
+Rules for modules:
+
+- **Build:** a module applies `id("tickers-module")`, which makes everything the plugin ships
+  `compileOnly` and relocates exactly as the plugin does. Add its name to `settings.gradle.kts`
+  and to `moduleNames` in `paper/build.gradle.kts`, which installs it for `runServer`.
+- **The entry class names no type of the optional plugin.** Those live in one binding class
+  (`NamebookBinding`, `TickersExpansion`, `PnBinding`, `CarbonBinding`, `PacketFireworks`), reached
+  only after `isPluginEnabled`, inside `catch (LinkageError)`. The rules live behind a small
+  interface of the module's own (`NotificationPort`, `ChatPort`, `FireworkShow`), so they test
+  without the other plugin.
+- **The other plugin must also be in `paper-plugin.yml`** under `dependencies.server` with
+  `required: false` and `join-classpath: true`, or the module cannot see its classes.
+- **Every module's tests call `ModuleManifests.assertValid`.** A wrong manifest fails silently:
+  the loader logs a warning and skips the module.
+- **Modules talk to the plugin through `TicketsApi`** (`plugin.api()`), never its internals,
+  apart from `ConfigFiles` and `Permissions`.
+- **Every server sees every ticket event**, so a module that does something outside the game
+  must pick one server to do it: the one the event happened on (`isLocalOrigin()`, used by
+  webhooks), the one each recipient is on or was last on (`RecipientRouter`, notifications), or
+  the one the sender is on (transcripts).
+- **`/ticket reload` reloads the modules marked `reloadable: true`.** `chat` and `namebook` are
+  not: CarbonChat registers a channel's command and prefix once.
+
+**Notification defaults.** PlayerNotifications reads default channels only from its own
+`delivery-defaults.yml`. On every start the notifications module writes a ready-made snippet to
+`plugins/Tickers/modules/notifications/defaults/delivery-defaults.yml` (chat and Discord DM for
+new tickets and escalations, chat for the rest). Copy its entries into
+`plugins/PlayerNotifications/delivery-defaults.yml` and reload that plugin.
+
+**The importer** for the old ratings data is in `importer/`, which git ignores. Never commit it.
+Run it with `./gradlew -p importer run --args="..."`; see its README.
+
 ## Adding a ticket type
 
 1. A class implementing the sealed `TicketType`, added to its `permits` list and to `TicketTypes`.
@@ -156,6 +205,10 @@ it with the same jar.
   Almost all of it needs two staff and two servers, so it is mostly unverified live.
 - Staff tiers are in `tiers.yml`, lowest first. The three shipped tier permissions default to
   `false`, so operators are in no tier until given one. Mentors are set with `/ticket mentor`.
+- Piece 5 (integrations) is built. Live checks: `docs/verification/piece-5-integrations.md`.
+  Every module was seen loading without its plugin; only webhooks was seen working. Ticket
+  chat, notifications, placeholders, fireworks and Namebook have not run against their plugins.
+- Transcripts: `/ticket transcript <id> [page]`, and a button on finished tickets in the history.
 - Tuning holds: `hold.grace-seconds`, `hold.notice-seconds` and `away-debounce-seconds` in
   `settings.yml`. The sweep interval and the settle time are constants (`SWEEP_TICKS`,
   `RedisPresence.DEFAULT_SETTLE`).
