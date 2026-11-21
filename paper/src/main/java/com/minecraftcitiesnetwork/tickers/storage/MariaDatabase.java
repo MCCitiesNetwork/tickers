@@ -4,6 +4,7 @@ import com.minecraftcitiesnetwork.tickers.config.DatabaseSettings;
 import java.io.Closeable;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.UUID;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
@@ -38,6 +39,8 @@ public final class MariaDatabase implements Closeable {
         // The handler must be registered before any mapper: MyBatis has no built-in UUID handler.
         configuration.getTypeHandlerRegistry().register(UUID.class, UUIDAsBin16Handler.class);
         configuration.getTypeHandlerRegistry().register(UUID.class, JdbcType.OTHER, UUIDAsBin16Handler.class);
+        // Replaces MyBatis's own Instant handler, which stores times in the JVM's zone, not UTC.
+        configuration.getTypeHandlerRegistry().register(Instant.class, UtcInstantTypeHandler.class);
         configuration.addMapper(MariaTicketMapper.class);
         configuration.addMapper(MariaTicketHandlerMapper.class);
         configuration.addMapper(MariaTicketResolutionMapper.class);
