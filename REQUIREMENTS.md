@@ -64,6 +64,7 @@ The dialog in R2.1 is a help menu. It points players to self-help first and open
 - **R2.15** A button must be able to be shown only to players with a given permission.
 - **R2.16** The player must be able to close the menu with Escape or with the close button, without opening a ticket.
 - **R2.17** A ticket's category must be shown wherever ticket details appear: the queue, ticket details, history, staff alerts and webhooks. Staff must be able to filter the queue by category.
+- **R2.18** It must be possible to add new ticket types later, each with its own fields, opening rules, cooldown and limits, without changing existing types. Every type follows the same stages, queue, handling and rating as help tickets.
 
 ## 3. Player self-service
 
@@ -192,6 +193,7 @@ Staff earn shop points for the tickets they finish and spend them on rewards. Sh
 - **R12.3** Staff alerts (R2.8, R4.8) must reach on-duty staff on every server, not only the server where the event happened.
 - **R12.4** Data must be stored in a MySQL-compatible database that every server on the network shares.
 - **R12.5** When the system moves a handler to another server or place for a ticket, it must remember where they were. When they stop handling the ticket, they must be offered a "return" button that takes them back to that server and place. They must not be moved back automatically.
+- **R12.6** If the network's name-lookup plugin (Namebook) is installed, the system must use it to find players by name and to show their current names. Players who joined before this system was installed, and Bedrock players, can then be found too. Without it, the system must still work using the players it has seen join itself.
 
 ## 13. Escalation
 
