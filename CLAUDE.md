@@ -30,13 +30,15 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 | `config` | Settings records, `ConfigFiles` (never rewrites an operator's file), the hand-read help menu |
 | `message` | `MessageKeys` (generated) and the message loader |
 | `storage` | MariaDB, MyBatis mappers, the row records, `TicketTransitions`, `TicketRepository`, `ProfileStore` |
-| `ticket` | `TicketService` (async, publishes events), result types, description rules |
+| `ticket` | `TicketService` (async, publishes events), result types, description rules, `CreditPolicy` |
+| `stats` | Staff stats, the leaderboard and the history of finished tickets |
+| `shop` | Shop points: balances, purchases, adjustments and the ledger |
 | `type` | The sealed `TicketType` with `HelpType` and `ReportType` |
 | `name` | `NameResolver`: names are looked up, never stored on tickets |
 | `network` | Redis: presence, the cross-server event bus, and `EventDelivery` |
 | `player` | Staff effects, join and quit handling, the presence heartbeat |
 | `dialog` | Pure dialog models and builders, plus `DialogRenderer` and the dialog flows |
-| `command` | `/ticket`, `TicketReplies`, `Permissions` |
+| `command` | `/ticket`, `TicketReplies`, `StatsReplies`, `Permissions` |
 
 ## Rules that are easy to break
 
@@ -55,6 +57,19 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 - **Whatever a player typed is never parsed as MiniMessage.** Use `MessageContainer.value(...)`,
   or `Component.text(...)`. Only the server owner's own templates (messages.yml, help-menu.yml)
   are parsed.
+- **Times are stored in UTC** by `UtcInstantTypeHandler`. Servers may run in different time
+  zones; never compare or store a time through anything that uses the JVM's default zone.
+  `TimeZoneTest` guards it.
+- **A new setting must not break an older settings file.** Give it a default in the record's
+  compact constructor rather than `@Required` (see `credit-mode`). `@Required` is only for keys
+  that existed in the first released file.
+- **Credits are written when a ticket finishes** (`TicketTransitions.close` and `reject`), in the
+  same transaction as the stage change, and stats and points are read from them. Do not work
+  credits out later from handler rows: changing `credit-mode` must not rewrite old stats.
+- **Points never touch stats.** A balance changes only together with a `PointLedger` row, in one
+  transaction, and spending is a conditional debit.
+- **No player feedback.** Players are never asked to rate anything. Do not add a rating step.
+- **Command names are plain words** (`stats`, `top`, `reset`). Never abbreviations.
 - **Messages:** add the line to `messages.yml`, then run `python3 tools/generate-message-keys.py`.
   `MessageKeysTest` fails the build if the two disagree or a message does not parse.
 - **Permissions:** add the constant to `Permissions` and declare it in `paper-plugin.yml`.
@@ -104,5 +119,5 @@ it with the same jar.
 ## Status
 
 - Piece 1 (core) is built. Live checks: `docs/verification/piece-1-core.md`.
-- Players are never asked for feedback. Closing a ticket finishes it as `RESOLVED`.
-- Piece 2 (stats and shop) is in progress: `docs/superpowers/plans/2026-11-21-stats-and-shop.md`.
+- Piece 2 (stats and shop) is built. Live checks: `docs/verification/piece-2-stats-and-shop.md`.
+- Closing a ticket finishes it as `RESOLVED`. Resolving and rejecting earn shop points.

@@ -281,7 +281,7 @@ Staff can also `remove` a ticket from any open stage, which finishes it with out
 All tables use these conventions:
 - tables in PascalCase, columns in camelCase, indexes `idx_snake_case`;
 - native `UUID` columns;
-- times in `DATETIME`, durations as `BIGINT …Seconds`;
+- times in `DATETIME`, always in UTC whatever zone a server runs in (a type handler does the conversion, so servers in different zones agree), durations as `BIGINT …Seconds`;
 - one migration file per version, with `tickers_schema_version` as the version table.
 
 Each piece adds its own migration, `V1` to `V5`. Nothing is deployed before piece 5, so they could still be merged later. The full schema, grouped by the piece that first needs each part (D2a explains the split):
@@ -977,7 +977,7 @@ It is written after piece 2, once `TicketCredit` exists, and is never committed.
 ## 12. Known limitations
 
 - **Presence lag:** presence can be up to 60 seconds out of date after a server crash. The sweeper may see someone as present (or away) for up to 75 seconds, including the debounce.
-- **Clock differences:** grace periods and cooldowns use each server's own clock. Servers are assumed to keep their time in sync with NTP; a difference of a few seconds shifts deadlines by that much.
+- **Clock differences:** grace periods and cooldowns use each server's own clock. Time zones don't matter, because every time is stored in UTC, but the clocks themselves must agree. Servers are assumed to keep their time in sync with NTP; a difference of a few seconds shifts deadlines by that much.
 - **Staff status lags:** a staff member demoted while offline is treated as staff for offline notifications until they next join (D5).
 - **One stored notification per recipient:** stored notifications land on the recipient's last server only. Someone who rejoins elsewhere won't see them in that server's inbox (R14.7). Discord DMs still arrive.
 - **No refunds for failed rewards:** shop reward commands that fail aren't refunded automatically (section 9).

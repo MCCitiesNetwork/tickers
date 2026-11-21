@@ -20,6 +20,7 @@ One Paper 26.3 server, with MariaDB 11.7 and Redis 7.4 in Docker, driven from th
 | `/ticket reload` reloads | Passed |
 | There is no `/ticket create` | Passed: "Incorrect argument for command" |
 | With Redis stopped, tickets keep working and a warning is logged | Passed. This found a bug: the warning was logged twice. It's fixed, and not yet rechecked on a live server. |
+| The claim race under real MariaDB isolation | Found later by a repeated test: a lost race threw an error, when it should have matched no rows. Fixed by running transactions at READ COMMITTED. |
 | The shaded jar bundles only relocated libraries | Passed |
 
 ## Not verified: needs a player in game
