@@ -1,0 +1,42 @@
+# Ticket settings. Reload with /ticket reload.
+
+# Per ticket type. cooldown-seconds: how long a player waits after opening one before
+# opening another of the same type. 0 turns the cooldown off.
+types:
+  help:
+    cooldown-seconds: 60
+  report:
+    cooldown-seconds: 300
+
+# Limits on the description a player types.
+description:
+  max-length: 1000
+  max-lines: 8
+
+# Take staff to the ticket's owner when they claim it.
+auto-teleport: true
+
+# Staff cannot take damage while handling a ticket.
+invulnerability: true
+
+# Sound played to staff when a ticket is opened. "" turns it off.
+new-ticket-sound: "entity.experience_orb.pickup"
+
+# Refuse new tickets while no on-duty staff are online anywhere on the network.
+block-without-staff: false
+
+# Tell staff how many tickets are waiting when they join.
+join-notice: true
+
+# Time zone for "finished today" in /ticket stats, for example "Australia/Sydney".
+time-zone: "UTC"
+
+# Preset reasons offered when staff reject a ticket.
+reject-reasons:
+  - "Not a staff matter"
+  - "Already answered in the guides"
+  - "Duplicate ticket"
+  - "Please use Discord for this"
+
+# Tickets shown per page of the queue.
+queue-page-size: 8

@@ -1,0 +1,6 @@
+# The MariaDB database every server on the network shares. Changes here need a restart.
+
+# Without the jdbc: prefix.
+url: "mariadb://localhost:3306/tickers"
+username: "tickers"
+password: "tickers"

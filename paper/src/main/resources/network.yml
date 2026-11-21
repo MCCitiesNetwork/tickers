@@ -1,0 +1,18 @@
+# This server's place on the network. Changes here need a restart.
+
+# A unique id for this server. It must also appear under "servers" below.
+server-id: "lobby"
+
+# Redis carries live alerts between servers and records who is online where.
+# Tickets keep working if Redis is down; alerts then reach only this server.
+redis-url: "redis://localhost:6379"
+redis-username: ""
+redis-password: ""
+
+# Every server on the network, by id. host and port are what players' clients connect to:
+# staff are moved between servers with transfer packets, so each server also needs
+# accepts-transfers=true in server.properties.
+servers:
+  lobby:
+    host: "localhost"
+    port: 25565
