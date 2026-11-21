@@ -35,8 +35,10 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 | `shop` | Shop points: balances, purchases, adjustments and the ledger |
 | `type` | The sealed `TicketType` with `HelpType` and `ReportType` |
 | `name` | `NameResolver`: names are looked up, never stored on tickets |
-| `network` | Redis: presence, the cross-server event bus, and `EventDelivery` |
-| `player` | Staff effects, join and quit handling, the presence heartbeat |
+| `network` | Redis: presence, `AwayTracker`, the cross-server event bus, and `EventDelivery` |
+| `player` | Staff effects, join and quit handling, the presence heartbeat, `DutyDelivery` |
+| `sweep` | `NetworkSweeper` and the pure `SweepPlanner`: holds, reminders, requeues, duty expiry |
+| `duty` | `DutyService` and `DutyCache`: staff going off duty for a set time |
 | `dialog` | Pure dialog models and builders, plus `DialogRenderer` and the dialog flows |
 | `command` | `/ticket`, `TicketReplies`, `StatsReplies`, `Permissions` |
 
@@ -51,7 +53,20 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   read" instead of matching no rows. `twoConcurrentClaimsOnOneTicketHaveExactlyOneWinner` repeats
   25 times to catch it.
 - **Publish an event only when the change won.** That is what makes an event happen once on the
-  network. `TicketService` does this; do not publish from anywhere else.
+  network. `TicketService` does this for what people do, `NetworkSweeper` for what time does, and
+  `DutyService` for duty; do not publish from anywhere else.
+- **Every server runs the sweeper** (every 5 seconds), so anything it does must be a conditional
+  change: a stage change through `TicketTransitions`, `claimNotice` for a reminder,
+  `deleteIfExpired` for duty. Never "read, decide, then write unconditionally".
+- **Act on absence only when `Presence.settled()`**, not `healthy()`. After Redis restarts,
+  presence is empty until every server's next heartbeat, and everyone would read as away.
+  `settled()` waits 60 seconds after reconnecting.
+- **How long someone has been away is kept in Redis** (`AwayTracker`), not per server, so all
+  servers agree when the debounce (`away-debounce-seconds`) has passed. A server switch is a few
+  seconds of absence and must stay under it.
+- **Duty changes are not ticket events.** They travel as `DutyMessage` on the same Redis channel,
+  marked `"kind":"duty"`. `DutyCache` must be the first duty listener, so everything after it
+  sees the new state.
 - **The row records are package-private to `storage`.** Anything that reads or writes them lives
   there and hands out domain types (`Ticket`, `Profile`) with `Optional`, never `null`.
 - **Whatever a player typed is never parsed as MiniMessage.** Use `MessageContainer.value(...)`,
@@ -70,6 +85,7 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   transaction, and spending is a conditional debit.
 - **No player feedback.** Players are never asked to rate anything. Do not add a rating step.
 - **Command names are plain words** (`stats`, `top`, `reset`). Never abbreviations.
+- **Message keys cannot be `on` or `off`.** YAML reads them as true and false. Use `now-on`.
 - **Messages:** add the line to `messages.yml`, then run `python3 tools/generate-message-keys.py`.
   `MessageKeysTest` fails the build if the two disagree or a message does not parse.
 - **Permissions:** add the constant to `Permissions` and declare it in `paper-plugin.yml`.
@@ -121,3 +137,7 @@ it with the same jar.
 - Piece 1 (core) is built. Live checks: `docs/verification/piece-1-core.md`.
 - Piece 2 (stats and shop) is built. Live checks: `docs/verification/piece-2-stats-and-shop.md`.
 - Closing a ticket finishes it as `RESOLVED`. Resolving and rejecting earn shop points.
+- Piece 3 (resilience) is built. Live checks: `docs/verification/piece-3-resilience.md`.
+- Tuning holds: `hold.grace-seconds`, `hold.notice-seconds` and `away-debounce-seconds` in
+  `settings.yml`. The sweep interval and the settle time are constants (`SWEEP_TICKS`,
+  `RedisPresence.DEFAULT_SETTLE`).
