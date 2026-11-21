@@ -11,7 +11,8 @@ public final class TickersSchemaMigrator extends SchemaMigrator {
     public static final List<MigrationStep> MIGRATIONS = List.of(
             new MigrationStep(1, "core", "V1__core.sql"),
             new MigrationStep(2, "stats and shop", "V2__stats_and_shop.sql"),
-            new MigrationStep(3, "resilience", "V3__resilience.sql")
+            new MigrationStep(3, "resilience", "V3__resilience.sql"),
+            new MigrationStep(4, "collaboration", "V4__collaboration.sql")
     );
 
     @Override

@@ -35,6 +35,10 @@ public interface SqlSessionWrapper extends Closeable {
 
     @NotNull StaffDutyMapper staffDutyMapper();
 
+    @NotNull MentorshipMapper mentorshipMapper();
+
+    @NotNull ReturnPointMapper returnPointMapper();
+
     @Override
     void close();
 }

@@ -71,6 +71,16 @@ public record MariaSqlSession(@NotNull SqlSession session) implements SqlSession
     }
 
     @Override
+    public @NotNull MentorshipMapper mentorshipMapper() {
+        return this.session.getMapper(MariaMentorshipMapper.class);
+    }
+
+    @Override
+    public @NotNull ReturnPointMapper returnPointMapper() {
+        return this.session.getMapper(MariaReturnPointMapper.class);
+    }
+
+    @Override
     public void close() {
         this.session.close();
     }

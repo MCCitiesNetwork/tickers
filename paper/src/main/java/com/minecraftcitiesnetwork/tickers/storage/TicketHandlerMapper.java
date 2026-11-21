@@ -19,6 +19,16 @@ public interface TicketHandlerMapper {
 
     @NotNull List<TicketHandlerEntity> selectActiveOf(long ticketId);
 
+    /**
+     * Ends one staff member's part in a ticket, whatever their role.
+     *
+     * @return 1 when they were on it, 0 when they were not
+     */
+    int leave(long ticketId, @NotNull UUID staffUuid, @NotNull Instant leftTime);
+
+    /** The tickets the staff member is helping on right now, oldest first. */
+    @NotNull List<Long> selectActiveHelping(@NotNull UUID staffUuid);
+
     /** How many tickets the staff member is leading or helping on right now. */
     int countActiveBy(@NotNull UUID staffUuid);
 
