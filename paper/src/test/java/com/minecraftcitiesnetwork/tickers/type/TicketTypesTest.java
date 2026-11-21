@@ -34,7 +34,7 @@ class TicketTypesTest {
         OpenRequest request = new OpenRequest(UUID.randomUUID(), "question", false,
                 Map.of("description", "  where is spawn? "), Map.of());
 
-        Validation.Valid<HelpDetails> valid = Assertions.assertInstanceOf(Validation.Valid.class,
+        Validation.Valid<?> valid = Assertions.assertInstanceOf(Validation.Valid.class,
                 this.types.help().validate(request));
         Assertions.assertEquals("where is spawn?", valid.description());
     }
@@ -46,7 +46,7 @@ class TicketTypesTest {
         OpenRequest required = new OpenRequest(owner, "question", true, Map.of(), Map.of());
 
         Assertions.assertInstanceOf(Validation.Valid.class, this.types.help().validate(optional));
-        Validation.Invalid<HelpDetails> invalid = Assertions.assertInstanceOf(Validation.Invalid.class,
+        Validation.Invalid<?> invalid = Assertions.assertInstanceOf(Validation.Invalid.class,
                 this.types.help().validate(required));
         Assertions.assertEquals(MessageKeys.OPEN_DESCRIPTION_REQUIRED, invalid.messageKey());
     }
@@ -57,7 +57,7 @@ class TicketTypesTest {
         OpenRequest request = new OpenRequest(owner, "report", true, Map.of("description", "griefing"),
                 Map.of("reported", owner));
 
-        Validation.Invalid<ReportDetails> invalid = Assertions.assertInstanceOf(Validation.Invalid.class,
+        Validation.Invalid<?> invalid = Assertions.assertInstanceOf(Validation.Invalid.class,
                 this.types.report().validate(request));
         Assertions.assertEquals(MessageKeys.REPORT_SELF, invalid.messageKey());
     }
@@ -67,7 +67,7 @@ class TicketTypesTest {
         OpenRequest request = new OpenRequest(UUID.randomUUID(), "report", false, Map.of(),
                 Map.of("reported", UUID.randomUUID()));
 
-        Validation.Invalid<ReportDetails> invalid = Assertions.assertInstanceOf(Validation.Invalid.class,
+        Validation.Invalid<?> invalid = Assertions.assertInstanceOf(Validation.Invalid.class,
                 this.types.report().validate(request));
         Assertions.assertEquals(MessageKeys.OPEN_DESCRIPTION_REQUIRED, invalid.messageKey());
     }

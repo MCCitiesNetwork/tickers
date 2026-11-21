@@ -13,6 +13,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.params.ScanParams;
+import redis.clients.jedis.params.SetParams;
 import redis.clients.jedis.resps.ScanResult;
 
 /**
@@ -91,7 +92,7 @@ public final class RedisPresence implements Presence {
     @Override
     public void touch(@NotNull UUID player, @NotNull PresenceEntry entry) {
         try {
-            this.redis.client().setex(PREFIX + player, this.ttlSeconds, toJson(entry));
+            this.redis.client().set(PREFIX + player, toJson(entry), SetParams.setParams().ex(this.ttlSeconds));
         } catch (JedisException ex) {
             // The subscription loop already reports the outage; presence simply lapses.
         }

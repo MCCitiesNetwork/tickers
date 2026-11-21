@@ -5,6 +5,7 @@ import java.io.Closeable;
 import java.net.URI;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -13,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.JedisPubSub;
 import redis.clients.jedis.RedisClient;
+import redis.clients.jedis.SslOptions;
 import redis.clients.jedis.UnifiedJedis;
 
 /**
@@ -40,8 +42,10 @@ public final class RedisConnection implements Closeable {
         this.logger = logger;
         URI uri = URI.create(settings.redisUrl());
         DefaultJedisClientConfig.Builder config = DefaultJedisClientConfig.builder()
-                .timeoutMillis(TIMEOUT_MILLIS)
-                .ssl("rediss".equals(uri.getScheme()));
+                .timeoutMillis(TIMEOUT_MILLIS);
+        if ("rediss".equals(uri.getScheme())) {
+            config.sslOptions(SslOptions.defaults());
+        }
         if (!settings.redisUsername().isEmpty()) {
             config.user(settings.redisUsername());
         }
@@ -73,12 +77,16 @@ public final class RedisConnection implements Closeable {
 
     private void subscribeLoop(@NotNull String channel, @NotNull Consumer<String> onMessage) {
         long retryMillis = FIRST_RETRY_MILLIS;
-        boolean warned = false;
+        // One warning per outage: the retries below would otherwise fill the log.
+        AtomicBoolean warned = new AtomicBoolean();
         while (!this.closed) {
             JedisPubSub pubSub = new JedisPubSub() {
                 @Override
                 public void onSubscribe(String subscribedChannel, int subscribedChannels) {
                     RedisConnection.this.healthy = true;
+                    if (warned.getAndSet(false)) {
+                        RedisConnection.this.logger.info("Reconnected to Redis. Alerts reach every server again.");
+                    }
                 }
 
                 @Override
@@ -87,28 +95,29 @@ public final class RedisConnection implements Closeable {
                 }
             };
             this.subscription = pubSub;
+            boolean wasConnected = false;
             try {
                 // Blocks for as long as the subscription lives.
                 this.client.subscribe(pubSub, channel);
+                wasConnected = this.healthy;
             } catch (RuntimeException ex) {
+                wasConnected = this.healthy;
                 if (this.closed) {
                     return;
                 }
-                if (!warned) {
-                    // One warning per outage: the retries below would otherwise fill the log.
-                    this.logger.log(Level.WARNING, "Lost the connection to Redis. Tickets keep working, but alerts"
-                            + " reach only this server until it is back.", ex);
-                    warned = true;
+                if (!warned.getAndSet(true)) {
+                    // The message only: a connection error's stack trace says nothing an operator can act on.
+                    this.logger.warning("Lost the connection to Redis (" + ex.getMessage() + "). Tickets keep"
+                            + " working, but alerts reach only this server until it is back.");
                 }
-            }
-            if (this.healthy) {
-                // It connected and then dropped: start the delay again from the beginning.
-                retryMillis = FIRST_RETRY_MILLIS;
-                warned = false;
             }
             this.healthy = false;
             if (this.closed) {
                 return;
+            }
+            if (wasConnected) {
+                // It had connected and then dropped: start the delay again from the beginning.
+                retryMillis = FIRST_RETRY_MILLIS;
             }
             try {
                 Thread.sleep(retryMillis);
