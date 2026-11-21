@@ -19,6 +19,9 @@ public interface TicketHandlerMapper {
 
     @NotNull List<TicketHandlerEntity> selectActiveOf(long ticketId);
 
+    /** How many tickets the staff member is leading or helping on right now. */
+    int countActiveBy(@NotNull UUID staffUuid);
+
     /** Every handler row of the ticket, past and present, oldest first. */
     @NotNull List<TicketHandlerEntity> selectAllOf(long ticketId);
 

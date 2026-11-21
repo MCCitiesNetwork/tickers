@@ -10,8 +10,12 @@ import com.minecraftcitiesnetwork.tickers.ticket.ClaimResult;
 import com.minecraftcitiesnetwork.tickers.ticket.CreditPolicy;
 import com.minecraftcitiesnetwork.tickers.ticket.Credits;
 import com.minecraftcitiesnetwork.tickers.ticket.FinishResult;
+import com.minecraftcitiesnetwork.tickers.ticket.HoldParty;
 import com.minecraftcitiesnetwork.tickers.ticket.OpenResult;
 import com.minecraftcitiesnetwork.tickers.ticket.RejectResult;
+import com.minecraftcitiesnetwork.tickers.ticket.RequeueResult;
+import com.minecraftcitiesnetwork.tickers.ticket.ResumeResult;
+import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
 import com.minecraftcitiesnetwork.tickers.type.HelpType;
 import com.minecraftcitiesnetwork.tickers.type.TicketType;
 import java.sql.SQLIntegrityConstraintViolationException;
@@ -19,6 +23,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -45,6 +50,10 @@ public final class TicketTransitions {
     private static final Set<String> BEING_HANDLED = Set.of(TicketStage.IN_PROGRESS.name(),
             TicketStage.ON_HOLD.name());
 
+    private static final String MODE_AUTO = "AUTO";
+    private static final String MODE_MANUAL = "MANUAL";
+    private static final List<TicketStage> OPEN_STAGES = List.of(TicketStage.WAITING, TicketStage.SUSPENDED,
+            TicketStage.IN_PROGRESS, TicketStage.ON_HOLD);
     private static final String KIND_RESOLVED = "RESOLVED";
     private static final String KIND_REJECTED = "REJECTED";
 
@@ -118,10 +127,18 @@ public final class TicketTransitions {
             if (session.ticketMapper().claim(ticketId, staff) == 0) {
                 return whyNotClaimed(session, ticketId, staff);
             }
-            session.ticketHandlerMapper().insert(ticketId, staff, ROLE_LEAD, now());
+            Instant now = now();
+            session.ticketHandlerMapper().insert(ticketId, staff, ROLE_LEAD, now);
+            // The claimant's own waiting ticket is suspended, so nobody claims it while they are busy.
+            Optional<Long> suspended = Optional.empty();
+            if (own.isPresent() && TicketStage.WAITING.name().equals(own.get().stage())
+                    && session.ticketMapper().updateStage(own.get().id(), List.of(TicketStage.WAITING.name()),
+                            TicketStage.SUSPENDED.name()) == 1) {
+                session.ticketSuspensionMapper().insert(own.get().id(), MODE_AUTO, now);
+                suspended = Optional.of(own.get().id());
+            }
             session.session().commit();
-            return new ClaimResult.Claimed(
-                    TicketRepository.toTicket(session, session.ticketMapper().selectById(ticketId).orElseThrow()));
+            return new ClaimResult.Claimed(reload(session, ticketId), suspended.map(id -> reload(session, id)));
         } catch (PersistenceException ex) {
             if (isDuplicate(ex, LEAD_STAFF_INDEX)) {
                 // Closing without a commit undid the stage change: the ticket is waiting again.
@@ -258,7 +275,142 @@ public final class TicketTransitions {
         Instant now = now();
         session.ticketResolutionMapper().insert(new TicketResolutionEntity(ticketId, outcome.name(), now, actor, reason));
         session.ticketHandlerMapper().closeAll(ticketId, now);
+        // Whatever stage it finished from, its stage rows go with it.
+        session.ticketHoldMapper().delete(ticketId);
+        session.ticketSuspensionMapper().delete(ticketId);
         return true;
+    }
+
+    /**
+     * Puts an in-progress ticket on hold because its owner or lead is away.
+     *
+     * @return the ticket; empty when it was not in progress, so another server got there first
+     */
+    public @NotNull Optional<Ticket> hold(long ticketId, @NotNull HoldParty party, @NotNull Instant deadline) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            if (session.ticketMapper().updateStage(ticketId, List.of(TicketStage.IN_PROGRESS.name()),
+                    TicketStage.ON_HOLD.name()) == 0) {
+                return Optional.empty();
+            }
+            session.ticketHoldMapper().insert(ticketId, party.name(), now(), deadline.truncatedTo(ChronoUnit.SECONDS));
+            session.session().commit();
+            return Optional.of(reload(session, ticketId));
+        }
+    }
+
+    /** Takes a ticket off hold because the absent party is back. Empty when it was not on hold. */
+    public @NotNull Optional<Ticket> resumeFromHold(long ticketId) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            if (session.ticketMapper().updateStage(ticketId, List.of(TicketStage.ON_HOLD.name()),
+                    TicketStage.IN_PROGRESS.name()) == 0) {
+                return Optional.empty();
+            }
+            session.ticketHoldMapper().delete(ticketId);
+            session.session().commit();
+            return Optional.of(reload(session, ticketId));
+        }
+    }
+
+    /**
+     * Returns a ticket on hold to the queue because the grace period ran out, and releases its
+     * handlers. It keeps the time it was opened, so it goes back to its original place.
+     */
+    public @NotNull Optional<RequeueResult> requeue(long ticketId) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            List<UUID> handlers = session.ticketHandlerMapper().selectActiveOf(ticketId).stream()
+                    .map(TicketHandlerEntity::staffUuid).toList();
+            if (session.ticketMapper().updateStage(ticketId, List.of(TicketStage.ON_HOLD.name()),
+                    TicketStage.WAITING.name()) == 0) {
+                return Optional.empty();
+            }
+            session.ticketHoldMapper().delete(ticketId);
+            session.ticketHandlerMapper().closeAll(ticketId, now());
+            session.session().commit();
+            return Optional.of(new RequeueResult(reload(session, ticketId),
+                    session.ticketMapper().positionOf(ticketId), handlers));
+        }
+    }
+
+    /** Suspends the owner's waiting help ticket by hand. It keeps its place, but nobody can claim it. */
+    public @NotNull SuspendResult suspendOwn(@NotNull UUID owner) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            Optional<TicketEntity> own = session.ticketMapper().selectOpenByOwnerAndType(owner, HelpType.ID);
+            if (own.isEmpty() || session.ticketMapper().updateStage(own.get().id(),
+                    List.of(TicketStage.WAITING.name()), TicketStage.SUSPENDED.name()) == 0) {
+                return new SuspendResult.NothingToSuspend();
+            }
+            session.ticketSuspensionMapper().insert(own.get().id(), MODE_MANUAL, now());
+            session.session().commit();
+            return new SuspendResult.Suspended(reload(session, own.get().id()));
+        }
+    }
+
+    /**
+     * Puts the owner's suspended help ticket back in the queue by hand, in its original place.
+     * Refused while they are still handling someone else's ticket.
+     */
+    public @NotNull ResumeResult resumeOwn(@NotNull UUID owner) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            Optional<TicketEntity> own = session.ticketMapper().selectOpenByOwnerAndType(owner, HelpType.ID);
+            if (own.isEmpty() || !TicketStage.SUSPENDED.name().equals(own.get().stage())) {
+                return new ResumeResult.NothingToResume();
+            }
+            if (session.ticketHandlerMapper().countActiveBy(owner) > 0) {
+                return new ResumeResult.StillHandling();
+            }
+            long ticketId = own.get().id();
+            if (session.ticketMapper().updateStage(ticketId, List.of(TicketStage.SUSPENDED.name()),
+                    TicketStage.WAITING.name()) == 0) {
+                return new ResumeResult.NothingToResume();
+            }
+            session.ticketSuspensionMapper().delete(ticketId);
+            session.session().commit();
+            return new ResumeResult.Resumed(reload(session, ticketId), session.ticketMapper().positionOf(ticketId));
+        }
+    }
+
+    /** Tickets the system suspended whose owner is no longer handling anything. */
+    public @NotNull List<Long> resumableAutomatically() {
+        try (SqlSessionWrapper session = this.database.openSession(true)) {
+            return session.ticketSuspensionMapper().selectAutoResumable();
+        }
+    }
+
+    /**
+     * Puts an automatically suspended ticket back in the queue. Empty when it is not suspended, was
+     * suspended by hand, or its owner is handling something again.
+     */
+    public @NotNull Optional<RequeueResult> unsuspendAutomatically(long ticketId) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            if (!session.ticketSuspensionMapper().selectAutoResumable().contains(ticketId)
+                    || session.ticketMapper().updateStage(ticketId, List.of(TicketStage.SUSPENDED.name()),
+                            TicketStage.WAITING.name()) == 0) {
+                return Optional.empty();
+            }
+            session.ticketSuspensionMapper().delete(ticketId);
+            session.session().commit();
+            return Optional.of(new RequeueResult(reload(session, ticketId),
+                    session.ticketMapper().positionOf(ticketId), List.of()));
+        }
+    }
+
+    /**
+     * Finishes every open ticket a player has, at whatever stage, as removed.
+     *
+     * @param by who removed them; null for the console
+     * @return the tickets that were removed
+     */
+    public @NotNull List<Ticket> remove(@NotNull UUID player, @Nullable UUID by) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            List<Long> removed = new ArrayList<>();
+            for (TicketEntity ticket : session.ticketMapper().selectOpenByOwner(player)) {
+                if (finish(session, ticket.id(), OPEN_STAGES, TicketOutcome.REMOVED, by, null)) {
+                    removed.add(ticket.id());
+                }
+            }
+            session.session().commit();
+            return removed.stream().map(id -> reload(session, id)).toList();
+        }
     }
 
     private static @NotNull TicketStage currentStage(@NotNull SqlSessionWrapper session, long ticketId) {

@@ -97,7 +97,7 @@ class TicketRepliesTest {
     @Test
     void everyClaimOutcomeHasItsOwnMessage() {
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.CLAIM_CLAIMED, MessageContainer.value("owner", "Steve")),
-                this.replies.claim(new ClaimResult.Claimed(ticket(TicketStage.IN_PROGRESS)), this.names));
+                this.replies.claim(new ClaimResult.Claimed(ticket(TicketStage.IN_PROGRESS), Optional.empty()), this.names));
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.CLAIM_ALREADY_CLAIMED),
                 this.replies.claim(new ClaimResult.AlreadyClaimed(), this.names));
         Assertions.assertEquals(this.messages.messageFor(MessageKeys.CLAIM_OWN_TICKET),

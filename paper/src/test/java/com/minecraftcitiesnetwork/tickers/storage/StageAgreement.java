@@ -27,6 +27,15 @@ public final class StageAgreement {
                     "SELECT COUNT(*) FROM TicketHandler WHERE ticketId = " + ticketId
                             + " AND leftTime IS NULL AND role = 'LEAD'"));
 
+            int holds = Integer.parseInt(single(statement,
+                    "SELECT COUNT(*) FROM TicketHold WHERE ticketId = " + ticketId));
+            int suspensions = Integer.parseInt(single(statement,
+                    "SELECT COUNT(*) FROM TicketSuspension WHERE ticketId = " + ticketId));
+            Assertions.assertEquals("ON_HOLD".equals(stage) ? 1 : 0, holds,
+                    "a hold row must exist exactly while the ticket is on hold (stage " + stage + ")");
+            Assertions.assertEquals("SUSPENDED".equals(stage) ? 1 : 0, suspensions,
+                    "a suspension row must exist exactly while the ticket is suspended (stage " + stage + ")");
+
             Assertions.assertEquals("FINISHED".equals(stage) ? 1 : 0, resolutions,
                     "a resolution row must exist exactly when the ticket is finished (stage " + stage + ")");
             boolean handled = "IN_PROGRESS".equals(stage) || "ON_HOLD".equals(stage);

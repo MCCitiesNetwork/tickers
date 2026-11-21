@@ -2,12 +2,17 @@ package com.minecraftcitiesnetwork.tickers.ticket;
 
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import java.util.Optional;
 import org.jetbrains.annotations.NotNull;
 
 /** What happened when a staff member tried to claim a ticket. */
 public sealed interface ClaimResult {
 
-    record Claimed(@NotNull Ticket ticket) implements ClaimResult {
+    /**
+     * @param suspendedOwn the claimant's own waiting ticket, which was suspended so nobody takes it
+     *                     while they are busy; empty when they had none
+     */
+    record Claimed(@NotNull Ticket ticket, @NotNull Optional<Ticket> suspendedOwn) implements ClaimResult {
     }
 
     /** Another staff member got there first. */

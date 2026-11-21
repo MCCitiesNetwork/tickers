@@ -81,4 +81,13 @@ public interface MariaTicketHandlerMapper extends TicketHandlerMapper {
             AND leftTime IS NULL
             """)
     int closeAll(@Param("ticketId") long ticketId, @Param("leftTime") @NotNull Instant leftTime);
+
+    @Override
+    @Select("""
+            SELECT COUNT(*)
+            FROM TicketHandler
+            WHERE staffUuid = #{staffUuid}
+            AND leftTime IS NULL
+            """)
+    int countActiveBy(@Param("staffUuid") @NotNull UUID staffUuid);
 }
