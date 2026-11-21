@@ -36,6 +36,8 @@ public final class Permissions {
     public static final String POINTS_LOG = "tickers.command.points.log";
     public static final String POINTS_ADJUST = "tickers.command.points.adjust";
 
+    /** Reading any ticket's saved chat. */
+    public static final String TRANSCRIPT = "tickers.command.transcript";
     public static final String TRANSFER = "tickers.command.transfer";
     /** Joining a mentee's ticket as a helper, and leaving it. */
     public static final String JOIN = "tickers.command.join";

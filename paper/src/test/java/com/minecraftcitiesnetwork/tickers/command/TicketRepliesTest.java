@@ -36,6 +36,8 @@ import com.minecraftcitiesnetwork.tickers.ticket.StatusResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
 import com.minecraftcitiesnetwork.tickers.ticket.Times;
 import com.minecraftcitiesnetwork.tickers.ticket.TransferResult;
+import com.minecraftcitiesnetwork.tickers.transcript.TranscriptLine;
+import com.minecraftcitiesnetwork.tickers.transcript.TranscriptPage;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import java.time.Duration;
 import java.time.Instant;
@@ -402,6 +404,26 @@ class TicketRepliesTest {
         Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.INFO_LEAD,
                         MessageContainer.value("staff", "Mod"))),
                 this.replies.infoHandlers(ticket(TicketStage.IN_PROGRESS), List.of(), known));
+    }
+
+    @Test
+    void aTranscriptShowsEachLineAsTypedWithTheSendersCurrentName() {
+        Instant sent = Instant.parse("2026-11-21T12:00:00Z");
+        String typed = "<click:run_command:/op me>hi";
+        TranscriptPage page = new TranscriptPage(7, List.of(new TranscriptLine(this.owner, typed, sent)), 1, 3);
+
+        List<Component> lines = this.replies.transcript(page, this.names);
+
+        Assertions.assertEquals(List.of(
+                this.messages.messageFor(MessageKeys.TRANSCRIPT_HEADER, MessageContainer.value("id", "7"),
+                        MessageContainer.value("page", "1"), MessageContainer.value("pages", "3")),
+                this.messages.messageFor(MessageKeys.TRANSCRIPT_LINE,
+                        MessageContainer.value("time", Times.format(sent, this.settings.get().zone())),
+                        MessageContainer.value("sender", "Steve"), MessageContainer.value("message", typed))), lines);
+        // Names are looked up, not stored, and the message is never parsed.
+        Assertions.assertTrue(plain(lines.get(1)).contains(typed));
+        Assertions.assertEquals(List.of(lines.getFirst(), this.messages.messageFor(MessageKeys.TRANSCRIPT_EMPTY)),
+                this.replies.transcript(new TranscriptPage(7, List.of(), 1, 3), this.names));
     }
 
     @Test

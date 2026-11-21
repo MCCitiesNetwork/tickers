@@ -11,7 +11,18 @@ base {
     archivesName = "tickers-paper"
 }
 
+// The feature modules, built by their own projects and installed for runServer.
+val moduleJars: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+val moduleNames = listOf("namebook")
+
 dependencies {
+    moduleNames.forEach {
+        moduleJars(project(mapOf("path" to ":modules:$it", "configuration" to "moduleJar")))
+    }
     api(projects.api)
     compileOnly(libs.paper.api)
     implementation(libs.plugin.infrastructure)
@@ -61,7 +72,18 @@ tasks {
         }
     }
 
+    // Installs every module jar into the test server, keeping each module's own config files.
+    val installModules by registering(Sync::class) {
+        from(moduleJars)
+        into(layout.projectDirectory.dir("run/plugins/Tickers/modules"))
+        preserve {
+            include("**")
+            exclude("*.jar")
+        }
+    }
+
     runServer {
+        dependsOn(installModules)
         minecraftVersion(libs.versions.minecraft.get())
     }
 }

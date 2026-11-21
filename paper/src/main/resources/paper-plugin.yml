@@ -5,6 +5,31 @@ api-version: "26.3"
 description: Network-wide support tickets.
 authors: [Technofied]
 
+# Plugins the feature modules use. None is required. join-classpath is what lets a module, whose
+# class loader is a child of this plugin's, see that plugin's classes.
+dependencies:
+  server:
+    Namebook:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    PlaceholderAPI:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    PlayerNotifications:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    CarbonChat:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    packetevents:
+      load: BEFORE
+      required: false
+      join-classpath: true
+
 # Every permission is declared here with a description and a default.
 permissions:
   tickers.staff:
@@ -57,6 +82,9 @@ permissions:
     default: op
   tickers.command.reject:
     description: Reject a waiting ticket with /ticket reject.
+    default: op
+  tickers.command.transcript:
+    description: Read any ticket's saved chat with /ticket transcript.
     default: op
   tickers.command.transfer:
     description: Hand your ticket to another staff member with /ticket transfer.
@@ -156,6 +184,7 @@ permissions:
       tickers.command.close: true
       tickers.command.reject: true
       tickers.command.reload: true
+      tickers.command.transcript: true
       tickers.command.transfer: true
       tickers.command.join: true
       tickers.command.join.any: true

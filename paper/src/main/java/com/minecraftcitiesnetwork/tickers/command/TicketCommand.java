@@ -26,9 +26,12 @@ import com.minecraftcitiesnetwork.tickers.ticket.StatusResult;
 import com.minecraftcitiesnetwork.tickers.ticket.TicketDetails;
 import com.minecraftcitiesnetwork.tickers.ticket.TicketService;
 import com.minecraftcitiesnetwork.tickers.ticket.TransferResult;
+import com.minecraftcitiesnetwork.tickers.transcript.TranscriptLine;
+import com.minecraftcitiesnetwork.tickers.transcript.TranscriptService;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
@@ -74,6 +77,7 @@ public final class TicketCommand {
     private static final String COUNT = "count";
     private static final int DEFAULT_TOP = 10;
     private static final int MAX_TOP = 50;
+    private static final String TICKET = "ticket";
     private static final String STAFF = "staff";
     private static final String MENTOR = "mentor";
     private static final String MENTEE = "mentee";
@@ -100,7 +104,8 @@ public final class TicketCommand {
                                @NotNull StatsReplies statsReplies, @NotNull ShopDialogs shopDialogs,
                                @NotNull HistoryDialogs historyDialogs, @NotNull BooleanSupplier shopEnabled,
                                @NotNull DutyService duty, @NotNull CollaborationService collab,
-                               @NotNull MentorService mentors, @NotNull CollabDialogs collabDialogs) {
+                               @NotNull MentorService mentors, @NotNull CollabDialogs collabDialogs,
+                               @NotNull TranscriptService transcripts) {
     }
 
     public static @NotNull LiteralCommandNode<CommandSourceStack> create(@NotNull Dependencies deps) {
@@ -131,6 +136,12 @@ public final class TicketCommand {
                         .then(Commands.argument(PAGE, IntegerArgumentType.integer(1))
                                 .executes(context -> history(deps, sender(context),
                                         IntegerArgumentType.getInteger(context, PAGE)))))
+                .then(Commands.literal("transcript").requires(has(Permissions.TRANSCRIPT))
+                        .then(Commands.argument(TICKET, LongArgumentType.longArg(1))
+                                .executes(context -> transcript(deps, context, 1))
+                                .then(Commands.argument(PAGE, IntegerArgumentType.integer(1))
+                                        .executes(context -> transcript(deps, context,
+                                                IntegerArgumentType.getInteger(context, PAGE))))))
                 .then(Commands.literal("reset").requires(has(Permissions.RESET))
                         .then(Commands.argument(PLAYER, StringArgumentType.word())
                                 .executes(context -> named(deps, context, (target, name) -> {
@@ -422,6 +433,20 @@ public final class TicketCommand {
                                     .thenApply(removed -> deps.replies().mentorRemoved(removed, mentorName,
                                             menteeName)));
                 }));
+    }
+
+    /** /ticket transcript: a dialog for a player, chat lines for the console. */
+    private static int transcript(@NotNull Dependencies deps, @NotNull CommandContext<CommandSourceStack> context,
+                                  int page) {
+        long ticketId = LongArgumentType.getLong(context, TICKET);
+        if (sender(context) instanceof Player player) {
+            deps.historyDialogs().openTranscript(player, ticketId, page, Player::closeDialog);
+            return Command.SINGLE_SUCCESS;
+        }
+        return lines(deps, sender(context), deps.transcripts().page(ticketId, page)
+                .thenCompose(transcript -> deps.names()
+                        .namesOf(transcript.lines().stream().map(TranscriptLine::sender).toList())
+                        .thenApply(names -> deps.replies().transcript(transcript, names))));
     }
 
     /** /ticket duty off with one argument: the sender's own time off. */

@@ -12,7 +12,8 @@ public final class TickersSchemaMigrator extends SchemaMigrator {
             new MigrationStep(1, "core", "V1__core.sql"),
             new MigrationStep(2, "stats and shop", "V2__stats_and_shop.sql"),
             new MigrationStep(3, "resilience", "V3__resilience.sql"),
-            new MigrationStep(4, "collaboration", "V4__collaboration.sql")
+            new MigrationStep(4, "collaboration", "V4__collaboration.sql"),
+            new MigrationStep(5, "ticket chat", "V5__ticket_chat.sql")
     );
 
     @Override

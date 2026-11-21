@@ -39,6 +39,10 @@ public interface SqlSessionWrapper extends Closeable {
 
     @NotNull ReturnPointMapper returnPointMapper();
 
+    @NotNull TranscriptLineMapper transcriptLineMapper();
+
+    @NotNull ChatReturnMapper chatReturnMapper();
+
     @Override
     void close();
 }

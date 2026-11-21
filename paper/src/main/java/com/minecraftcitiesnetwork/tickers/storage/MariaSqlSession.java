@@ -81,6 +81,16 @@ public record MariaSqlSession(@NotNull SqlSession session) implements SqlSession
     }
 
     @Override
+    public @NotNull TranscriptLineMapper transcriptLineMapper() {
+        return this.session.getMapper(MariaTranscriptLineMapper.class);
+    }
+
+    @Override
+    public @NotNull ChatReturnMapper chatReturnMapper() {
+        return this.session.getMapper(MariaChatReturnMapper.class);
+    }
+
+    @Override
     public void close() {
         this.session.close();
     }

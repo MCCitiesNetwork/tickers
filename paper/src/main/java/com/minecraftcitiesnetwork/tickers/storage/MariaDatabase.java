@@ -56,6 +56,8 @@ public final class MariaDatabase implements Closeable {
         configuration.addMapper(MariaStaffDutyMapper.class);
         configuration.addMapper(MariaMentorshipMapper.class);
         configuration.addMapper(MariaReturnPointMapper.class);
+        configuration.addMapper(MariaTranscriptLineMapper.class);
+        configuration.addMapper(MariaChatReturnMapper.class);
         this.sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
     }
 

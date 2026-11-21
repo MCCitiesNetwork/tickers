@@ -187,6 +187,26 @@ public final class DialogRenderer {
         return dialog(base, DialogType.multiAction(buttons).columns(2).exitAction(back).build());
     }
 
+    /** A read-only screen of lines with one extra button, such as a finished ticket with its transcript. */
+    public @NotNull Dialog detailWithButton(@NotNull Component title, @NotNull List<Component> lines,
+                                            @NotNull Component buttonLabel, @NotNull Consumer<Player> onButton,
+                                            @NotNull Consumer<Player> onBack) {
+        List<DialogBody> body = new ArrayList<>();
+        for (Component line : lines) {
+            body.add(DialogBody.plainMessage(line, ROW_WIDTH));
+        }
+        ActionButton button = ActionButton.builder(buttonLabel)
+                .action(click((player, response) -> onButton.accept(player))).build();
+        ActionButton back = ActionButton.builder(this.messages.messageFor(MessageKeys.DIALOG_BACK))
+                .action(click((player, response) -> onBack.accept(player))).build();
+        DialogBase base = DialogBase.builder(title)
+                .canCloseWithEscape(true)
+                .afterAction(DialogBase.DialogAfterAction.CLOSE)
+                .body(body)
+                .build();
+        return dialog(base, DialogType.multiAction(List.of(button)).columns(1).exitAction(back).build());
+    }
+
     public @NotNull Dialog reject(@NotNull RejectModel model, @NotNull BiConsumer<Player, String> onReason,
                                   @NotNull Consumer<Player> onBack) {
         List<ActionButton> buttons = new ArrayList<>();

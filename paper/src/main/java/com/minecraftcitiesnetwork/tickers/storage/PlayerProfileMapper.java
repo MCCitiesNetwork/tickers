@@ -15,4 +15,7 @@ public interface PlayerProfileMapper {
 
     /** Profiles of the given players; players never seen are simply absent. Must not be called with an empty collection. */
     @NotNull List<PlayerProfileEntity> selectByUuids(@NotNull Collection<UUID> uuids);
+
+    /** Everyone who was staff when last seen, and was last seen on the given server. */
+    @NotNull List<PlayerProfileEntity> selectStaffByLastServer(@NotNull String lastServer);
 }

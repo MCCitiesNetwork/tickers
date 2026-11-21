@@ -269,6 +269,15 @@ mentor:
   list-row: ' <dark_gray>•</dark_gray> <gold><mentor></gold> <gray>mentors <gold><mentee></gold>'
   list-empty: '<prefix> <gray>No mentors are set up.'
 
+transcript:
+  # <id> <page> <pages>
+  header: '<prefix> <white><b>Ticket #<id> chat</b></white> <gray>(page <white><page></white>/<white><pages></white>)'
+  # <time> <sender> <message>
+  line: '<dark_gray><time></dark_gray> <gold><sender></gold><gray>:</gray> <white><message>'
+  empty: '<gray>Nothing was said in this ticket''s chat.'
+  notice: '<prefix> <gray>Ticket chat is saved with your ticket, and staff can read it.'
+  button: '<white>Transcript'
+
 suspend:
   done: '<prefix> <yellow>Your ticket is suspended.</yellow> <gray>It keeps its place. Use <yellow>/ticket resume</yellow> when you want it taken.'
   none: '<prefix> <red>You have no waiting ticket to suspend.'

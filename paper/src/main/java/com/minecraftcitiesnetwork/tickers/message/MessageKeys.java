@@ -140,6 +140,11 @@ public final class MessageKeys {
     public static final String MENTOR_LIST_HEADER = "mentor.list-header";
     public static final String MENTOR_LIST_ROW = "mentor.list-row";
     public static final String MENTOR_LIST_EMPTY = "mentor.list-empty";
+    public static final String TRANSCRIPT_HEADER = "transcript.header";
+    public static final String TRANSCRIPT_LINE = "transcript.line";
+    public static final String TRANSCRIPT_EMPTY = "transcript.empty";
+    public static final String TRANSCRIPT_NOTICE = "transcript.notice";
+    public static final String TRANSCRIPT_BUTTON = "transcript.button";
     public static final String SUSPEND_DONE = "suspend.done";
     public static final String SUSPEND_NONE = "suspend.none";
     public static final String RESUME_DONE = "resume.done";

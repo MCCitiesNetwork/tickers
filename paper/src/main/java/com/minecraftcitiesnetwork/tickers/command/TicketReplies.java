@@ -33,6 +33,8 @@ import com.minecraftcitiesnetwork.tickers.ticket.StatusResult;
 import com.minecraftcitiesnetwork.tickers.ticket.SuspendResult;
 import com.minecraftcitiesnetwork.tickers.ticket.Times;
 import com.minecraftcitiesnetwork.tickers.ticket.TransferResult;
+import com.minecraftcitiesnetwork.tickers.transcript.TranscriptLine;
+import com.minecraftcitiesnetwork.tickers.transcript.TranscriptPage;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import java.util.ArrayList;
 import java.util.List;
@@ -302,6 +304,26 @@ public final class TicketReplies {
         if (!helpers.isEmpty()) {
             lines.add(message(MessageKeys.INFO_HELPERS, MessageContainer.value("helpers", helpers.stream()
                     .map(helper -> Names.display(helper, names)).collect(Collectors.joining(", ")))));
+        }
+        return lines;
+    }
+
+    /** One page of a ticket's saved chat: a header, then a line per message, or a note that there are none. */
+    public @NotNull List<Component> transcript(@NotNull TranscriptPage page,
+                                               @NotNull Map<UUID, Optional<String>> names) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(message(MessageKeys.TRANSCRIPT_HEADER, MessageContainer.value("id", String.valueOf(page.ticketId())),
+                MessageContainer.value("page", String.valueOf(page.page())),
+                MessageContainer.value("pages", String.valueOf(page.pages()))));
+        if (page.lines().isEmpty()) {
+            lines.add(message(MessageKeys.TRANSCRIPT_EMPTY));
+        }
+        for (TranscriptLine line : page.lines()) {
+            lines.add(message(MessageKeys.TRANSCRIPT_LINE,
+                    MessageContainer.value("time", Times.format(line.sentTime(), this.settings.get().zone())),
+                    MessageContainer.value("sender", Names.display(line.sender(), names)),
+                    // What a player typed: shown as typed, never parsed.
+                    MessageContainer.value("message", line.message())));
         }
         return lines;
     }

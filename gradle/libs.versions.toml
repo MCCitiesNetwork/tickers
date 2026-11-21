@@ -13,6 +13,7 @@ testcontainers = "2.0.2"
 checkstyle = "14.4.0"
 shadow = "9.3.1"
 run-paper = "3.0.2"
+namebook = "1.0.1-SNAPSHOT"
 
 [libraries]
 shadow-gradle-plugin = { module = "com.gradleup.shadow:shadow-gradle-plugin", version.ref = "shadow" }
@@ -29,6 +30,8 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 testcontainers-mariadb = { module = "org.testcontainers:testcontainers-mariadb", version.ref = "testcontainers" }
 testcontainers-junit = { module = "org.testcontainers:testcontainers-junit-jupiter", version.ref = "testcontainers" }
+
+namebook-api = { module = "com.minecraftcitiesnetwork:namebook-api", version.ref = "namebook" }
 
 [plugins]
 run-paper = { id = "xyz.jpenilla.run-paper", version.ref = "run-paper" }

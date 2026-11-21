@@ -43,6 +43,14 @@ public final class ProfileStore {
         }
     }
 
+    /** Everyone who was staff when last seen, and was last seen on the given server. */
+    public @NotNull List<Profile> staffLastOn(@NotNull String server) {
+        try (SqlSessionWrapper session = this.database.openSession(true)) {
+            return session.playerProfileMapper().selectStaffByLastServer(server).stream()
+                    .map(ProfileStore::toProfile).toList();
+        }
+    }
+
     private static @NotNull Profile toProfile(@NotNull PlayerProfileEntity entity) {
         return new Profile(entity.playerUuid(), entity.name(), entity.lastServer(), entity.lastSeenTime(),
                 entity.isStaff(), Optional.ofNullable(entity.staffTier()));

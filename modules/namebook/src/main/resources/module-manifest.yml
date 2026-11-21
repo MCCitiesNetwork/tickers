@@ -1,0 +1,5 @@
+module-name: namebook
+entry-class: com.minecraftcitiesnetwork.tickers.namebook.NamebookModule
+author: Technofied
+expected-plugin-class: com.minecraftcitiesnetwork.tickers.TickersPlugin
+reloadable: false

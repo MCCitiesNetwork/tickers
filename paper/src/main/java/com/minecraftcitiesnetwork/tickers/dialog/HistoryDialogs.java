@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.dialog;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.command.Permissions;
 import com.minecraftcitiesnetwork.tickers.command.StatsReplies;
 import com.minecraftcitiesnetwork.tickers.command.TicketReplies;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
@@ -8,6 +9,8 @@ import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.stats.HistoryEntry;
 import com.minecraftcitiesnetwork.tickers.stats.StatsService;
 import com.minecraftcitiesnetwork.tickers.ticket.TicketDetails;
+import com.minecraftcitiesnetwork.tickers.transcript.TranscriptLine;
+import com.minecraftcitiesnetwork.tickers.transcript.TranscriptService;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -17,6 +20,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
@@ -33,17 +37,20 @@ public final class HistoryDialogs {
     private final NameResolver names;
     private final StatsReplies statsReplies;
     private final TicketReplies ticketReplies;
+    private final TranscriptService transcripts;
     private final Executor mainThread;
 
     public HistoryDialogs(@NotNull DialogRenderer renderer, @NotNull StatsService stats, @NotNull TicketDetails details,
                           @NotNull NameResolver names, @NotNull StatsReplies statsReplies,
-                          @NotNull TicketReplies ticketReplies, @NotNull Executor mainThread) {
+                          @NotNull TicketReplies ticketReplies, @NotNull TranscriptService transcripts,
+                          @NotNull Executor mainThread) {
         this.renderer = renderer;
         this.stats = stats;
         this.details = details;
         this.names = names;
         this.statsReplies = statsReplies;
         this.ticketReplies = ticketReplies;
+        this.transcripts = transcripts;
         this.mainThread = mainThread;
     }
 
@@ -89,8 +96,15 @@ public final class HistoryDialogs {
                 return this.names.namesOf(involved).thenApply(resolved -> (Runnable) () -> {
                     List<Component> lines = new ArrayList<>(this.ticketReplies.info(entry.ticket(), resolved, typeData));
                     lines.addAll(this.statsReplies.ending(entry, resolved));
-                    staff.showDialog(this.renderer.ticketDetail(lines.getFirst(), lines.subList(1, lines.size()),
-                            null, null, viewer -> open(viewer, page)));
+                    if (staff.hasPermission(Permissions.TRANSCRIPT)) {
+                        staff.showDialog(this.renderer.detailWithButton(lines.getFirst(),
+                                lines.subList(1, lines.size()), this.ticketReplies.message(MessageKeys.TRANSCRIPT_BUTTON),
+                                viewer -> openTranscript(viewer, ticketId, 1, back -> openTicket(back, ticketId, page)),
+                                viewer -> open(viewer, page)));
+                    } else {
+                        staff.showDialog(this.renderer.ticketDetail(lines.getFirst(), lines.subList(1, lines.size()),
+                                null, null, viewer -> open(viewer, page)));
+                    }
                 });
             });
         }).thenAcceptAsync(show -> {
@@ -98,6 +112,23 @@ public final class HistoryDialogs {
                 show.run();
             }
         }, this.mainThread).exceptionally(thrown -> failed(staff));
+    }
+
+    /**
+     * Shows one page of a ticket's saved chat.
+     *
+     * @param onBack where the Back button goes
+     */
+    public void openTranscript(@NotNull Player staff, long ticketId, int page, @NotNull Consumer<Player> onBack) {
+        this.transcripts.page(ticketId, page).thenCompose(transcript -> this.names
+                .namesOf(transcript.lines().stream().map(TranscriptLine::sender).toList())
+                .thenApply(resolved -> this.ticketReplies.transcript(transcript, resolved)))
+                .thenAcceptAsync(lines -> {
+                    if (staff.isOnline()) {
+                        staff.showDialog(this.renderer.ticketDetail(lines.getFirst(), lines.subList(1, lines.size()),
+                                null, null, onBack));
+                    }
+                }, this.mainThread).exceptionally(thrown -> failed(staff));
     }
 
     /** Asks before resetting a staff member's stats, then resets them. */

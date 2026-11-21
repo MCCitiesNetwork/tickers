@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.ModuleLifecycleManager;
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.ModuleLoader;
+import com.minecraftcitiesnetwork.tickers.api.TicketsApi;
 import com.minecraftcitiesnetwork.tickers.collab.CollaborationService;
 import com.minecraftcitiesnetwork.tickers.collab.MentorService;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
@@ -31,8 +32,8 @@ import com.minecraftcitiesnetwork.tickers.dialog.TicketFormBuilder;
 import com.minecraftcitiesnetwork.tickers.duty.DutyCache;
 import com.minecraftcitiesnetwork.tickers.duty.DutyService;
 import com.minecraftcitiesnetwork.tickers.message.Messages;
-import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.name.ProfileNameResolver;
+import com.minecraftcitiesnetwork.tickers.name.SwappableNameResolver;
 import com.minecraftcitiesnetwork.tickers.network.AwayTracker;
 import com.minecraftcitiesnetwork.tickers.network.BukkitLocalPlayers;
 import com.minecraftcitiesnetwork.tickers.network.EventDelivery;
@@ -53,6 +54,7 @@ import com.minecraftcitiesnetwork.tickers.player.StaffEffects;
 import com.minecraftcitiesnetwork.tickers.player.TierResolver;
 import com.minecraftcitiesnetwork.tickers.shop.PointsService;
 import com.minecraftcitiesnetwork.tickers.stats.StatsService;
+import com.minecraftcitiesnetwork.tickers.storage.ChatReturnStore;
 import com.minecraftcitiesnetwork.tickers.storage.DutyStore;
 import com.minecraftcitiesnetwork.tickers.storage.MariaDatabase;
 import com.minecraftcitiesnetwork.tickers.storage.MentorStore;
@@ -63,10 +65,12 @@ import com.minecraftcitiesnetwork.tickers.storage.StatsStore;
 import com.minecraftcitiesnetwork.tickers.storage.SweepStore;
 import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
 import com.minecraftcitiesnetwork.tickers.storage.TicketTransitions;
+import com.minecraftcitiesnetwork.tickers.storage.TranscriptStore;
 import com.minecraftcitiesnetwork.tickers.sweep.NetworkSweeper;
 import com.minecraftcitiesnetwork.tickers.ticket.DescriptionRules;
 import com.minecraftcitiesnetwork.tickers.ticket.TicketDetails;
 import com.minecraftcitiesnetwork.tickers.ticket.TicketService;
+import com.minecraftcitiesnetwork.tickers.transcript.TranscriptService;
 import com.minecraftcitiesnetwork.tickers.type.TicketTypes;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import java.io.IOException;
@@ -92,6 +96,7 @@ import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -114,6 +119,7 @@ public final class TickersPlugin extends JavaPlugin {
     private @Nullable RedisConnection redis;
     private @Nullable RedisPresence presence;
     private @Nullable ModuleLifecycleManager<TickersPlugin> modules;
+    private @Nullable TicketsApi api;
 
     @Override
     public void onEnable() {
@@ -161,7 +167,7 @@ public final class TickersPlugin extends JavaPlugin {
         TicketTypes types = new TicketTypes(new DescriptionRules(this.settings));
         TicketRepository repository = new TicketRepository(mariaDatabase);
         ProfileStore profiles = new ProfileStore(mariaDatabase);
-        NameResolver names = new ProfileNameResolver(profiles, dbExec);
+        SwappableNameResolver names = new SwappableNameResolver(new ProfileNameResolver(profiles, dbExec));
         TicketTransitions transitions = new TicketTransitions(mariaDatabase, clock, this.settings, this.shop);
         TicketService service = new TicketService(transitions, repository, names, redisPresence, bus,
                 this.settings, network.serverId(), clock, dbExec, getLogger());
@@ -237,8 +243,15 @@ public final class TickersPlugin extends JavaPlugin {
         StatsReplies statsReplies = new StatsReplies(messages.container(), this.settings, this.menu);
         ShopDialogs shopDialogs = new ShopDialogs(renderer, new ShopBuilder(messages.container()), pointsService,
                 statsReplies, this.shop, mainThread, getLogger());
+        TranscriptService transcripts = new TranscriptService(new TranscriptStore(mariaDatabase), this.settings,
+                dbExec, getLogger());
+        TicketsApiImpl ticketsApi = new TicketsApiImpl(network.serverId(), repository, profiles, redisPresence, names,
+                transcripts, new ChatReturnStore(mariaDatabase), statsService, pointsService,
+                () -> this.shop.get().enabled(), dutyCache::isOnDuty, this.settings, clock, dbExec, getLogger());
+        this.api = ticketsApi;
+        getServer().getServicesManager().register(TicketsApi.class, ticketsApi, this, ServicePriority.Normal);
         HistoryDialogs historyDialogs = new HistoryDialogs(renderer, statsService, details, names, statsReplies,
-                replies, mainThread);
+                replies, transcripts, mainThread);
 
         Reloader reloader = new Reloader(files, messages, this.settings, this.menu, this.shop, this.tiers,
                 bundled, getLogger());
@@ -258,12 +271,25 @@ public final class TickersPlugin extends JavaPlugin {
                 statsService, pointsService, statsReplies, shopDialogs, historyDialogs,
                 () -> this.shop.get().enabled(), duty, collab, mentors,
                 new CollabDialogs(renderer, new EscalateBuilder(messages.container()), collab, names, replies,
-                        handling, this.tiers, mainThread));
+                        handling, this.tiers, mainThread), transcripts);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar().register(
                 TicketCommand.create(commandDependencies), TicketCommand.DESCRIPTION, List.of(TicketCommand.ALIAS)));
 
         // Last: feature modules depend on the plugin being fully up.
         startModules();
+    }
+
+    /**
+     * What feature modules may ask of the plugin.
+     *
+     * @throws IllegalStateException if the plugin did not finish enabling
+     */
+    public @NotNull TicketsApi api() {
+        TicketsApi current = this.api;
+        if (current == null) {
+            throw new IllegalStateException("Tickers is not enabled.");
+        }
+        return current;
     }
 
     @Override

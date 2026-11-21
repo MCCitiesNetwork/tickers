@@ -66,4 +66,23 @@ public interface MariaPlayerProfileMapper extends PlayerProfileMapper {
             @Arg(column = "staffTier", javaType = String.class)
     })
     @NotNull List<PlayerProfileEntity> selectByUuids(@Param("uuids") @NotNull Collection<UUID> uuids);
+
+    @Override
+    @Select("""
+            SELECT playerUuid, name, nameLower, lastServer, lastSeenTime, isStaff, staffTier
+            FROM PlayerProfile
+            WHERE isStaff = 1
+            AND lastServer = #{lastServer}
+            ORDER BY name
+            """)
+    @ConstructorArgs({
+            @Arg(column = "playerUuid", javaType = UUID.class),
+            @Arg(column = "name", javaType = String.class),
+            @Arg(column = "nameLower", javaType = String.class),
+            @Arg(column = "lastServer", javaType = String.class),
+            @Arg(column = "lastSeenTime", javaType = Instant.class),
+            @Arg(column = "isStaff", javaType = boolean.class),
+            @Arg(column = "staffTier", javaType = String.class)
+    })
+    @NotNull List<PlayerProfileEntity> selectStaffByLastServer(@Param("lastServer") @NotNull String lastServer);
 }
