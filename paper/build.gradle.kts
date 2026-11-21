@@ -41,6 +41,15 @@ tasks {
         archiveClassifier = ""
         // Relocations live in tickers-shared-relocation.
         mergeServiceFiles()
+        dependencies {
+            // Paper already provides these, and a second copy on the plugin's classpath would
+            // shadow the server's: net.kyori:option (pulled in by Configurate), and Gson and
+            // SLF4J (pulled in by Jedis).
+            exclude(dependency("net.kyori:.*"))
+            exclude(dependency("com.google.code.gson:.*"))
+            exclude(dependency("com.google.errorprone:.*"))
+            exclude(dependency("org.slf4j:.*"))
+        }
     }
 
     processResources {

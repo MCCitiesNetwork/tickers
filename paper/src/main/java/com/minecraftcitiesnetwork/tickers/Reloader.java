@@ -1,0 +1,57 @@
+package com.minecraftcitiesnetwork.tickers;
+
+import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
+import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
+import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.message.Messages;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * Reloads the files that may change while the server runs. Everything is parsed first and
+ * swapped only if all of it parsed, so a typo in one file leaves the previous settings in force.
+ * network.yml and database.yml are never reloaded.
+ *
+ * <p>Reading files blocks: call {@link #reload()} off the main thread.
+ */
+public final class Reloader {
+
+    private final ConfigFiles files;
+    private final Messages messages;
+    private final AtomicReference<TicketSettings> settings;
+    private final AtomicReference<HelpMenuSettings> menu;
+    private final Function<String, InputStream> bundled;
+    private final Logger logger;
+
+    public Reloader(@NotNull ConfigFiles files, @NotNull Messages messages,
+                    @NotNull AtomicReference<TicketSettings> settings, @NotNull AtomicReference<HelpMenuSettings> menu,
+                    @NotNull Function<String, InputStream> bundled, @NotNull Logger logger) {
+        this.files = files;
+        this.messages = messages;
+        this.settings = settings;
+        this.menu = menu;
+        this.bundled = bundled;
+        this.logger = logger;
+    }
+
+    /** @return whether everything loaded, and so was swapped in */
+    public boolean reload() {
+        try {
+            TicketSettings newSettings = this.files.load("settings", TicketSettings.class);
+            HelpMenuSettings newMenu = HelpMenuSettings.read(this.files.load("help-menu"));
+            // Messages reload in place, so they go last: by now nothing else can fail.
+            this.messages.reload(this.bundled);
+            this.settings.set(newSettings);
+            this.menu.set(newMenu);
+            return true;
+        } catch (IOException | RuntimeException ex) {
+            this.logger.log(Level.WARNING, "Reload failed; keeping the previous settings.", ex);
+            return false;
+        }
+    }
+}

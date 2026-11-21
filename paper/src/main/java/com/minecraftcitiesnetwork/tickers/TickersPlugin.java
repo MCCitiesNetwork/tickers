@@ -1,14 +1,251 @@
 package com.minecraftcitiesnetwork.tickers;
 
+import com.minecraftcitiesnetwork.pluginInfrastructure.modules.ModuleLifecycleManager;
+import com.minecraftcitiesnetwork.pluginInfrastructure.modules.ModuleLoader;
+import com.minecraftcitiesnetwork.tickers.command.Permissions;
+import com.minecraftcitiesnetwork.tickers.command.TicketCommand;
+import com.minecraftcitiesnetwork.tickers.command.TicketReplies;
+import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
+import com.minecraftcitiesnetwork.tickers.config.DatabaseSettings;
+import com.minecraftcitiesnetwork.tickers.config.HelpMenuSettings;
+import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
+import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.dialog.DialogRenderer;
+import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuBuilder;
+import com.minecraftcitiesnetwork.tickers.dialog.HelpMenuDialogs;
+import com.minecraftcitiesnetwork.tickers.dialog.QueueDialogs;
+import com.minecraftcitiesnetwork.tickers.dialog.QueuePageBuilder;
+import com.minecraftcitiesnetwork.tickers.dialog.RejectBuilder;
+import com.minecraftcitiesnetwork.tickers.dialog.TicketFormBuilder;
+import com.minecraftcitiesnetwork.tickers.message.Messages;
+import com.minecraftcitiesnetwork.tickers.name.NameResolver;
+import com.minecraftcitiesnetwork.tickers.name.ProfileNameResolver;
+import com.minecraftcitiesnetwork.tickers.network.BukkitLocalPlayers;
+import com.minecraftcitiesnetwork.tickers.network.EventDelivery;
+import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
+import com.minecraftcitiesnetwork.tickers.network.RedisConnection;
+import com.minecraftcitiesnetwork.tickers.network.RedisEventBus;
+import com.minecraftcitiesnetwork.tickers.network.RedisPresence;
+import com.minecraftcitiesnetwork.tickers.player.Handling;
+import com.minecraftcitiesnetwork.tickers.player.PresenceHeartbeat;
+import com.minecraftcitiesnetwork.tickers.player.ProfileListener;
+import com.minecraftcitiesnetwork.tickers.player.StaffEffects;
+import com.minecraftcitiesnetwork.tickers.storage.MariaDatabase;
+import com.minecraftcitiesnetwork.tickers.storage.ProfileStore;
+import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
+import com.minecraftcitiesnetwork.tickers.storage.TicketTransitions;
+import com.minecraftcitiesnetwork.tickers.ticket.DescriptionRules;
+import com.minecraftcitiesnetwork.tickers.ticket.TicketDetails;
+import com.minecraftcitiesnetwork.tickers.ticket.TicketService;
+import com.minecraftcitiesnetwork.tickers.type.TicketTypes;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.logging.Level;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public final class TickersPlugin extends JavaPlugin {
 
+    private static final int DB_THREADS = 4;
+    private static final long HEARTBEAT_TICKS = 400;
+    private static final int SHUTDOWN_SECONDS = 30;
+
+    private final AtomicReference<TicketSettings> settings = new AtomicReference<>();
+    private final AtomicReference<HelpMenuSettings> menu = new AtomicReference<>();
+
+    private @Nullable ExecutorState executors;
+    private @Nullable MariaDatabase database;
+    private @Nullable RedisConnection redis;
+    private @Nullable RedisPresence presence;
+    private @Nullable ModuleLifecycleManager<TickersPlugin> modules;
+
     @Override
     public void onEnable() {
+        Function<String, InputStream> bundled = this::getResource;
+        ConfigFiles files = new ConfigFiles(getDataFolder().toPath(), bundled, getLogger());
+        Messages messages = new Messages(files);
+        NetworkSettings network;
+        DatabaseSettings databaseSettings;
+        try {
+            network = files.load("network", NetworkSettings.class);
+            databaseSettings = files.load("database", DatabaseSettings.class);
+            this.settings.set(files.load("settings", TicketSettings.class));
+            this.menu.set(HelpMenuSettings.read(files.load("help-menu")));
+            messages.reload(bundled);
+        } catch (IOException | RuntimeException ex) {
+            disable("Could not load the settings; disabling.", ex);
+            return;
+        }
+
+        ExecutorState executorState = createExecutors();
+        this.executors = executorState;
+        Executor mainThread = executorState.mainThreadExec();
+        ExecutorService dbExec = executorState.dbExec();
+
+        MariaDatabase mariaDatabase;
+        try {
+            mariaDatabase = new MariaDatabase(databaseSettings, getLogger());
+            this.database = mariaDatabase;
+            mariaDatabase.migrate();
+        } catch (SQLException | RuntimeException ex) {
+            disable("Could not reach or migrate the database; disabling. Check database.yml.", ex);
+            return;
+        }
+
+        // Redis is optional at runtime: an unreachable Redis is reported by the connection itself.
+        RedisConnection redisConnection = new RedisConnection(network, executorState.redisExec(), getLogger());
+        this.redis = redisConnection;
+        RedisPresence redisPresence = new RedisPresence(redisConnection, RedisPresence.DEFAULT_TTL_SECONDS);
+        this.presence = redisPresence;
+        RedisEventBus bus = new RedisEventBus(redisConnection, network.serverId(), getLogger());
+
+        Clock clock = Clock.systemUTC();
+        TicketTypes types = new TicketTypes(new DescriptionRules(this.settings));
+        TicketRepository repository = new TicketRepository(mariaDatabase);
+        ProfileStore profiles = new ProfileStore(mariaDatabase);
+        NameResolver names = new ProfileNameResolver(profiles, dbExec);
+        TicketService service = new TicketService(new TicketTransitions(mariaDatabase, clock), repository, names,
+                redisPresence, bus, this.settings, network.serverId(), clock, dbExec, getLogger());
+        TicketDetails details = new TicketDetails(repository, types, dbExec);
+        TicketReplies replies = new TicketReplies(messages.container(), this.settings, this.menu);
+        StaffEffects effects = new StaffEffects(this.settings, messages.container());
+        Handling handling = new Handling(effects, redisPresence, names, messages.container(), this.settings, dbExec,
+                mainThread, getLogger());
+
+        EventDelivery delivery = new EventDelivery(new BukkitLocalPlayers(getServer()), messages.container(), names,
+                this.settings, category -> this.menu.get().categoryLabel(category),
+                getServer().getPluginManager()::callEvent, network.serverId(), mainThread);
+        bus.subscribe(delivery::deliver);
+        bus.start();
+
+        HelpMenuBuilder menuBuilder = new HelpMenuBuilder(types);
+        menuBuilder.problems(this.menu.get()).forEach(getLogger()::warning);
+        DialogRenderer renderer = new DialogRenderer(messages.container());
+        HelpMenuDialogs menus = new HelpMenuDialogs(renderer, menuBuilder, new TicketFormBuilder(messages.container()),
+                types, service, names, replies, this.menu, this.settings, mainThread);
+        QueueDialogs queues = new QueueDialogs(renderer, new QueuePageBuilder(messages.container()),
+                new RejectBuilder(messages.container()), service, details, names, replies, handling,
+                messages.container(), this.menu, this.settings, mainThread);
+
+        getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, redisPresence,
+                service::waitingCount, service::current, effects, messages.container(), this.settings,
+                network.serverId(), clock, dbExec, mainThread), this);
+        getServer().getScheduler().runTaskTimer(this,
+                new PresenceHeartbeat(redisPresence, () -> localPresence(network.serverId()), dbExec),
+                HEARTBEAT_TICKS, HEARTBEAT_TICKS);
+
+        Reloader reloader = new Reloader(files, messages, this.settings, this.menu, bundled, getLogger());
+        TicketCommand.Dependencies commandDependencies = new TicketCommand.Dependencies(service, details, replies,
+                menus, queues, handling, names,
+                () -> CompletableFuture.supplyAsync(() -> {
+                    boolean loaded = reloader.reload();
+                    if (loaded) {
+                        menuBuilder.problems(this.menu.get()).forEach(getLogger()::warning);
+                    }
+                    return loaded;
+                }, dbExec),
+                getPluginMeta().getVersion(), String.join(", ", getPluginMeta().getAuthors()), mainThread);
+        getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar().register(
+                TicketCommand.create(commandDependencies), TicketCommand.DESCRIPTION, List.of(TicketCommand.ALIAS)));
+
+        // Last: feature modules depend on the plugin being fully up.
+        startModules();
     }
 
     @Override
     public void onDisable() {
+        if (this.modules != null) {
+            // First: modules may still use everything below.
+            this.modules.stop();
+        }
+        getServer().getScheduler().cancelTasks(this);
+        RedisPresence currentPresence = this.presence;
+        if (currentPresence != null) {
+            // So nobody on this server reads as online after it stops.
+            getServer().getOnlinePlayers().forEach(player -> currentPresence.remove(player.getUniqueId()));
+        }
+        if (this.redis != null) {
+            this.redis.close();
+        }
+        ExecutorState state = this.executors;
+        if (state != null) {
+            shutDown(state.dbExec(), "database");
+            shutDown(state.redisExec(), "Redis");
+        }
+        if (this.database != null) {
+            this.database.close();
+        }
+    }
+
+    /** The presence entry of every player on this server. Main thread only. */
+    private @NotNull Map<UUID, PresenceEntry> localPresence(@NotNull String serverId) {
+        Map<UUID, PresenceEntry> entries = new HashMap<>();
+        for (Player player : getServer().getOnlinePlayers()) {
+            entries.put(player.getUniqueId(), new PresenceEntry(serverId, player.hasPermission(Permissions.STAFF),
+                    Optional.empty(), true));
+        }
+        return entries;
+    }
+
+    private @NotNull ExecutorState createExecutors() {
+        ClassLoader pluginClassLoader = getClass().getClassLoader();
+        ThreadFactory threadFactory = runnable -> {
+            Thread thread = new Thread(runnable, "Tickers");
+            thread.setDaemon(true);
+            thread.setContextClassLoader(pluginClassLoader);
+            return thread;
+        };
+        return new ExecutorState(getServer().getScheduler().getMainThreadExecutor(this),
+                Executors.newFixedThreadPool(DB_THREADS, threadFactory),
+                Executors.newSingleThreadExecutor(threadFactory));
+    }
+
+    private void startModules() {
+        try {
+            Path moduleDir = getDataFolder().toPath().resolve("modules");
+            Files.createDirectories(moduleDir);
+            this.modules = new ModuleLifecycleManager<>(this, new ModuleLoader(moduleDir));
+            this.modules.start();
+        } catch (IOException | LinkageError ex) {
+            // One bad module jar must not stop the plugin enabling.
+            getLogger().log(Level.SEVERE, "Could not load feature modules.", ex);
+        }
+    }
+
+    private void shutDown(@NotNull ExecutorService pool, @NotNull String name) {
+        pool.shutdownNow();
+        try {
+            if (!pool.awaitTermination(SHUTDOWN_SECONDS, TimeUnit.SECONDS)) {
+                getLogger().severe("The " + name + " pool did not shut down in time.");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            getLogger().log(Level.SEVERE, "Interrupted while shutting the " + name + " pool down.", ex);
+        }
+    }
+
+    private void disable(@NotNull String message, @NotNull Throwable cause) {
+        getLogger().log(Level.SEVERE, message, cause);
+        getServer().getPluginManager().disablePlugin(this);
     }
 }

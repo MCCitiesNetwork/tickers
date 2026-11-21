@@ -23,6 +23,7 @@ public final class MessageKeys {
     public static final String HELP_ALREADY_OPEN = "help.already-open";
     public static final String REPORT_ALREADY_OPEN = "report.already-open";
     public static final String REPORT_SELF = "report.self";
+    public static final String REPORT_PLAYER_REQUIRED = "report.player-required";
     public static final String REPORT_REPORTED_LINE = "report.reported-line";
     public static final String ALERT_OPENED = "alert.opened";
     public static final String ALERT_CLAIMED_STAFF = "alert.claimed-staff";

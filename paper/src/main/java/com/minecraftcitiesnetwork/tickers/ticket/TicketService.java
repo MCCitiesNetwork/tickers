@@ -248,6 +248,12 @@ public final class TicketService {
         return async("read a ticket", () -> this.repository.byId(ticketId));
     }
 
+    /** The player's ticket that is waiting to be claimed, if they have one. */
+    public @NotNull CompletableFuture<Optional<Ticket>> waitingTicketOf(@NotNull UUID owner) {
+        return async("read a player's waiting ticket", () -> this.repository.openTicketsOf(owner).stream()
+                .filter(ticket -> ticket.stage() == TicketStage.WAITING).findFirst());
+    }
+
     public @NotNull CompletableFuture<FinishResult> drop(@NotNull UUID lead, @NotNull String leadName) {
         return async("drop a ticket", () -> {
             FinishResult result = this.transitions.drop(lead);

@@ -18,7 +18,7 @@ public final class ReportType implements TicketType<ReportDetails> {
 
     public static final String ID = "report";
     public static final String REPORTED_FIELD = "reported";
-    static final String DESCRIPTION_FIELD = "description";
+    public static final String DESCRIPTION_FIELD = "description";
 
     private final DescriptionRules rules;
 

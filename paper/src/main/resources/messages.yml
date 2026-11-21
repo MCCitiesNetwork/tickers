@@ -49,6 +49,7 @@ help:
 report:
   already-open: '<prefix> <red>You already have an open report about that player.'
   self: '<prefix> <red>You cannot report yourself.'
+  player-required: '<prefix> <red>Enter the name of the player to report.'
   # <reported>
   reported-line: '<gray>Reported: <gold><reported>'
 

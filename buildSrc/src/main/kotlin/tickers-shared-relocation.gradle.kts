@@ -17,6 +17,7 @@ tasks.named<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("shadowJ
         "org.mariadb.jdbc",
         "redis.clients",
         "org.apache.commons.pool2",
+        "org.json",
     ).forEach {
         relocate(it, "$prefix.$it")
     }

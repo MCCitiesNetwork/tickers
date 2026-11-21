@@ -13,7 +13,7 @@ import org.jetbrains.annotations.NotNull;
 public final class HelpType implements TicketType<HelpDetails> {
 
     public static final String ID = "help";
-    static final String DESCRIPTION_FIELD = "description";
+    public static final String DESCRIPTION_FIELD = "description";
 
     private final DescriptionRules rules;
 

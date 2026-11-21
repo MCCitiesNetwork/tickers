@@ -161,6 +161,18 @@ class TicketServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void aPlayersWaitingTicketIsFoundUntilItIsClaimed() {
+        UUID owner = UUID.randomUUID();
+        Assertions.assertTrue(this.service.waitingTicketOf(owner).join().isEmpty());
+        long id = ((OpenResult.Opened) open(owner)).ticket().id();
+
+        Assertions.assertEquals(Optional.of(id), this.service.waitingTicketOf(owner).join().map(ticket -> ticket.id()));
+
+        this.service.claim(id, UUID.randomUUID(), "Mod").join();
+        Assertions.assertTrue(this.service.waitingTicketOf(owner).join().isEmpty());
+    }
+
+    @Test
     void statusFollowsTheTicketThroughItsStages() {
         UUID owner = UUID.randomUUID();
         UUID staff = UUID.randomUUID();
