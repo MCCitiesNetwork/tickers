@@ -79,7 +79,8 @@ public final class TicketService {
             OpenResult result = this.transitions.open(type, details, owner, category, description, this.serverId,
                     cooldown);
             if (result instanceof OpenResult.Opened opened) {
-                publish(TicketEventType.OPENED, opened.ticket(), Optional.of(owner), Optional.of(ownerName), Map.of());
+                publish(TicketEventType.OPENED, opened.ticket(), Optional.of(owner), Optional.of(ownerName),
+                        type.eventData(details));
             }
             return result;
         });

@@ -1,0 +1,121 @@
+package com.minecraftcitiesnetwork.tickers.player;
+
+import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.api.Ticket;
+import com.minecraftcitiesnetwork.tickers.command.Permissions;
+import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
+import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
+import com.minecraftcitiesnetwork.tickers.network.Presence;
+import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
+import com.minecraftcitiesnetwork.tickers.storage.Profile;
+import java.time.Clock;
+import java.time.temporal.ChronoUnit;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import net.kyori.adventure.text.Component;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * Keeps the network's picture of a player current as they come and go: their profile, their
+ * presence, the effects they should have, and the waiting-tickets notice for staff.
+ */
+public final class ProfileListener implements Listener {
+
+    private final Consumer<Profile> recordProfile;
+    private final Presence presence;
+    private final Supplier<CompletableFuture<Integer>> waitingCount;
+    private final Function<UUID, CompletableFuture<Optional<Ticket>>> leading;
+    private final StaffEffects effects;
+    private final MessageContainer messages;
+    private final AtomicReference<TicketSettings> settings;
+    private final String serverId;
+    private final Clock clock;
+    private final Executor ioExecutor;
+    private final Executor mainThread;
+
+    /**
+     * @param recordProfile blocking: stores the profile
+     * @param waitingCount  how many tickets are waiting
+     * @param leading       the ticket a staff member is leading right now
+     */
+    public ProfileListener(@NotNull Consumer<Profile> recordProfile, @NotNull Presence presence,
+                           @NotNull Supplier<CompletableFuture<Integer>> waitingCount,
+                           @NotNull Function<UUID, CompletableFuture<Optional<Ticket>>> leading,
+                           @NotNull StaffEffects effects, @NotNull MessageContainer messages,
+                           @NotNull AtomicReference<TicketSettings> settings, @NotNull String serverId,
+                           @NotNull Clock clock, @NotNull Executor ioExecutor, @NotNull Executor mainThread) {
+        this.recordProfile = recordProfile;
+        this.presence = presence;
+        this.waitingCount = waitingCount;
+        this.leading = leading;
+        this.effects = effects;
+        this.messages = messages;
+        this.settings = settings;
+        this.serverId = serverId;
+        this.clock = clock;
+        this.ioExecutor = ioExecutor;
+        this.mainThread = mainThread;
+    }
+
+    @EventHandler
+    public void onJoin(@NotNull PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        joined(player.getUniqueId(), player.getName(), player.hasPermission(Permissions.STAFF),
+                new BukkitPlayerState(player));
+    }
+
+    @EventHandler
+    public void onQuit(@NotNull PlayerQuitEvent event) {
+        left(event.getPlayer().getUniqueId());
+    }
+
+    // Plain values in, so a test needs no event and no Player.
+    void joined(@NotNull UUID player, @NotNull String name, boolean staff, @NotNull PlayerState state) {
+        Profile profile = new Profile(player, name, this.serverId,
+                this.clock.instant().truncatedTo(ChronoUnit.SECONDS), staff, Optional.empty());
+        PresenceEntry entry = new PresenceEntry(this.serverId, staff, Optional.empty(), true);
+        this.ioExecutor.execute(() -> {
+            this.recordProfile.accept(profile);
+            this.presence.touch(player, entry);
+        });
+        if (!staff) {
+            return;
+        }
+        // A staff member who changed server, or whose server restarted, mid-ticket.
+        this.leading.apply(player).thenAcceptAsync(ticket -> {
+            if (ticket.isPresent()) {
+                this.effects.startHandling(player, state);
+            }
+        }, this.mainThread);
+        if (this.settings.get().joinNotice()) {
+            this.waitingCount.get().thenAcceptAsync(count -> state.send(joinNotice(count)), this.mainThread);
+        }
+    }
+
+    void left(@NotNull UUID player) {
+        this.effects.forget(player);
+        this.ioExecutor.execute(() -> this.presence.remove(player));
+    }
+
+    private @NotNull Component joinNotice(int count) {
+        if (count == 0) {
+            return this.messages.messageFor(MessageKeys.ALERT_JOIN_NOTICE_NONE);
+        }
+        if (count == 1) {
+            return this.messages.messageFor(MessageKeys.ALERT_JOIN_NOTICE_ONE);
+        }
+        return this.messages.messageFor(MessageKeys.ALERT_JOIN_NOTICE_MANY,
+                MessageContainer.value("count", String.valueOf(count)));
+    }
+}

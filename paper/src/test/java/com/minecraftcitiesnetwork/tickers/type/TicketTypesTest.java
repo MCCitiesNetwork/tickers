@@ -81,6 +81,15 @@ class TicketTypesTest {
     }
 
     @Test
+    void aReportsEventDataNamesTheReportedPlayerAndAHelpTicketsIsEmpty() {
+        UUID reported = UUID.randomUUID();
+
+        Assertions.assertEquals(Map.of("reported", reported.toString()),
+                this.types.report().eventData(new ReportDetails(reported)));
+        Assertions.assertEquals(Map.of(), this.types.help().eventData(new HelpDetails()));
+    }
+
+    @Test
     void typesAreFoundByIdAndAnUnknownIdIsEmpty() {
         Assertions.assertEquals(Optional.of(this.types.help()), this.types.byId("help"));
         Assertions.assertEquals(Optional.of(this.types.report()), this.types.byId("report"));

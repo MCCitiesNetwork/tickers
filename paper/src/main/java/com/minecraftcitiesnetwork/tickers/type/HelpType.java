@@ -4,6 +4,7 @@ import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.storage.SqlSessionWrapper;
 import com.minecraftcitiesnetwork.tickers.ticket.DescriptionRules;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
@@ -59,5 +60,10 @@ public final class HelpType implements TicketType<HelpDetails> {
     @Override
     public @NotNull Optional<HelpDetails> loadDetails(@NotNull SqlSessionWrapper session, long ticketId) {
         return Optional.of(new HelpDetails());
+    }
+
+    @Override
+    public @NotNull Map<String, String> eventData(@NotNull HelpDetails details) {
+        return Map.of();
     }
 }

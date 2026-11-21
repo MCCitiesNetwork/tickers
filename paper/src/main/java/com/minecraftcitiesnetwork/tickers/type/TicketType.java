@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.type;
 
 import com.minecraftcitiesnetwork.tickers.storage.SqlSessionWrapper;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
@@ -38,4 +39,10 @@ public sealed interface TicketType<D> permits HelpType, ReportType {
     void insertDetails(@NotNull SqlSessionWrapper session, long ticketId, @NotNull D details);
 
     @NotNull Optional<D> loadDetails(@NotNull SqlSessionWrapper session, long ticketId);
+
+    /**
+     * What every server needs to know about the details to show the ticket's "opened" alert,
+     * carried with the event so no server has to query for it.
+     */
+    @NotNull Map<String, String> eventData(@NotNull D details);
 }

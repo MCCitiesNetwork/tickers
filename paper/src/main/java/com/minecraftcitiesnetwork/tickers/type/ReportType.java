@@ -4,6 +4,7 @@ import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.storage.SqlSessionWrapper;
 import com.minecraftcitiesnetwork.tickers.ticket.DescriptionRules;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
@@ -72,5 +73,10 @@ public final class ReportType implements TicketType<ReportDetails> {
     @Override
     public @NotNull Optional<ReportDetails> loadDetails(@NotNull SqlSessionWrapper session, long ticketId) {
         return session.ticketReportMapper().selectReported(ticketId).map(ReportDetails::new);
+    }
+
+    @Override
+    public @NotNull Map<String, String> eventData(@NotNull ReportDetails details) {
+        return Map.of(REPORTED_FIELD, details.reported().toString());
     }
 }
