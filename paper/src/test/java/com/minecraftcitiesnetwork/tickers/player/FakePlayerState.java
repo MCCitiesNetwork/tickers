@@ -12,6 +12,13 @@ public final class FakePlayerState implements PlayerState {
     private boolean invulnerable;
     private boolean allowFlight;
     private boolean flying;
+    /** False once this visit has ended: the player left, whether or not they have come back since. */
+    public boolean connected = true;
+
+    @Override
+    public boolean isConnected() {
+        return this.connected;
+    }
 
     @Override
     public boolean isInvulnerable() {

@@ -28,9 +28,14 @@ public final class StaffEffects {
         this.messages = messages;
     }
 
-    /** Called when a staff member starts handling a ticket, and again when they join while handling one. */
+    /**
+     * Called when a staff member starts handling a ticket, and again when they join while handling
+     * one. Nothing is done to, or remembered about, a player who has left: effects are remembered so
+     * that only what was switched on is undone, and a dead player object can have nothing undone.
+     */
     public void startHandling(@NotNull UUID staff, @NotNull PlayerState player) {
-        if (!this.settings.get().invulnerability() || player.isInvulnerable()) {
+        // Often called after a lookup, by which time the player may have left.
+        if (!player.isConnected() || !this.settings.get().invulnerability() || player.isInvulnerable()) {
             return;
         }
         player.setInvulnerable(true);
@@ -40,6 +45,10 @@ public final class StaffEffects {
 
     /** Called when a staff member stops handling a ticket, for any reason. */
     public void stopHandling(@NotNull UUID staff, @NotNull PlayerState player) {
+        if (!player.isConnected()) {
+            forget(staff);
+            return;
+        }
         if (this.madeInvulnerable.remove(staff)) {
             player.setInvulnerable(false);
             player.send(this.messages.messageFor(MessageKeys.EFFECTS_INVULNERABLE_OFF));
@@ -52,6 +61,9 @@ public final class StaffEffects {
 
     /** Turns flight on, or off again if this granted it. Flight from elsewhere is never turned off. */
     public void toggleFlight(@NotNull UUID staff, @NotNull PlayerState player) {
+        if (!player.isConnected()) {
+            return;
+        }
         if (this.grantedFlight.remove(staff)) {
             player.setFlying(false);
             player.setAllowFlight(false);

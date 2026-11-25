@@ -93,4 +93,40 @@ class StaffEffectsTest {
         // Their state was dropped when they left, so nothing is known to have been set by the system.
         Assertions.assertTrue(this.player.isInvulnerable());
     }
+
+    @Test
+    void aPlayerWhoHasLeftIsGivenNothingAndNothingIsRememberedAboutThem() {
+        FakePlayerState gone = new FakePlayerState();
+        gone.connected = false;
+        UUID staff = UUID.randomUUID();
+
+        this.effects.startHandling(staff, gone);
+        this.effects.toggleFlight(staff, gone);
+
+        Assertions.assertFalse(gone.isInvulnerable());
+        Assertions.assertFalse(gone.allowFlight());
+        Assertions.assertTrue(gone.received.isEmpty());
+        // Had it been remembered, their next visit would have invulnerability taken away that was never given.
+        FakePlayerState nextVisit = new FakePlayerState();
+        this.effects.stopHandling(staff, nextVisit);
+        Assertions.assertTrue(nextVisit.received.isEmpty());
+    }
+
+    @Test
+    void stoppingForAPlayerWhoHasLeftOnlyForgetsThem() {
+        FakePlayerState visit = new FakePlayerState();
+        UUID staff = UUID.randomUUID();
+        this.effects.startHandling(staff, visit);
+        visit.received.clear();
+        visit.connected = false;
+
+        this.effects.stopHandling(staff, visit);
+
+        // A dead player object is not touched, and nothing is left to undo on a later visit.
+        Assertions.assertTrue(visit.isInvulnerable());
+        Assertions.assertTrue(visit.received.isEmpty());
+        FakePlayerState nextVisit = new FakePlayerState();
+        this.effects.stopHandling(staff, nextVisit);
+        Assertions.assertTrue(nextVisit.received.isEmpty());
+    }
 }

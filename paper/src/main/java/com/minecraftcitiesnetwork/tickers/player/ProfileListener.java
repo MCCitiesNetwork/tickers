@@ -106,11 +106,16 @@ public final class ProfileListener implements Listener {
         // A staff member who changed server, or whose server restarted, mid-ticket.
         this.leading.apply(player).thenAcceptAsync(ticket -> {
             if (ticket.isPresent()) {
+                // Does nothing if they left while it was being looked up.
                 this.effects.startHandling(player, state);
             }
         }, this.mainThread);
         if (this.settings.get().joinNotice()) {
-            this.waitingCount.get().thenAcceptAsync(count -> state.send(joinNotice(count)), this.mainThread);
+            this.waitingCount.get().thenAcceptAsync(count -> {
+                if (state.isConnected()) {
+                    state.send(joinNotice(count));
+                }
+            }, this.mainThread);
         }
     }
 

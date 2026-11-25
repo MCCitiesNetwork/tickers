@@ -8,6 +8,12 @@ import org.jetbrains.annotations.NotNull;
 public record BukkitPlayerState(@NotNull Player player) implements PlayerState {
 
     @Override
+    public boolean isConnected() {
+        // Not isOnline(), which is true whenever any instance of this player is online.
+        return this.player.isConnected();
+    }
+
+    @Override
     public boolean isInvulnerable() {
         return this.player.isInvulnerable();
     }

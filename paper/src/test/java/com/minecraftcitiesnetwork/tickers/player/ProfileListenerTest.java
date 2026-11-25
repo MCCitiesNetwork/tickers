@@ -41,6 +41,7 @@ class ProfileListenerTest {
     private boolean onDuty = true;
     private Consumer<Profile> recordProfile = this.recorded::add;
     private Executor ioExecutor = Runnable::run;
+    private Executor mainThread = Runnable::run;
     private int waiting;
     private Optional<Ticket> leading = Optional.empty();
 
@@ -48,8 +49,51 @@ class ProfileListenerTest {
         return new ProfileListener(this.recordProfile, new PresenceWriter(this.presence, "lobby", Runnable::run,
                 Logger.getLogger("test")), () -> CompletableFuture.completedFuture(this.waiting),
                 staff -> CompletableFuture.completedFuture(this.leading), this.effects, this.messages, this.settings,
-                "lobby", Clock.fixed(NOW, ZoneOffset.UTC), this.ioExecutor, Runnable::run, staff -> this.onDuty,
+                "lobby", Clock.fixed(NOW, ZoneOffset.UTC), this.ioExecutor, this.mainThread, staff -> this.onDuty,
                 new AtomicReference<>(TestTiers.shipped()));
+    }
+
+    @Test
+    void aStaffMemberWhoLeavesBeforeTheirTicketIsLookedUpGetsNoEffects() {
+        this.leading = Optional.of(TestEvents.waitingTicket(UUID.randomUUID()));
+        List<Runnable> backOnMain = new ArrayList<>();
+        this.mainThread = backOnMain::add;
+        ProfileListener listener = listener();
+
+        listener.joined(this.player, "Steve", true, Optional.empty(), this.state);
+        this.state.connected = false;
+        listener.left(this.player);
+        backOnMain.forEach(Runnable::run);
+
+        Assertions.assertFalse(this.state.isInvulnerable());
+        Assertions.assertTrue(this.state.received.isEmpty());
+        // And nothing is remembered about them that a later visit would have to undo.
+        FakePlayerState later = new FakePlayerState();
+        this.effects.stopHandling(this.player, later);
+        Assertions.assertTrue(later.received.isEmpty());
+    }
+
+    @Test
+    void aStaffMemberWhoLeftAndCameBackGetsEffectsOnceOnTheirNewVisit() {
+        this.leading = Optional.of(TestEvents.waitingTicket(UUID.randomUUID()));
+        List<Runnable> backOnMain = new ArrayList<>();
+        this.mainThread = backOnMain::add;
+        ProfileListener listener = listener();
+        FakePlayerState rejoined = new FakePlayerState();
+
+        listener.joined(this.player, "Steve", true, Optional.empty(), this.state);
+        this.state.connected = false;
+        listener.left(this.player);
+        listener.joined(this.player, "Steve", true, Optional.empty(), rejoined);
+        backOnMain.forEach(Runnable::run);
+
+        // The first visit's player object is dead: nothing is done to it.
+        Assertions.assertFalse(this.state.isInvulnerable());
+        Assertions.assertTrue(this.state.received.isEmpty());
+        Assertions.assertTrue(rejoined.isInvulnerable());
+        // Told once that they are invulnerable, by the second visit's lookup only.
+        Assertions.assertEquals(1, rejoined.received.stream()
+                .filter(this.messages.messageFor(MessageKeys.EFFECTS_INVULNERABLE_ON)::equals).count());
     }
 
     @Test
