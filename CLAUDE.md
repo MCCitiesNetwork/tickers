@@ -73,6 +73,8 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 - **The actor's own server handles the actor.** A command starts or stops effects for the player
   who ran it. `EventDelivery` does it only for staff who did nothing themselves: the new lead of
   a transfer (`handlingStarted`) and anyone released (`handlingEnded`, from the `released` data).
+  Those go through `EventEffects`, which reads what the staff member is handling now before it
+  acts: events from different servers can arrive in another order than the changes were made.
 - **Every server runs the sweeper** (every 5 seconds), so anything it does must be a conditional
   change: a stage change through `TicketTransitions`, `claimNotice` for a reminder,
   `deleteIfExpired` for duty. Never "read, decide, then write unconditionally".

@@ -47,6 +47,7 @@ import com.minecraftcitiesnetwork.tickers.network.RedisPresence;
 import com.minecraftcitiesnetwork.tickers.player.ArrivalListener;
 import com.minecraftcitiesnetwork.tickers.player.BukkitMoveTarget;
 import com.minecraftcitiesnetwork.tickers.player.DutyDelivery;
+import com.minecraftcitiesnetwork.tickers.player.EventEffects;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
 import com.minecraftcitiesnetwork.tickers.player.Mover;
 import com.minecraftcitiesnetwork.tickers.player.PresenceWriter;
@@ -211,13 +212,16 @@ public final class TickersPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, dbExec,
                 task -> getServer().getScheduler().runTaskLater(this, task, 1L), getLogger()), this);
 
+        // What an event says is checked against the database before a staff member's effects change.
+        EventEffects eventEffects = new EventEffects(collab::handling, mainThread,
+                (staff, ticket) -> Optional.ofNullable(getServer().getPlayer(staff))
+                        .ifPresent(player -> handling.joined(player, ticket)),
+                released -> Optional.ofNullable(getServer().getPlayer(released)).ifPresent(handling::stopped),
+                getLogger());
         EventDelivery delivery = new EventDelivery(new BukkitLocalPlayers(getServer()), messages.container(), names,
                 this.settings, category -> this.menu.get().categoryLabel(category),
                 getServer().getPluginManager()::callEvent, network.serverId(), mainThread, clock,
-                released -> Optional.ofNullable(getServer().getPlayer(released)).ifPresent(handling::stopped),
-                dutyCache::isOnDuty,
-                (staff, ticket) -> Optional.ofNullable(getServer().getPlayer(staff))
-                        .ifPresent(player -> handling.joined(player, ticket)),
+                eventEffects::ended, dutyCache::isOnDuty, eventEffects::started,
                 tier -> this.tiers.get().tier(tier)
                         .map(known -> MiniMessage.miniMessage().deserialize(known.name()))
                         .orElseGet(() -> Component.text(tier)),
