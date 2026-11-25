@@ -25,6 +25,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -40,12 +42,15 @@ import org.jetbrains.annotations.NotNull;
 public final class TicketNotifier implements Listener {
 
     private static final String CONSOLE = "Console";
+    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(30);
 
     private final Directory directory;
     private final NotificationPort port;
     private final AtomicReference<NoticeTexts> texts;
     private final Clock clock;
     private final Logger logger;
+    /** New-ticket notifications on their way, from the event until they are stored, by key. */
+    private final Map<String, CompletableFuture<Void>> beingSent = new ConcurrentHashMap<>();
 
     public TicketNotifier(@NotNull Directory directory, @NotNull NotificationPort port,
                           @NotNull AtomicReference<NoticeTexts> texts, @NotNull Clock clock, @NotNull Logger logger) {
@@ -65,14 +70,34 @@ public final class TicketNotifier implements Listener {
     public void onOpened(@NotNull TicketOpenedEvent event) {
         Ticket ticket = event.ticket();
         Instant expiry = this.clock.instant().plusSeconds(this.texts.get().expirySeconds());
-        toStaff(event, NoticeKind.NEW, "opened", Optional.empty(), newTicketKey(ticket.id()), Optional.of(expiry),
-                Map.of());
+        String key = newTicketKey(ticket.id());
+        CompletableFuture<Void> sending = toStaff(event, NoticeKind.NEW, "opened", Optional.empty(), key,
+                Optional.of(expiry), Map.of())
+                // So a lookup that never answers cannot hold a clear back for ever.
+                .orTimeout(SEND_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+        this.beingSent.put(key, sending);
+        sending.whenComplete((sent, thrown) -> this.beingSent.remove(key, sending));
+    }
+
+    /**
+     * Removes a ticket's new-ticket notification, once it is there to remove. A ticket can be
+     * claimed while its notification is still being prepared or stored; cleared straight away, it
+     * would be stored afterwards and stay in every inbox until it expired.
+     */
+    private void clearNewTicket(long ticketId) {
+        String key = newTicketKey(ticketId);
+        CompletableFuture<Void> sending = this.beingSent.get(key);
+        if (sending == null) {
+            this.port.clear(key);
+        } else {
+            sending.whenComplete((sent, thrown) -> this.port.clear(key));
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onClaimed(@NotNull TicketClaimedEvent event) {
         // Nobody needs to act on the new-ticket notification any more.
-        this.port.clear(newTicketKey(event.ticket().id()));
+        clearNewTicket(event.ticket().id());
         toPeople(event, NoticeKind.CLAIMED, "claimed", Set.of(event.ticket().owner()), Map.of(), Map.of());
     }
 
@@ -84,19 +109,19 @@ public final class TicketNotifier implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onCancelled(@NotNull TicketCancelledEvent event) {
-        this.port.clear(newTicketKey(event.ticket().id()));
+        clearNewTicket(event.ticket().id());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onRejected(@NotNull TicketRejectedEvent event) {
-        this.port.clear(newTicketKey(event.ticket().id()));
+        clearNewTicket(event.ticket().id());
         toPeople(event, NoticeKind.ENDED, "rejected", Set.of(event.ticket().owner()),
                 Map.of("reason", event.reason()), Map.of());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onRemoved(@NotNull TicketRemovedEvent event) {
-        this.port.clear(newTicketKey(event.ticket().id()));
+        clearNewTicket(event.ticket().id());
         toPeople(event, NoticeKind.ENDED, "removed", Set.of(event.ticket().owner()), Map.of(), Map.of());
     }
 
@@ -139,23 +164,22 @@ public final class TicketNotifier implements Listener {
     }
 
     /** To the staff this server is responsible for: those on it, and those offline who were last on it. */
-    private void toStaff(@NotNull TicketEvent event, @NotNull NoticeKind kind, @NotNull String text,
-                         @NotNull Optional<String> tier, @NotNull String key, @NotNull Optional<Instant> expiry,
-                         @NotNull Map<String, String> extra) {
+    private @NotNull CompletableFuture<Void> toStaff(@NotNull TicketEvent event, @NotNull NoticeKind kind,
+                                                     @NotNull String text, @NotNull Optional<String> tier,
+                                                     @NotNull String key, @NotNull Optional<Instant> expiry,
+                                                     @NotNull Map<String, String> extra) {
         Ticket ticket = event.ticket();
         // Read now: events are fired on the main thread, and what follows is not.
         Set<UUID> onlineHere = this.directory.onlineStaffHere(tier);
-        this.directory.offlineStaffLastHere(tier).thenCompose(offline -> {
+        return this.directory.offlineStaffLastHere(tier).thenCompose(offline -> {
             Set<UUID> recipients = new HashSet<>(RecipientRouter.staffRecipients(this.directory.serverId(),
                     onlineHere, offline));
             // Nobody is notified of their own ticket, or of what they did themselves.
             recipients.remove(ticket.owner());
             event.actor().ifPresent(recipients::remove);
-            return values(event, extra, Map.of()).thenAccept(values -> {
-                if (!recipients.isEmpty()) {
-                    this.port.send(kind, key, expiry, new TicketNotice(text, values), recipients);
-                }
-            });
+            return values(event, extra, Map.of()).thenCompose(values -> recipients.isEmpty()
+                    ? CompletableFuture.<Void>completedFuture(null)
+                    : this.port.send(kind, key, expiry, new TicketNotice(text, values), recipients));
         }).exceptionally(thrown -> failed(text, thrown));
     }
 
