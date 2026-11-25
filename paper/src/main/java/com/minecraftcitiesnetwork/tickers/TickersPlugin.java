@@ -169,7 +169,8 @@ public final class TickersPlugin extends JavaPlugin {
         TicketTypes types = new TicketTypes(new DescriptionRules(this.settings));
         TicketRepository repository = new TicketRepository(mariaDatabase);
         ProfileStore profiles = new ProfileStore(mariaDatabase);
-        SwappableNameResolver names = new SwappableNameResolver(new ProfileNameResolver(profiles, dbExec));
+        SwappableNameResolver names = new SwappableNameResolver(new ProfileNameResolver(profiles, dbExec,
+                getLogger()));
         TicketTransitions transitions = new TicketTransitions(mariaDatabase, clock, this.settings, this.shop);
         TicketService service = new TicketService(transitions, repository, names, redisPresence, bus,
                 this.settings, network.serverId(), clock, dbExec, getLogger());
@@ -206,7 +207,8 @@ public final class TickersPlugin extends JavaPlugin {
                         .ifPresent(player -> handling.joined(player, ticket)),
                 tier -> this.tiers.get().tier(tier)
                         .map(known -> MiniMessage.miniMessage().deserialize(known.name()))
-                        .orElseGet(() -> Component.text(tier)));
+                        .orElseGet(() -> Component.text(tier)),
+                getLogger());
         bus.subscribe(delivery::deliver);
         BukkitLocalPlayers localPlayers = new BukkitLocalPlayers(getServer());
         bus.subscribeDuty(new DutyDelivery(localPlayers, messages.container(), staff -> {

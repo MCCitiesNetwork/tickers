@@ -49,7 +49,7 @@ class TicketServiceTest extends AbstractDatabaseTest {
         bus.subscribe(this.published::add);
         this.service = new TicketService(new TicketTransitions(database, this.clock, this.settings,
                 new AtomicReference<>(TestShops.shipped())), new TicketRepository(database),
-                new ProfileNameResolver(this.profiles, Runnable::run), this.presence, bus, this.settings, "lobby",
+                new ProfileNameResolver(this.profiles, Runnable::run, Logger.getLogger("test")), this.presence, bus, this.settings, "lobby",
                 this.clock, Runnable::run, Logger.getLogger("test"));
     }
 

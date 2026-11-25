@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketCancelledEvent;
@@ -37,14 +38,19 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Turns a ticket event into what this server's players see and hear, then fires the matching
@@ -68,6 +74,8 @@ public final class EventDelivery {
     private final Predicate<UUID> onDuty;
     private final BiConsumer<UUID, Ticket> handlingStarted;
     private final Function<String, Component> tierLabel;
+    private final Logger logger;
+    private final AtomicBoolean namesFailing = new AtomicBoolean();
 
     /**
      * @param categoryLabel how a category id is shown, in its own colour
@@ -85,7 +93,7 @@ public final class EventDelivery {
                          @NotNull String serverId, @NotNull Executor mainThread, @NotNull Clock clock,
                          @NotNull Consumer<UUID> handlingEnded, @NotNull Predicate<UUID> onDuty,
                          @NotNull BiConsumer<UUID, Ticket> handlingStarted,
-                         @NotNull Function<String, Component> tierLabel) {
+                         @NotNull Function<String, Component> tierLabel, @NotNull Logger logger) {
         this.players = players;
         this.messages = messages;
         this.names = names;
@@ -99,6 +107,7 @@ public final class EventDelivery {
         this.onDuty = onDuty;
         this.handlingStarted = handlingStarted;
         this.tierLabel = tierLabel;
+        this.logger = logger;
     }
 
     /** Looks up the names the event needs, then delivers on the main thread. Safe from any thread. */
@@ -110,7 +119,32 @@ public final class EventDelivery {
         for (String key : List.of(TicketEventMessage.FROM, TicketEventMessage.TO, TicketEventMessage.HELPER)) {
             toResolve.addAll(message.uuids(key));
         }
-        this.names.namesOf(toResolve).thenAcceptAsync(resolved -> deliverNow(message, resolved), this.mainThread);
+        namesFor(toResolve).thenAcceptAsync(resolved -> deliverNow(message, resolved), this.mainThread)
+                .exceptionally(thrown -> {
+                    this.logger.log(Level.SEVERE, "Could not deliver a " + message.type() + " ticket event.",
+                            LoggedTasks.cause(thrown));
+                    return null;
+                });
+    }
+
+    /** The names, or none of them when the lookup fails: an event is delivered either way. */
+    private @NotNull CompletableFuture<Map<UUID, Optional<String>>> namesFor(@NotNull Set<UUID> players) {
+        // Composed, so that a resolver that throws counts as a failed lookup too.
+        return CompletableFuture.completedFuture(players).thenCompose(this.names::namesOf)
+                .whenComplete((resolved, thrown) -> noteLookup(thrown))
+                .exceptionally(thrown -> Map.of());
+    }
+
+    /** One warning for a run of failed lookups, not one for each event. */
+    private void noteLookup(@Nullable Throwable thrown) {
+        if (thrown == null) {
+            if (this.namesFailing.getAndSet(false)) {
+                this.logger.info("Names can be looked up again. Ticket alerts show them as usual.");
+            }
+        } else if (!this.namesFailing.getAndSet(true)) {
+            this.logger.log(Level.WARNING, "Could not look up the names for a ticket event. Until it works"
+                    + " again, alerts show short ids in their place.", LoggedTasks.cause(thrown));
+        }
     }
 
     private void deliverNow(@NotNull TicketEventMessage message, @NotNull Map<UUID, Optional<String>> resolved) {

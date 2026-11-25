@@ -7,6 +7,7 @@ import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.name.Names;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
@@ -85,7 +86,8 @@ public final class Handling {
     public void goToOwner(@NotNull Player staff, @NotNull Ticket ticket) {
         UUID owner = ticket.owner();
         this.mover.moveTo(staff.getUniqueId(), owner, ticket.id())
-                .thenCombine(this.names.namesOf(List.of(owner)),
+                // The name is only for the reply: a failed lookup must not turn a move that worked into an error.
+                .thenCombine(this.names.namesOf(List.of(owner)).exceptionally(thrown -> Map.of()),
                         (result, resolved) -> this.replies.moved(result, Names.display(owner, resolved)))
                 .thenAcceptAsync(message -> send(staff, message), this.mainThread)
                 .exceptionally(thrown -> failed("take a staff member to a ticket's owner", thrown));

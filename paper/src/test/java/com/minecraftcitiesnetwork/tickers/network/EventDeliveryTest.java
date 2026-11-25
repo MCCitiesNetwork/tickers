@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
@@ -19,6 +20,7 @@ import com.minecraftcitiesnetwork.tickers.config.TestSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
+import com.minecraftcitiesnetwork.tickers.name.Names;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import java.time.Clock;
 import java.time.Instant;
@@ -35,6 +37,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.jetbrains.annotations.NotNull;
@@ -52,11 +57,84 @@ class EventDeliveryTest {
     private final List<UUID> handlingEnded = new ArrayList<>();
     private final Set<UUID> offDuty = new HashSet<>();
     private final List<UUID> handlingStarted = new ArrayList<>();
-    private final EventDelivery delivery = new EventDelivery(this.players, this.messages, new FixedNames(),
-            new AtomicReference<>(TestSettings.defaults()), category -> Component.text(category), this.fired::add,
-            "lobby", Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC), this.handlingEnded::add,
-            staff -> !this.offDuty.contains(staff), (staff, ticket) -> this.handlingStarted.add(staff),
-            tier -> Component.text(tier.toUpperCase(Locale.ROOT)));
+    private final RecordingLog log = new RecordingLog();
+    private final EventDelivery delivery = delivery(new FixedNames(), this.fired::add);
+
+    private @NotNull EventDelivery delivery(@NotNull NameResolver names, @NotNull Consumer<TicketEvent> firer) {
+        return new EventDelivery(this.players, this.messages, names,
+                new AtomicReference<>(TestSettings.defaults()), category -> Component.text(category), firer,
+                "lobby", Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC), this.handlingEnded::add,
+                staff -> !this.offDuty.contains(staff), (staff, ticket) -> this.handlingStarted.add(staff),
+                tier -> Component.text(tier.toUpperCase(Locale.ROOT)), this.log.logger());
+    }
+
+    /** An OPENED event with no actor name travelling with it, so the owner's name has to be looked up. */
+    private static @NotNull TicketEventMessage openedWithoutNames(@NotNull UUID owner) {
+        return new TicketEventMessage(TicketEventType.OPENED, "lobby", TestEvents.waitingTicket(owner),
+                Optional.empty(), Optional.empty(), 1, Map.of());
+    }
+
+    @Test
+    void aNameLookupThatFailsStillDeliversWithShortIdsAndWarns() {
+        UUID owner = UUID.randomUUID();
+        RecordingAudience staffAudience = this.players.staff(UUID.randomUUID());
+        IllegalStateException broken = new IllegalStateException("database down");
+
+        delivery(new BrokenNames(() -> CompletableFuture.failedFuture(broken)), this.fired::add)
+                .deliver(openedWithoutNames(owner));
+
+        String text = plain(staffAudience.received.getFirst());
+        Assertions.assertTrue(text.contains(Names.display(owner, Map.of())), text);
+        Assertions.assertInstanceOf(TicketOpenedEvent.class, this.fired.getFirst());
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+        Assertions.assertSame(broken, this.log.records().getFirst().getThrown());
+    }
+
+    @Test
+    void aNameLookupThatThrowsStillDeliversWithShortIdsAndWarns() {
+        UUID owner = UUID.randomUUID();
+        RecordingAudience staffAudience = this.players.staff(UUID.randomUUID());
+        IllegalStateException broken = new IllegalStateException("resolver broken");
+
+        delivery(new BrokenNames(() -> {
+            throw broken;
+        }), this.fired::add).deliver(openedWithoutNames(owner));
+
+        String text = plain(staffAudience.received.getFirst());
+        Assertions.assertTrue(text.contains(Names.display(owner, Map.of())), text);
+        Assertions.assertInstanceOf(TicketOpenedEvent.class, this.fired.getFirst());
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+        Assertions.assertSame(broken, this.log.records().getFirst().getThrown());
+    }
+
+    @Test
+    void aRunOfFailedLookupsWarnsOnceAndSaysWhenNamesWorkAgain() {
+        BrokenNames names = new BrokenNames(
+                () -> CompletableFuture.failedFuture(new IllegalStateException("database down")));
+        EventDelivery flaky = delivery(names, this.fired::add);
+
+        flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+
+        names.broken = false;
+        flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        Assertions.assertEquals(List.of(Level.WARNING, Level.INFO), this.log.levels());
+        Assertions.assertEquals(4, this.fired.size());
+    }
+
+    @Test
+    void anEventThatCannotBeDeliveredIsLoggedNotLost() {
+        IllegalStateException broken = new IllegalStateException("listener broken");
+
+        delivery(new FixedNames(), event -> {
+            throw broken;
+        }).deliver(TestEvents.opened("lobby", UUID.randomUUID()));
+
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+        Assertions.assertSame(broken, this.log.records().getFirst().getThrown());
+    }
 
     @Test
     void anOpenedTicketAlertsLocalStaffWithASoundButNotOtherPlayersOrItsOwner() {
@@ -452,6 +530,27 @@ class EventDeliveryTest {
                 names.put(uuid, Optional.ofNullable(EventDeliveryTest.this.knownNames.get(uuid)));
             }
             return CompletableFuture.completedFuture(names);
+        }
+    }
+
+    /** Fails every name lookup the way it is told to, until it is mended. */
+    private final class BrokenNames implements NameResolver {
+
+        private final Supplier<CompletableFuture<Map<UUID, Optional<String>>>> failure;
+        private boolean broken = true;
+
+        private BrokenNames(@NotNull Supplier<CompletableFuture<Map<UUID, Optional<String>>>> failure) {
+            this.failure = failure;
+        }
+
+        @Override
+        public @NotNull CompletableFuture<Optional<UUID>> uuidOf(@NotNull String name) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+
+        @Override
+        public @NotNull CompletableFuture<Map<UUID, Optional<String>>> namesOf(@NotNull Collection<UUID> uuids) {
+            return this.broken ? this.failure.get() : new FixedNames().namesOf(uuids);
         }
     }
 }
