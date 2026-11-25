@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.duty;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.util.DurationParserUtil;
 import com.minecraftcitiesnetwork.tickers.LoggedTasks;
+import com.minecraftcitiesnetwork.tickers.OneAtATime;
 import com.minecraftcitiesnetwork.tickers.network.DutyMessage;
 import com.minecraftcitiesnetwork.tickers.network.EventBus;
 import com.minecraftcitiesnetwork.tickers.storage.DutyStore;
@@ -35,6 +36,7 @@ public final class DutyService {
     private final String serverId;
     private final Clock clock;
     private final LoggedTasks tasks;
+    private final OneAtATime loads = new OneAtATime();
 
     public DutyService(@NotNull DutyStore store, @NotNull TicketRepository repository, @NotNull DutyCache cache,
                        @NotNull EventBus bus, @NotNull String serverId, @NotNull Clock clock,
@@ -48,12 +50,15 @@ public final class DutyService {
         this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
-    /** Fills the cache from the database. Call once when the server starts. */
-    public @NotNull CompletableFuture<Void> load() {
-        return async("load who is off duty", () -> {
-            this.cache.load(this.store.all());
-            return null;
-        });
+    /**
+     * Fills the cache from the database, unless the last such load is still running. Called when
+     * the server starts, and again from time to time: a duty message is missed while Redis is down,
+     * and two servers' messages about one staff member can arrive in the other order than their
+     * changes were made.
+     */
+    public void reloadOn(@NotNull Executor dbExecutor) {
+        this.loads.runOn(dbExecutor,
+                () -> this.tasks.guard("load who is off duty", () -> this.cache.load(this.store::all)));
     }
 
     /**

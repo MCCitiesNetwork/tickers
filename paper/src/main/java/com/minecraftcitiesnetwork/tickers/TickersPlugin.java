@@ -107,6 +107,11 @@ public final class TickersPlugin extends JavaPlugin {
 
     private static final int DB_THREADS = 4;
     /**
+     * How often who is off duty is read from the database again: every minute. Duty messages keep
+     * every server current between reads, but one is missed while Redis is down.
+     */
+    private static final long DUTY_RELOAD_TICKS = 1200;
+    /**
      * How often everyone on this server is written as present again: every 5 seconds. It is what
      * puts right a presence write that was lost or arrived late, so it must stay well inside the
      * shortest sensible {@code away-debounce-seconds}, or one lost write puts a ticket on hold.
@@ -190,7 +195,9 @@ public final class TickersPlugin extends JavaPlugin {
         MentorService mentors = new MentorService(new MentorStore(mariaDatabase), clock, dbExec, getLogger());
         // First, so the cache is current before anything else hears of a duty change.
         bus.subscribeDuty(dutyCache::apply);
-        duty.load();
+        duty.reloadOn(dbExec);
+        getServer().getScheduler().runTaskTimer(this, () -> duty.reloadOn(dbExec), DUTY_RELOAD_TICKS,
+                DUTY_RELOAD_TICKS);
         TicketDetails details = new TicketDetails(repository, types, dbExec, getLogger());
         TicketReplies replies = new TicketReplies(messages.container(), this.settings, this.menu);
         StaffEffects effects = new StaffEffects(this.settings, messages.container());
