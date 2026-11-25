@@ -10,7 +10,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -24,39 +23,28 @@ public final class TranscriptService implements TranscriptWriter {
 
     private final TranscriptStore store;
     private final AtomicReference<TicketSettings> settings;
-    private final Executor dbExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
 
     public TranscriptService(@NotNull TranscriptStore store, @NotNull AtomicReference<TicketSettings> settings,
                              @NotNull Executor dbExecutor, @NotNull Logger logger) {
         this.store = store;
         this.settings = settings;
-        this.dbExecutor = dbExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
     @Override
     public void write(long ticketId, @NotNull UUID sender, @NotNull String plainText, @NotNull Instant sentTime) {
-        CompletableFuture.runAsync(() -> this.store.add(ticketId, sender, plainText, sentTime), this.dbExecutor)
-                .exceptionally(thrown -> {
-                    this.logger.log(Level.SEVERE, "Could not save a ticket chat message for ticket " + ticketId + ".",
-                            LoggedTasks.cause(thrown));
-                    return null;
-                });
+        this.tasks.run("save a ticket chat message", () -> this.store.add(ticketId, sender, plainText, sentTime));
     }
 
     /** One page of a ticket's chat. A page past the end gives the last page. */
     public @NotNull CompletableFuture<TranscriptPage> page(long ticketId, int page) {
-        return CompletableFuture.supplyAsync(() -> {
+        return this.tasks.supply("read a ticket's transcript", () -> {
             int total = this.store.count(ticketId);
             int pages = Math.max(1, (total + PAGE_SIZE - 1) / PAGE_SIZE);
             int shown = Math.clamp(page, 1, pages);
             return new TranscriptPage(ticketId, this.store.page(ticketId, (shown - 1) * PAGE_SIZE, PAGE_SIZE), shown,
                     pages);
-        }, this.dbExecutor).whenComplete((result, thrown) -> {
-            if (thrown != null) {
-                this.logger.log(Level.SEVERE, "Could not read a ticket's transcript.", LoggedTasks.cause(thrown));
-            }
         });
     }
 

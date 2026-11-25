@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.command.TicketReplies;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
@@ -11,7 +12,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
@@ -120,7 +120,7 @@ public final class Handling {
     }
 
     private Void failed(@NotNull String what, @NotNull Throwable thrown) {
-        this.logger.log(Level.SEVERE, "Could not " + what + ".", thrown);
+        LoggedTasks.logUnlessLogged(this.logger, what, thrown);
         return null;
     }
 }

@@ -1,6 +1,9 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
+import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
+import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import com.minecraftcitiesnetwork.tickers.player.Place;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -60,5 +63,15 @@ class RedisArrivalsTest extends AbstractRedisTest {
         Thread.sleep(1500);
 
         Assertions.assertEquals(Optional.empty(), arrivals.take(mover));
+    }
+
+    @Test
+    void withRedisUnreachableNobodyHasAnArrivalAndNothingIsThrown() {
+        // Nothing listens on port 1, so every command fails at once.
+        NetworkSettings nowhere = new NetworkSettings("lobby", "redis://localhost:1", "", "",
+                Map.of("lobby", new ServerAddress("localhost", 25565)));
+        try (RedisConnection unreachable = new RedisConnection(nowhere, this.executor, Logger.getLogger("test"))) {
+            Assertions.assertEquals(Optional.empty(), new RedisArrivals(unreachable, 60).take(UUID.randomUUID()));
+        }
     }
 }

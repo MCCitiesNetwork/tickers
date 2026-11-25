@@ -26,7 +26,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -50,7 +49,7 @@ public final class TicketService {
     private final String serverId;
     private final Clock clock;
     private final Executor dbExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
 
     public TicketService(@NotNull TicketTransitions transitions, @NotNull TicketRepository repository,
                          @NotNull NameResolver names, @NotNull Presence presence, @NotNull EventBus bus,
@@ -65,7 +64,7 @@ public final class TicketService {
         this.serverId = serverId;
         this.clock = clock;
         this.dbExecutor = dbExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
     /** Opens a ticket whose request the type has already validated. */
@@ -217,7 +216,7 @@ public final class TicketService {
     /** Claims the waiting ticket of the player with this name. */
     public @NotNull CompletableFuture<SelectResult> select(@NotNull UUID staff, @NotNull String staffName,
                                                            @NotNull String ownerName) {
-        return this.names.uuidOf(ownerName).thenApplyAsync(resolved -> {
+        return this.tasks.watch("select a ticket", this.names.uuidOf(ownerName).thenApplyAsync(resolved -> {
             if (resolved.isEmpty()) {
                 return (SelectResult) new SelectResult.UnknownPlayer(ownerName);
             }
@@ -232,7 +231,7 @@ public final class TicketService {
                 return new SelectResult.Claimed(claimed.ticket());
             }
             return new SelectResult.Refused(owner, result);
-        }, this.dbExecutor).whenComplete((result, thrown) -> logFailure("select a ticket", thrown));
+        }, this.dbExecutor));
     }
 
     public @NotNull CompletableFuture<ClaimResult> claim(long ticketId, @NotNull UUID staff,
@@ -383,13 +382,6 @@ public final class TicketService {
     }
 
     private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return CompletableFuture.supplyAsync(work, this.dbExecutor)
-                .whenComplete((result, thrown) -> logFailure(what, thrown));
-    }
-
-    private void logFailure(@NotNull String what, Throwable thrown) {
-        if (thrown != null) {
-            this.logger.log(Level.SEVERE, "Could not " + what + ".", LoggedTasks.cause(thrown));
-        }
+        return this.tasks.supply(what, work);
     }
 }

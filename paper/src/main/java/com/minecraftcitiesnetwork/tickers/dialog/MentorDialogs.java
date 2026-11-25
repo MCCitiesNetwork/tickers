@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.dialog;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.collab.MentorService;
 import com.minecraftcitiesnetwork.tickers.command.TicketReplies;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
@@ -8,6 +9,7 @@ import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
@@ -25,10 +27,13 @@ public final class MentorDialogs {
     private final NameResolver names;
     private final TicketReplies replies;
     private final Executor mainThread;
+    private final Logger logger;
 
     public MentorDialogs(@NotNull DialogRenderer renderer, @NotNull MentorBuilder builder,
                          @NotNull MentorService mentors, @NotNull NameResolver names,
-                         @NotNull TicketReplies replies, @NotNull Executor mainThread) {
+                         @NotNull TicketReplies replies, @NotNull Executor mainThread,
+            @NotNull Logger logger) {
+        this.logger = logger;
         this.renderer = renderer;
         this.builder = builder;
         this.mentors = mentors;
@@ -46,7 +51,7 @@ public final class MentorDialogs {
                     if (manager.isOnline()) {
                         manager.showDialog(this.renderer.mentors(model, this::add, this::remove));
                     }
-                }, this.mainThread).exceptionally(thrown -> failed(manager));
+                }, this.mainThread).exceptionally(thrown -> failed(manager, thrown));
     }
 
     private void add(@NotNull Player manager, @NotNull String typedMentor, @NotNull String typedMentee) {
@@ -69,14 +74,14 @@ public final class MentorDialogs {
             return this.mentors.add(mentor.get(), mentee.get(), Optional.of(manager.getUniqueId()))
                     .thenApply(added -> this.replies.mentorAdded(added, mentorName, menteeName));
         })).thenAcceptAsync(reply -> replyAndReopen(manager, reply), this.mainThread)
-                .exceptionally(thrown -> failed(manager));
+                .exceptionally(thrown -> failed(manager, thrown));
     }
 
     private void remove(@NotNull Player manager, @NotNull MentorRow row) {
         this.mentors.remove(row.mentor(), row.mentee())
                 .thenApply(removed -> this.replies.mentorRemoved(removed, row.mentorName(), row.menteeName()))
                 .thenAcceptAsync(reply -> replyAndReopen(manager, reply), this.mainThread)
-                .exceptionally(thrown -> failed(manager));
+                .exceptionally(thrown -> failed(manager, thrown));
     }
 
     private void replyAndReopen(@NotNull Player manager, @NotNull Component reply) {
@@ -90,8 +95,9 @@ public final class MentorDialogs {
         return CompletableFuture.completedFuture(reply);
     }
 
-    /** The cause is already logged by the service; the player only learns that something failed. */
-    private Void failed(@NotNull Player player) {
+    /** A service has logged its own failure; anything else is logged here. The player only learns that something failed. */
+    private Void failed(@NotNull Player player, @NotNull Throwable thrown) {
+        LoggedTasks.logUnlessLogged(this.logger, "finish what a player asked for in a dialog", thrown);
         this.mainThread.execute(() -> {
             if (player.isOnline()) {
                 player.sendMessage(this.replies.message(MessageKeys.COMMON_ERROR));

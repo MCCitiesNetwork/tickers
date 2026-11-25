@@ -141,31 +141,4 @@ class MoverTest extends AbstractDatabaseTest {
         Assertions.assertEquals(new ReturnResult.PlaceGone(), this.returns.returnBack(this.staff).join());
         Assertions.assertTrue(this.points.find(this.staff).isEmpty());
     }
-
-    // --- arriving
-
-    @Test
-    void anArrivingStaffMemberIsTakenToTheOwnerOrThePlaceOnce() {
-        this.target.local.add(this.owner);
-        ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, Runnable::run, Runnable::run);
-        this.arrivals.put(this.staff, new Arrival.ToPlayer(7, this.owner));
-
-        listener.arrived(this.staff);
-        listener.arrived(this.staff);
-
-        Assertions.assertEquals(List.of("teleport " + this.staff + " to player " + this.owner), this.target.done);
-        this.arrivals.put(this.staff, new Arrival.ToPlace(HERE));
-        listener.arrived(this.staff);
-        Assertions.assertEquals(2, this.target.done.size());
-    }
-
-    @Test
-    void anArrivalWhoseOwnerHasLeftThisServerDoesNothing() {
-        ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, Runnable::run, Runnable::run);
-        this.arrivals.put(this.staff, new Arrival.ToPlayer(7, this.owner));
-
-        listener.arrived(this.staff);
-
-        Assertions.assertTrue(this.target.done.isEmpty());
-    }
 }

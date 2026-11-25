@@ -191,7 +191,7 @@ public final class TickersPlugin extends JavaPlugin {
         // First, so the cache is current before anything else hears of a duty change.
         bus.subscribeDuty(dutyCache::apply);
         duty.load();
-        TicketDetails details = new TicketDetails(repository, types, dbExec);
+        TicketDetails details = new TicketDetails(repository, types, dbExec, getLogger());
         TicketReplies replies = new TicketReplies(messages.container(), this.settings, this.menu);
         StaffEffects effects = new StaffEffects(this.settings, messages.container());
         BukkitMoveTarget moveTarget = new BukkitMoveTarget(getServer(), network.serverId());
@@ -203,7 +203,7 @@ public final class TickersPlugin extends JavaPlugin {
                 getLogger());
         // A tick later: a player who has only just joined cannot be teleported yet.
         getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, dbExec,
-                task -> getServer().getScheduler().runTaskLater(this, task, 1L)), this);
+                task -> getServer().getScheduler().runTaskLater(this, task, 1L), getLogger()), this);
 
         EventDelivery delivery = new EventDelivery(new BukkitLocalPlayers(getServer()), messages.container(), names,
                 this.settings, category -> this.menu.get().categoryLabel(category),
@@ -233,11 +233,12 @@ public final class TickersPlugin extends JavaPlugin {
                 types, service, names, replies, this.menu, this.settings, mainThread);
         QueueDialogs queues = new QueueDialogs(renderer, new QueuePageBuilder(messages.container()),
                 new RejectBuilder(messages.container()), service, details, names, replies, handling,
-                messages.container(), this.menu, this.settings, mainThread);
+                messages.container(), this.menu, this.settings, mainThread, getLogger());
 
         getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, presenceWriter,
                 service::waitingCount, collab::handling, effects, messages.container(), this.settings,
-                network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers), this);
+                network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers, getLogger()),
+                this);
         // The heartbeat: on the main thread, where the players are read.
         getServer().getScheduler().runTaskTimer(this,
                 () -> presenceWriter.refresh(localPresence(network.serverId(), dutyCache)),
@@ -264,7 +265,7 @@ public final class TickersPlugin extends JavaPlugin {
         this.api = ticketsApi;
         getServer().getServicesManager().register(TicketsApi.class, ticketsApi, this, ServicePriority.Normal);
         HistoryDialogs historyDialogs = new HistoryDialogs(renderer, statsService, details, names, statsReplies,
-                replies, transcripts, mainThread);
+                replies, transcripts, mainThread, getLogger());
 
         Reloader reloader = new Reloader(files, messages, this.settings, this.menu, this.shop, this.tiers,
                 bundled, getLogger());
@@ -287,9 +288,9 @@ public final class TickersPlugin extends JavaPlugin {
                 statsService, pointsService, statsReplies, shopDialogs, historyDialogs,
                 () -> this.shop.get().enabled(), duty, collab, mentors,
                 new CollabDialogs(renderer, new EscalateBuilder(messages.container()), collab, names, replies,
-                        handling, this.tiers, mainThread), transcripts,
+                        handling, this.tiers, mainThread, getLogger()), transcripts,
                 new MentorDialogs(renderer, new MentorBuilder(messages.container()), mentors, names, replies,
-                        mainThread));
+                        mainThread, getLogger()), getLogger());
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar().register(
                 TicketCommand.create(commandDependencies), TicketCommand.DESCRIPTION, List.of(TicketCommand.ALIAS)));
 
@@ -355,6 +356,9 @@ public final class TickersPlugin extends JavaPlugin {
             Thread thread = new Thread(runnable, "Tickers");
             thread.setDaemon(true);
             thread.setContextClassLoader(pluginClassLoader);
+            // A backstop: work given straight to a pool must still fail into the plugin's log, not stderr.
+            thread.setUncaughtExceptionHandler((failed, thrown) ->
+                    getLogger().log(Level.SEVERE, "A background task failed.", thrown));
             return thread;
         };
         return new ExecutorState(getServer().getScheduler().getMainThreadExecutor(this),

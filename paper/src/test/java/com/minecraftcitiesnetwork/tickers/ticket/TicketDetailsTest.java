@@ -13,6 +13,7 @@ import java.time.Clock;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -23,7 +24,8 @@ class TicketDetailsTest extends AbstractDatabaseTest {
         TicketTypes types = new TicketTypes(new DescriptionRules(new AtomicReference<>(TestSettings.defaults())));
         TicketTransitions transitions = new TicketTransitions(database, Clock.systemUTC(),
                 new AtomicReference<>(TestSettings.defaults()), new AtomicReference<>(TestShops.shipped()));
-        TicketDetails details = new TicketDetails(new TicketRepository(database), types, Runnable::run);
+        TicketDetails details = new TicketDetails(new TicketRepository(database), types, Runnable::run,
+                Logger.getLogger("test"));
         UUID reported = UUID.randomUUID();
         Ticket report = ((OpenResult.Opened) transitions.open(types.report(), new ReportDetails(reported),
                 UUID.randomUUID(), "report", "griefing", "lobby", 0)).ticket();

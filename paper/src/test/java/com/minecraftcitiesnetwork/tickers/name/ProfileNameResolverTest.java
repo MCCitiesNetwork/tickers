@@ -53,8 +53,8 @@ class ProfileNameResolverTest extends AbstractDatabaseTest {
         }
 
         Assertions.assertEquals(List.of(Level.SEVERE, Level.SEVERE), this.log.levels());
-        Assertions.assertEquals("Could not look up players' names.", this.log.records().getFirst().getMessage());
-        Assertions.assertEquals("Could not look up a player by name.", this.log.records().get(1).getMessage());
+        Assertions.assertTrue(this.log.records().getFirst().getMessage().startsWith("Could not look up players' names."));
+        Assertions.assertTrue(this.log.records().get(1).getMessage().startsWith("Could not look up a player by name."));
     }
 
     @Test

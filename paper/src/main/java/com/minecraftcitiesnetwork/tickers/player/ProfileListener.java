@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
@@ -20,6 +21,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -43,7 +45,7 @@ public final class ProfileListener implements Listener {
     private final AtomicReference<TicketSettings> settings;
     private final String serverId;
     private final Clock clock;
-    private final Executor ioExecutor;
+    private final LoggedTasks tasks;
     private final Executor mainThread;
     private final Predicate<UUID> onDuty;
     private final AtomicReference<TierSettings> tiers;
@@ -60,7 +62,8 @@ public final class ProfileListener implements Listener {
                            @NotNull StaffEffects effects, @NotNull MessageContainer messages,
                            @NotNull AtomicReference<TicketSettings> settings, @NotNull String serverId,
                            @NotNull Clock clock, @NotNull Executor ioExecutor, @NotNull Executor mainThread,
-                           @NotNull Predicate<UUID> onDuty, @NotNull AtomicReference<TierSettings> tiers) {
+                           @NotNull Predicate<UUID> onDuty, @NotNull AtomicReference<TierSettings> tiers,
+                           @NotNull Logger logger) {
         this.recordProfile = recordProfile;
         this.presenceWriter = presenceWriter;
         this.waitingCount = waitingCount;
@@ -70,7 +73,7 @@ public final class ProfileListener implements Listener {
         this.settings = settings;
         this.serverId = serverId;
         this.clock = clock;
-        this.ioExecutor = ioExecutor;
+        this.tasks = new LoggedTasks(ioExecutor, logger);
         this.mainThread = mainThread;
         this.onDuty = onDuty;
         this.tiers = tiers;
@@ -97,25 +100,28 @@ public final class ProfileListener implements Listener {
                 this.clock.instant().truncatedTo(ChronoUnit.SECONDS), staff, tier);
         // Players who are not staff always count as on duty: the flag only means something for staff.
         PresenceEntry entry = new PresenceEntry(this.serverId, staff, tier, !staff || this.onDuty.test(player));
-        // Separate tasks: a profile that cannot be stored must not cost the player their presence.
-        this.ioExecutor.execute(() -> this.recordProfile.accept(profile));
+        // Its own task: a profile that cannot be stored must not cost the player their presence.
+        this.tasks.run("store a player's profile", () -> this.recordProfile.accept(profile));
         this.presenceWriter.joined(player, entry);
         if (!staff) {
             return;
         }
         // A staff member who changed server, or whose server restarted, mid-ticket.
-        this.leading.apply(player).thenAcceptAsync(ticket -> {
+        // A failed lookup is logged by the service that made it; what is done with the answer is logged here.
+        this.leading.apply(player).thenAcceptAsync(ticket -> this.tasks.guard(
+                "restore a staff member's effects when they joined", () -> {
             if (ticket.isPresent()) {
                 // Does nothing if they left while it was being looked up.
                 this.effects.startHandling(player, state);
             }
-        }, this.mainThread);
+        }), this.mainThread);
         if (this.settings.get().joinNotice()) {
-            this.waitingCount.get().thenAcceptAsync(count -> {
+            this.waitingCount.get().thenAcceptAsync(count -> this.tasks.guard(
+                    "tell a staff member what is waiting when they joined", () -> {
                 if (state.isConnected()) {
                     state.send(joinNotice(count));
                 }
-            }, this.mainThread);
+            }), this.mainThread);
         }
     }
 

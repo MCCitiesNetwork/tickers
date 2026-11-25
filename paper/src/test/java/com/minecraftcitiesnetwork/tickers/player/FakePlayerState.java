@@ -14,6 +14,8 @@ public final class FakePlayerState implements PlayerState {
     private boolean flying;
     /** False once this visit has ended: the player left, whether or not they have come back since. */
     public boolean connected = true;
+    /** Runs as a message is sent, for a test to make sending fail. */
+    public Runnable onSend = () -> { };
 
     @Override
     public boolean isConnected() {
@@ -51,6 +53,7 @@ public final class FakePlayerState implements PlayerState {
 
     @Override
     public void send(@NotNull Component message) {
+        this.onSend.run();
         this.received.add(message);
     }
 }

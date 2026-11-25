@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.dialog;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.command.StatsReplies;
 import com.minecraftcitiesnetwork.tickers.config.ShopReward;
 import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
@@ -47,7 +48,7 @@ public final class ShopDialogs {
             }
             ShopModel model = this.builder.build(this.shop.get(), balance, staff::hasPermission);
             staff.showDialog(this.renderer.shop(model, this::chosen));
-        }, this.mainThread).exceptionally(thrown -> failed(staff));
+        }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
     private void chosen(@NotNull Player staff, @NotNull String rewardId) {
@@ -67,7 +68,7 @@ public final class ShopDialogs {
             }
             staff.showDialog(this.renderer.confirm(this.builder.confirm(reward.get(), balance),
                     buyer -> buy(buyer, rewardId)));
-        }, this.mainThread).exceptionally(thrown -> failed(staff));
+        }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
     private void buy(@NotNull Player staff, @NotNull String rewardId) {
@@ -89,10 +90,11 @@ public final class ShopDialogs {
             if (staff.isOnline()) {
                 staff.sendMessage(this.replies.purchase(result));
             }
-        }, this.mainThread).exceptionally(thrown -> failed(staff));
+        }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
-    private Void failed(@NotNull Player staff) {
+    private Void failed(@NotNull Player staff, @NotNull Throwable thrown) {
+        LoggedTasks.logUnlessLogged(this.logger, "finish what a player asked for in a dialog", thrown);
         this.mainThread.execute(() -> {
             if (staff.isOnline()) {
                 staff.sendMessage(this.replies.message(MessageKeys.COMMON_ERROR));

@@ -6,6 +6,7 @@ import com.minecraftcitiesnetwork.tickers.player.Place;
 import java.util.Optional;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
+import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.params.SetParams;
 
 /** Arrivals kept in Redis, one short-lived key per moving player. */
@@ -30,7 +31,13 @@ public final class RedisArrivals implements Arrivals {
 
     @Override
     public @NotNull Optional<Arrival> take(@NotNull UUID mover) {
-        return Optional.ofNullable(this.redis.client().getDel(PREFIX + mover)).map(RedisArrivals::fromJson);
+        try {
+            return Optional.ofNullable(this.redis.client().getDel(PREFIX + mover)).map(RedisArrivals::fromJson);
+        } catch (JedisException ex) {
+            // The subscription loop already reports the outage. Someone sent here just before it stays
+            // where they joined.
+            return Optional.empty();
+        }
     }
 
     private static @NotNull String toJson(@NotNull Arrival arrival) {

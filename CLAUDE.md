@@ -118,6 +118,11 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   `PermissionsDeclaredTest` fails the build otherwise.
 - **Migrations:** add the `V<n>__name.sql` file *and* its `MigrationStep` in
   `TickersSchemaMigrator`. Add new tables to `AbstractDatabaseTest`'s truncate list.
+- **Background work goes through `LoggedTasks`** (`supply`, `run`, `watch`, `guard`), never a bare
+  `execute` or `supplyAsync`. It logs a failure where it happens, once per run of failures, and
+  fails the future with a `LoggedFailure`. A handler at the end of a chain calls
+  `LoggedTasks.logUnlessLogged`, which logs only what nothing has logged yet: a failure in what
+  was done with a result.
 - **Server-only classes hold no rules.** `DialogRenderer`, the `*Dialogs` flows, `Handling`,
   `TicketCommand` and `TickersPlugin` cannot run under a test. Put decisions in the builders,
   `TicketReplies`, `StaffEffects` or the service, which can.

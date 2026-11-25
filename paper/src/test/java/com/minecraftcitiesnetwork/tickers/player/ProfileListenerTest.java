@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
 import com.minecraftcitiesnetwork.tickers.config.TestTiers;
@@ -22,7 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.logging.Logger;
+import java.util.logging.Level;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -42,15 +43,16 @@ class ProfileListenerTest {
     private Consumer<Profile> recordProfile = this.recorded::add;
     private Executor ioExecutor = Runnable::run;
     private Executor mainThread = Runnable::run;
+    private final RecordingLog log = new RecordingLog();
     private int waiting;
     private Optional<Ticket> leading = Optional.empty();
 
     private @NotNull ProfileListener listener() {
         return new ProfileListener(this.recordProfile, new PresenceWriter(this.presence, "lobby", Runnable::run,
-                Logger.getLogger("test")), () -> CompletableFuture.completedFuture(this.waiting),
+                this.log.logger()), () -> CompletableFuture.completedFuture(this.waiting),
                 staff -> CompletableFuture.completedFuture(this.leading), this.effects, this.messages, this.settings,
                 "lobby", Clock.fixed(NOW, ZoneOffset.UTC), this.ioExecutor, this.mainThread, staff -> this.onDuty,
-                new AtomicReference<>(TestTiers.shipped()));
+                new AtomicReference<>(TestTiers.shipped()), this.log.logger());
     }
 
     @Test
@@ -113,19 +115,29 @@ class ProfileListenerTest {
         this.recordProfile = profile -> {
             throw new IllegalStateException("database down");
         };
-        // A pool thread dies with the exception; whoever queued the task never sees it.
-        this.ioExecutor = task -> {
-            try {
-                task.run();
-            } catch (RuntimeException ignored) {
-                // As a pool would.
-            }
-        };
         ProfileListener listener = listener();
 
         listener.joined(this.player, "Steve", false, Optional.empty(), this.state);
 
         Assertions.assertTrue(this.presence.of(this.player).isPresent());
+        // Through the plugin's logger, where an operator looks, not a pool thread's stack trace on stderr.
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+    }
+
+    @Test
+    void effectsThatCannotBeRestoredOnJoinAreLoggedNotLost() {
+        this.leading = Optional.of(TestEvents.waitingTicket(UUID.randomUUID()));
+        this.settings.set(TestSettings.with("join-notice", false));
+        IllegalStateException broken = new IllegalStateException("player object in a bad state");
+        FakePlayerState failing = new FakePlayerState();
+        failing.onSend = () -> {
+            throw broken;
+        };
+
+        listener().joined(this.player, "Steve", true, Optional.empty(), failing);
+
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+        Assertions.assertSame(broken, this.log.records().getFirst().getThrown());
     }
 
     @Test

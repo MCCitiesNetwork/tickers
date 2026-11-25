@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.dialog;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
@@ -23,6 +24,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
@@ -46,13 +48,16 @@ public final class QueueDialogs {
     private final AtomicReference<HelpMenuSettings> menu;
     private final AtomicReference<TicketSettings> settings;
     private final Executor mainThread;
+    private final Logger logger;
 
     public QueueDialogs(@NotNull DialogRenderer renderer, @NotNull QueuePageBuilder queueBuilder,
                         @NotNull RejectBuilder rejectBuilder, @NotNull TicketService service,
                         @NotNull TicketDetails details, @NotNull NameResolver names, @NotNull TicketReplies replies,
                         @NotNull Handling handling, @NotNull MessageContainer messages,
                         @NotNull AtomicReference<HelpMenuSettings> menu,
-                        @NotNull AtomicReference<TicketSettings> settings, @NotNull Executor mainThread) {
+                        @NotNull AtomicReference<TicketSettings> settings, @NotNull Executor mainThread,
+            @NotNull Logger logger) {
+        this.logger = logger;
         this.renderer = renderer;
         this.queueBuilder = queueBuilder;
         this.rejectBuilder = rejectBuilder;
@@ -79,7 +84,7 @@ public final class QueueDialogs {
                                 (viewer, newPage) -> openQueue(viewer, newPage, category)));
                     }
                 }, this.mainThread)
-                .exceptionally(thrown -> failed(staff));
+                .exceptionally(thrown -> failed(staff, thrown));
     }
 
     private void openTicket(@NotNull Player staff, long ticketId) {
@@ -109,7 +114,7 @@ public final class QueueDialogs {
             if (staff.isOnline()) {
                 show.run();
             }
-        }, this.mainThread).exceptionally(thrown -> failed(staff));
+        }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
     private void claim(@NotNull Player staff, long ticketId) {
@@ -129,7 +134,7 @@ public final class QueueDialogs {
                         reply.run();
                     }
                 }, this.mainThread)
-                .exceptionally(thrown -> failed(staff));
+                .exceptionally(thrown -> failed(staff, thrown));
     }
 
     /** Opens the reject dialog for a ticket. Also used by /ticket reject with no reason. */
@@ -155,10 +160,11 @@ public final class QueueDialogs {
                         staff.sendMessage(reply);
                     }
                 }, this.mainThread)
-                .exceptionally(thrown -> failed(staff));
+                .exceptionally(thrown -> failed(staff, thrown));
     }
 
-    private Void failed(@NotNull Player staff) {
+    private Void failed(@NotNull Player staff, @NotNull Throwable thrown) {
+        LoggedTasks.logUnlessLogged(this.logger, "finish what a player asked for in a dialog", thrown);
         this.mainThread.execute(() -> {
             if (staff.isOnline()) {
                 staff.sendMessage(this.messages.messageFor(MessageKeys.COMMON_ERROR));
