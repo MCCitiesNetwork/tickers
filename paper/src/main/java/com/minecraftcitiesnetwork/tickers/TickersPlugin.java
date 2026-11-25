@@ -384,7 +384,8 @@ public final class TickersPlugin extends JavaPlugin {
             if (loaded.manifest().reloadable()) {
                 manager.reloadAsync(name).exceptionally(thrown -> {
                     // The module keeps its previous config; the rest of the reload stands.
-                    getLogger().warning("The " + name + " module kept its previous config: " + thrown.getMessage());
+                    getLogger().warning("The " + name + " module kept its previous config: "
+                            + LoggedTasks.cause(thrown).getMessage());
                     return null;
                 });
             }

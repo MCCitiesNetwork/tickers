@@ -29,7 +29,7 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 
 | Package | Holds |
 |---|---|
-| `config` | Settings records, `ConfigFiles` (never rewrites an operator's file), the hand-read help menu |
+| `config` | Settings records, `ConfigFiles` (never rewrites an operator's file), `BackgroundReload`, the hand-read help menu |
 | `message` | `MessageKeys` (generated) and the message loader |
 | `storage` | MariaDB, MyBatis mappers, the row records, `TicketTransitions`, `TicketRepository`, `ProfileStore` |
 | `ticket` | `TicketService` (async, publishes events), result types, description rules, `CreditPolicy` |
@@ -158,7 +158,11 @@ Rules for modules:
 - **Every module's tests call `ModuleManifests.assertValid`.** A wrong manifest fails silently:
   the loader logs a warning and skips the module.
 - **Modules talk to the plugin through `TicketsApi`** (`plugin.api()`), never its internals,
-  apart from `ConfigFiles` and `Permissions`.
+  apart from `ConfigFiles`, `BackgroundReload` and `Permissions`.
+- **A module's `reload` is called on the main thread**, so it reads its file through
+  `BackgroundReload`: read off the main thread, put in force on it, newest reload wins.
+- **A module's tests see the plugin's test fixtures** (`paper/src/testFixtures`), such as
+  `RecordingLog`. Put a helper there, not in the plugin's main code, when modules need it too.
 - **Every server sees every ticket event**, so a module that does something outside the game
   must pick one server to do it: the one the event happened on (`isLocalOrigin()`, used by
   webhooks), the one each recipient is on or was last on (`RecipientRouter`, notifications), or

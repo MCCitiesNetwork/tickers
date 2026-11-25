@@ -4,6 +4,7 @@ import com.minecraftcitiesnetwork.pluginInfrastructure.modules.SimplePluginModul
 import com.minecraftcitiesnetwork.tickers.TickersPlugin;
 import com.minecraftcitiesnetwork.tickers.api.TicketsApi;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
+import com.minecraftcitiesnetwork.tickers.config.BackgroundReload;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -30,6 +31,7 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
     private final PlaceholderCache cache = new PlaceholderCache();
     private @Nullable Runnable unregister;
     private @Nullable BukkitTask refreshTask;
+    private @Nullable BackgroundReload reloads;
     private volatile int topSize = 10;
 
     public PlaceholdersModule() {
@@ -43,7 +45,7 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
             return;
         }
         // Fallible work first: nothing is registered until the config has been read.
-        int refreshSeconds = readConfig(plugin, dataFolder);
+        Config config = readConfig(plugin, dataFolder);
         try {
             // Every PlaceholderAPI type lives in the expansion, so this class loads without it.
             this.unregister = TickersExpansion.register(this.cache, plugin.getPluginMeta().getVersion());
@@ -52,19 +54,34 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
                     "PlaceholderAPI is enabled but its classes are not reachable from this module.", error);
             return;
         }
-        schedule(plugin, refreshSeconds);
+        apply(plugin, config);
+    }
+
+    /** What config.yml holds. */
+    private record Config(int refreshSeconds, int topSize) {
     }
 
     /** @throws IllegalStateException if the config cannot be read */
-    private int readConfig(@NotNull TickersPlugin plugin, @NotNull Path dataFolder) {
+    private static @NotNull Config readConfig(@NotNull TickersPlugin plugin, @NotNull Path dataFolder) {
         try {
             ConfigurationNode config = new ConfigFiles(dataFolder,
                     name -> PlaceholdersModule.class.getResourceAsStream("/" + name), plugin.getLogger()).load("config");
-            this.topSize = Math.clamp(config.node("top-size").getInt(10), 1, 100);
-            return Math.max(MIN_REFRESH_SECONDS, config.node("refresh-seconds").getInt(30));
+            return new Config(Math.max(MIN_REFRESH_SECONDS, config.node("refresh-seconds").getInt(30)),
+                    Math.clamp(config.node("top-size").getInt(10), 1, 100));
         } catch (IOException | RuntimeException ex) {
-            throw new IllegalStateException("Could not read the placeholders module's config.yml", ex);
+            throw new IllegalStateException("Could not read the placeholders module's config.yml: "
+                    + ex.getMessage(), ex);
         }
+    }
+
+    /** Main thread: puts a config in force. */
+    private void apply(@NotNull TickersPlugin plugin, @NotNull Config config) {
+        if (this.unregister == null) {
+            // Shut down while the file was being read: no timer must be started.
+            return;
+        }
+        this.topSize = config.topSize();
+        schedule(plugin, config.refreshSeconds());
     }
 
     private void schedule(@NotNull TickersPlugin plugin, int refreshSeconds) {
@@ -96,12 +113,13 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
         if (this.unregister == null) {
             return CompletableFuture.completedFuture(null);
         }
-        try {
-            schedule(plugin, readConfig(plugin, dataFolder()));
-            return CompletableFuture.completedFuture(null);
-        } catch (RuntimeException ex) {
-            return CompletableFuture.failedFuture(ex);
+        if (this.reloads == null) {
+            this.reloads = BackgroundReload.onServer(plugin);
         }
+        // Read here, on the main thread: the module may have been shut down by the time the file is read.
+        Path folder = dataFolder();
+        // A read that fails leaves the previous timing in force.
+        return this.reloads.reload(() -> readConfig(plugin, folder), config -> apply(plugin, config));
     }
 
     @Override

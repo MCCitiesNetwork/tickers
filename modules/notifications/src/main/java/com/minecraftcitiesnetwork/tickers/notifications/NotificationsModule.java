@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.notifications;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.SimplePluginModule;
 import com.minecraftcitiesnetwork.tickers.TickersPlugin;
+import com.minecraftcitiesnetwork.tickers.config.BackgroundReload;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -26,6 +27,7 @@ public final class NotificationsModule extends SimplePluginModule<TickersPlugin>
     private final AtomicReference<NoticeTexts> texts = new AtomicReference<>(new NoticeTexts(3600, Map.of()));
     private @Nullable Runnable unregister;
     private @Nullable ExecutorService background;
+    private @Nullable BackgroundReload reloads;
 
     public NotificationsModule() {
     }
@@ -85,13 +87,13 @@ public final class NotificationsModule extends SimplePluginModule<TickersPlugin>
 
     @Override
     public @NotNull CompletableFuture<Void> reload(@NotNull TickersPlugin plugin) {
-        try {
-            this.texts.set(read(plugin, dataFolder()));
-            return CompletableFuture.completedFuture(null);
-        } catch (RuntimeException ex) {
-            // The previous wording stays in force.
-            return CompletableFuture.failedFuture(ex);
+        if (this.reloads == null) {
+            this.reloads = BackgroundReload.onServer(plugin);
         }
+        // Read here, on the main thread: the module may have been shut down by the time the file is read.
+        Path folder = dataFolder();
+        // A read that fails leaves the previous wording in force.
+        return this.reloads.reload(() -> read(plugin, folder), this.texts::set);
     }
 
     @Override

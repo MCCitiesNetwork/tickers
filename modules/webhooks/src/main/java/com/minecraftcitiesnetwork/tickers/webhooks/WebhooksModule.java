@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.webhooks;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.SimplePluginModule;
 import com.minecraftcitiesnetwork.tickers.TickersPlugin;
+import com.minecraftcitiesnetwork.tickers.config.BackgroundReload;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -22,6 +23,7 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
     private final AtomicReference<WebhookSettings> settings = new AtomicReference<>(
             new WebhookSettings(List.of(), Map.of()));
     private @Nullable ScheduledExecutorService executor;
+    private @Nullable BackgroundReload reloads;
 
     public WebhooksModule() {
     }
@@ -54,13 +56,13 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
 
     @Override
     public @NotNull CompletableFuture<Void> reload(@NotNull TickersPlugin plugin) {
-        try {
-            this.settings.set(read(plugin, dataFolder()));
-            return CompletableFuture.completedFuture(null);
-        } catch (RuntimeException ex) {
-            // The previous webhooks stay in force.
-            return CompletableFuture.failedFuture(ex);
+        if (this.reloads == null) {
+            this.reloads = BackgroundReload.onServer(plugin);
         }
+        // Read here, on the main thread: the module may have been shut down by the time the file is read.
+        Path folder = dataFolder();
+        // A read that fails leaves the previous webhooks in force.
+        return this.reloads.reload(() -> read(plugin, folder), this.settings::set);
     }
 
     @Override
