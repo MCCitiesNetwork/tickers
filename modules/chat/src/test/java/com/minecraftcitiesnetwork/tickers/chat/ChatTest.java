@@ -2,7 +2,11 @@ package com.minecraftcitiesnetwork.tickers.chat;
 
 import com.minecraftcitiesnetwork.tickers.ModuleManifests;
 import com.minecraftcitiesnetwork.tickers.api.ChatReturnApi;
+import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketMembers;
+import com.minecraftcitiesnetwork.tickers.api.TicketStage;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketClaimedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketClosedEvent;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -227,6 +231,157 @@ class ChatTest {
         Assertions.assertFalse(recorder.record(UUID.randomUUID(), true, ChatPort.TICKET_CHANNEL, "not a member"));
 
         Assertions.assertEquals(List.of("7 <red>hello " + NOW), written);
+    }
+
+    // --- keeping membership in step with ticket events
+
+    /** Member lookups that answer only when the test completes them, in the order they were asked. */
+    private final List<CompletableFuture<Optional<TicketMembers>>> lookups = new ArrayList<>();
+
+    private @NotNull MembershipListener listener() {
+        return new MembershipListener(new MemberLookups() {
+            @Override
+            public @NotNull CompletableFuture<Optional<TicketMembers>> ofTicket(long ticketId) {
+                return pendingLookup();
+            }
+
+            @Override
+            public @NotNull CompletableFuture<Optional<TicketMembers>> ofPlayer(@NotNull UUID player) {
+                return pendingLookup();
+            }
+        }, this.switcher, Runnable::run, Logger.getLogger("test"));
+    }
+
+    private @NotNull TicketClaimedEvent claimed() {
+        return new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS), Optional.of(this.lead), true);
+    }
+
+    private @NotNull TicketClosedEvent closed() {
+        return new TicketClosedEvent(ticket(TicketStage.FINISHED), Optional.of(this.lead), true, List.of());
+    }
+
+    private @NotNull CompletableFuture<Optional<TicketMembers>> pendingLookup() {
+        CompletableFuture<Optional<TicketMembers>> lookup = new CompletableFuture<>();
+        this.lookups.add(lookup);
+        return lookup;
+    }
+
+    private @NotNull Ticket ticket(@NotNull TicketStage stage) {
+        return new Ticket(7, "help", "question", this.owner, "help me", "lobby", NOW, stage, Optional.of(this.lead));
+    }
+
+    @Test
+    void anOlderLookupThatAnswersLastDoesNotUndoANewerOne() {
+        MembershipListener listener = listener();
+
+        // Claimed, then closed straight away. Each event looks the members up.
+        listener.onClaimed(claimed());
+        listener.onClosed(closed());
+        // The close's lookup answers first: nobody is on the ticket any more.
+        this.lookups.get(1).complete(Optional.empty());
+        // The claim's lookup read the database before the close and answers late.
+        this.lookups.get(0).complete(members());
+
+        Assertions.assertFalse(this.cache.isMember(this.owner));
+        Assertions.assertFalse(this.cache.isMember(this.lead));
+    }
+
+    @Test
+    void lookupsThatAnswerInOrderAreEachApplied() {
+        MembershipListener listener = listener();
+
+        listener.onClaimed(claimed());
+        this.lookups.get(0).complete(members());
+        Assertions.assertTrue(this.cache.isMember(this.owner));
+
+        listener.onClosed(closed());
+        this.lookups.get(1).complete(Optional.empty());
+        Assertions.assertFalse(this.cache.isMember(this.owner));
+    }
+
+    @Test
+    void aJoiningPlayersLookupThatAnswersLateDoesNotUndoANewerEvent() {
+        MembershipListener listener = listener();
+
+        // The owner arrives on this server while their ticket is being closed.
+        listener.seed(this.owner);
+        listener.onClosed(closed());
+        this.lookups.get(1).complete(Optional.empty());
+        this.lookups.get(0).complete(members());
+
+        Assertions.assertFalse(this.cache.isMember(this.owner));
+    }
+
+    @Test
+    void aLookupThatFailsIsTriedAgainOnce() {
+        MembershipListener listener = listener();
+        listener.onClaimed(claimed());
+        this.lookups.get(0).complete(members());
+
+        listener.onClosed(closed());
+        this.lookups.get(1).completeExceptionally(new IllegalStateException("database down"));
+        // Left as it was, the members would stay in the chat of a finished ticket for good.
+        Assertions.assertEquals(3, this.lookups.size());
+        this.lookups.get(2).complete(Optional.empty());
+
+        Assertions.assertFalse(this.cache.isMember(this.owner));
+    }
+
+    @Test
+    void aLookupThatFailsTwiceIsNotTriedForEver() {
+        MembershipListener listener = listener();
+
+        listener.onClosed(closed());
+        this.lookups.get(0).completeExceptionally(new IllegalStateException("database down"));
+        this.lookups.get(1).completeExceptionally(new IllegalStateException("database down"));
+
+        Assertions.assertEquals(2, this.lookups.size());
+    }
+
+    @Test
+    void anOlderAnswerThatArrivesAfterANewerLookupFailedIsNotApplied() {
+        MembershipListener listener = listener();
+
+        listener.onClaimed(claimed());
+        listener.onClosed(closed());
+        this.lookups.get(1).completeExceptionally(new IllegalStateException("database down"));
+        // The claim's answer is older than the close that could not be looked up.
+        this.lookups.get(0).complete(members());
+
+        Assertions.assertFalse(this.cache.isMember(this.owner));
+    }
+
+    @Test
+    void nothingIsRememberedOnceNoLookupIsInTheAir() {
+        MembershipListener listener = listener();
+
+        listener.onClaimed(claimed());
+        listener.onClosed(closed());
+        Assertions.assertEquals(0, listener.remembered());
+        this.lookups.get(1).complete(Optional.empty());
+        Assertions.assertEquals(1, listener.remembered());
+        this.lookups.get(0).complete(members());
+
+        // Every ticket ever seen would otherwise be remembered until the server stopped.
+        Assertions.assertEquals(0, listener.remembered());
+        Assertions.assertFalse(this.cache.isMember(this.owner));
+    }
+
+    @Test
+    void lookupsForDifferentTicketsDoNotHoldEachOtherBack() {
+        MembershipListener listener = listener();
+        UUID otherOwner = UUID.randomUUID();
+        UUID otherLead = UUID.randomUUID();
+        Ticket other = new Ticket(8, "help", "question", otherOwner, "help me", "lobby", NOW,
+                TicketStage.IN_PROGRESS, Optional.of(otherLead));
+
+        listener.onClaimed(claimed());
+        listener.onClaimed(new TicketClaimedEvent(other, Optional.of(otherLead), true));
+        this.lookups.get(1).complete(Optional.of(new TicketMembers(8, otherOwner, otherLead, Set.of())));
+        this.lookups.get(0).complete(members());
+
+        Assertions.assertTrue(this.cache.isMember(this.owner));
+        Assertions.assertTrue(this.cache.isMember(otherOwner));
     }
 
     @Test

@@ -2,10 +2,15 @@ package com.minecraftcitiesnetwork.tickers.chat;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.SimplePluginModule;
 import com.minecraftcitiesnetwork.tickers.TickersPlugin;
+import com.minecraftcitiesnetwork.tickers.api.TicketMembers;
+import com.minecraftcitiesnetwork.tickers.api.TicketsApi;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.logging.Level;
 import org.jetbrains.annotations.NotNull;
@@ -43,7 +48,19 @@ public final class ChatModule extends SimplePluginModule<TickersPlugin> {
                     Clock.systemUTC()), senders);
             this.unregister = binding::unregister;
             registerListener(senders);
-            MembershipListener listener = new MembershipListener(plugin.api(), new ChatSwitcher(cache, binding,
+            TicketsApi api = plugin.api();
+            MemberLookups lookups = new MemberLookups() {
+                @Override
+                public @NotNull CompletableFuture<Optional<TicketMembers>> ofTicket(long ticketId) {
+                    return api.membersOfTicket(ticketId);
+                }
+
+                @Override
+                public @NotNull CompletableFuture<Optional<TicketMembers>> ofPlayer(@NotNull UUID player) {
+                    return api.membersOf(player);
+                }
+            };
+            MembershipListener listener = new MembershipListener(lookups, new ChatSwitcher(cache, binding,
                     plugin.api().chatReturn(), texts, mainThread, plugin.getLogger()), mainThread, plugin.getLogger());
             registerListener(listener);
             // Tickets already being handled when this server started.

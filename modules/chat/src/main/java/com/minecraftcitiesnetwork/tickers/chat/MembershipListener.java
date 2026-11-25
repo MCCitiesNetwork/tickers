@@ -1,6 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.chat;
 
-import com.minecraftcitiesnetwork.tickers.api.TicketsApi;
+import com.minecraftcitiesnetwork.tickers.api.TicketMembers;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClaimedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClosedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketDroppedEvent;
@@ -11,6 +11,9 @@ import com.minecraftcitiesnetwork.tickers.api.event.TicketHelperLeftEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRemovedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRequeuedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketTransferredEvent;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.logging.Level;
@@ -27,14 +30,20 @@ import org.jetbrains.annotations.NotNull;
  */
 public final class MembershipListener implements Listener {
 
-    private final TicketsApi api;
+    private final MemberLookups lookups;
     private final ChatSwitcher switcher;
     private final Executor mainThread;
     private final Logger logger;
+    /** Counts lookups as they are started. Main thread only, like everything here. */
+    private long started;
+    /** How many lookups have not answered yet. */
+    private int inTheAir;
+    /** For each ticket, the number of its newest lookup that has answered or failed. */
+    private final Map<Long, Long> newestBack = new HashMap<>();
 
-    public MembershipListener(@NotNull TicketsApi api, @NotNull ChatSwitcher switcher, @NotNull Executor mainThread,
-                              @NotNull Logger logger) {
-        this.api = api;
+    public MembershipListener(@NotNull MemberLookups lookups, @NotNull ChatSwitcher switcher,
+                              @NotNull Executor mainThread, @NotNull Logger logger) {
+        this.lookups = lookups;
         this.switcher = switcher;
         this.mainThread = mainThread;
         this.logger = logger;
@@ -93,20 +102,73 @@ public final class MembershipListener implements Listener {
 
     /** Learns the ticket a player on this server is part of, if any. */
     public void seed(@NotNull UUID player) {
-        this.api.membersOf(player).thenAcceptAsync(members -> members.ifPresent(
-                found -> this.switcher.sync(found.ticketId(), members)), this.mainThread)
-                .exceptionally(this::failed);
+        long number = begin();
+        this.lookups.ofPlayer(player).whenCompleteAsync((members, thrown) -> {
+            if (thrown != null) {
+                failed(thrown);
+            } else {
+                members.ifPresent(found -> applyIfNewest(found.ticketId(), number, members));
+            }
+            end();
+        }, this.mainThread);
     }
 
     private void sync(@NotNull TicketEvent event) {
-        long ticketId = event.ticket().id();
-        this.api.membersOfTicket(ticketId)
-                .thenAcceptAsync(members -> this.switcher.sync(ticketId, members), this.mainThread)
-                .exceptionally(this::failed);
+        lookUp(event.ticket().id(), true);
     }
 
-    private Void failed(@NotNull Throwable thrown) {
+    /** @param again whether to look once more if this lookup fails */
+    private void lookUp(long ticketId, boolean again) {
+        long number = begin();
+        this.lookups.ofTicket(ticketId).whenCompleteAsync((members, thrown) -> {
+            if (thrown == null) {
+                applyIfNewest(ticketId, number, members);
+            } else {
+                failed(thrown);
+                // An older answer still on its way is older than the change this lookup was for.
+                this.newestBack.merge(ticketId, number, Math::max);
+                if (again) {
+                    // What is in force may be out of date, and no other event may come to correct it.
+                    lookUp(ticketId, false);
+                }
+            }
+            end();
+        }, this.mainThread);
+    }
+
+    private long begin() {
+        this.inTheAir++;
+        return ++this.started;
+    }
+
+    private void end() {
+        this.inTheAir--;
+        if (this.inTheAir == 0) {
+            // Nothing older can arrive any more, so there is nothing left to compare against.
+            this.newestBack.clear();
+        }
+    }
+
+    /**
+     * Applies a lookup's answer unless a lookup started later is already back. Lookups run side
+     * by side and answer in any order, and one that started later read the database later: an
+     * older answer arriving last would put back members a newer one had removed, and leave them in
+     * the chat of a finished ticket.
+     */
+    private void applyIfNewest(long ticketId, long number, @NotNull Optional<TicketMembers> members) {
+        if (number < this.newestBack.getOrDefault(ticketId, 0L)) {
+            return;
+        }
+        this.newestBack.put(ticketId, number);
+        this.switcher.sync(ticketId, members);
+    }
+
+    /** How many tickets it is keeping a number for. */
+    int remembered() {
+        return this.newestBack.size();
+    }
+
+    private void failed(@NotNull Throwable thrown) {
         this.logger.log(Level.WARNING, "Could not bring ticket chat in line with a ticket.", thrown);
-        return null;
     }
 }
