@@ -8,8 +8,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -72,9 +74,30 @@ public final class WebhookSender {
                 return;
             }
             long waitMillis = limited ? retryAfterMillis(response.body()) : this.firstRetryMillis << retries;
-            this.executor.schedule(() -> attempt(name, url, json, retries + 1, done), waitMillis,
-                    TimeUnit.MILLISECONDS);
+            retryLater(name, url, json, retries + 1, done, waitMillis);
         });
+    }
+
+    /**
+     * Whatever goes wrong here would otherwise end up in a future nobody looks at, and the post
+     * would neither succeed nor be reported as given up.
+     */
+    private void retryLater(@NotNull String name, @NotNull URI url, @NotNull String json, int retries,
+                            @NotNull CompletableFuture<Boolean> done, long waitMillis) {
+        try {
+            this.executor.schedule(() -> {
+                try {
+                    attempt(name, url, json, retries, done);
+                } catch (RuntimeException ex) {
+                    this.logger.log(Level.WARNING, "Could not post to the webhook \"" + name
+                            + "\"; this event was not posted.", ex);
+                    done.complete(false);
+                }
+            }, waitMillis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ex) {
+            // The module is stopping, and drops what it had not posted yet.
+            done.complete(false);
+        }
     }
 
     /** How long Discord asked us to wait: {@code retry_after}, in seconds, in the reply's JSON. */

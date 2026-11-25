@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.StringReader;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -18,6 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -152,6 +155,29 @@ class WebhooksTest {
         Assertions.assertFalse(this.sender.send("log", this.url, "{}").get(5, TimeUnit.SECONDS));
 
         Assertions.assertEquals(4, this.received.size());
+    }
+
+    @Test
+    void aRetryThatCannotBeScheduledGivesUpInsteadOfLeavingThePostHanging() throws Exception {
+        // The module's pool stops taking new work when the module stops; a retry is new work.
+        ScheduledExecutorService stopping = (ScheduledExecutorService) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ScheduledExecutorService.class},
+                (proxy, method, arguments) -> {
+                    if (method.getName().equals("schedule")) {
+                        throw new RejectedExecutionException("shutting down");
+                    }
+                    try {
+                        return method.invoke(this.executor, arguments);
+                    } catch (InvocationTargetException ex) {
+                        throw ex.getCause();
+                    }
+                });
+        WebhookSender stoppingSender = new WebhookSender(stopping, 20, Logger.getLogger("test"));
+        this.answers.add(500);
+
+        Assertions.assertFalse(stoppingSender.send("log", this.url, "{}").get(5, TimeUnit.SECONDS));
+
+        Assertions.assertEquals(1, this.received.size());
     }
 
     @Test
