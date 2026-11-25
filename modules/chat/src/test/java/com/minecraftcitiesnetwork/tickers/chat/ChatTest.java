@@ -20,6 +20,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -224,6 +227,24 @@ class ChatTest {
         Assertions.assertFalse(recorder.record(UUID.randomUUID(), true, ChatPort.TICKET_CHANNEL, "not a member"));
 
         Assertions.assertEquals(List.of("7 <red>hello " + NOW), written);
+    }
+
+    @Test
+    void whoIsOnThisServerIsKnownWithoutAskingTheServerSoChatThreadsCanAsk() throws Exception {
+        LocalSenders senders = new LocalSenders();
+        UUID sender = UUID.randomUUID();
+        senders.joined(sender);
+
+        // Asked from another thread, as CarbonChat does when it handles a message.
+        ExecutorService chatThread = Executors.newSingleThreadExecutor();
+        try {
+            Assertions.assertTrue(chatThread.submit(() -> senders.isHere(sender)).get(10, TimeUnit.SECONDS));
+            senders.left(sender);
+            Assertions.assertFalse(chatThread.submit(() -> senders.isHere(sender)).get(10, TimeUnit.SECONDS));
+        } finally {
+            chatThread.shutdownNow();
+        }
+        Assertions.assertFalse(senders.isHere(UUID.randomUUID()));
     }
 
     @Test

@@ -36,9 +36,13 @@ public final class ChatModule extends SimplePluginModule<TickersPlugin> {
         try {
             // Every CarbonChat type lives in the binding, so this class loads without CarbonChat.
             CarbonBinding binding = CarbonBinding.create(plugin.getServer());
+            LocalSenders senders = new LocalSenders();
+            // Anyone already on the server when the module starts.
+            plugin.getServer().getOnlinePlayers().forEach(player -> senders.joined(player.getUniqueId()));
             binding.register(cache, texts, new TranscriptRecorder(cache, plugin.api().transcriptWriter(),
-                    Clock.systemUTC()));
+                    Clock.systemUTC()), senders);
             this.unregister = binding::unregister;
+            registerListener(senders);
             MembershipListener listener = new MembershipListener(plugin.api(), new ChatSwitcher(cache, binding,
                     plugin.api().chatReturn(), texts, mainThread, plugin.getLogger()), mainThread, plugin.getLogger());
             registerListener(listener);

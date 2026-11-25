@@ -3,7 +3,6 @@ package com.minecraftcitiesnetwork.tickers.chat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import net.draycia.carbon.api.CarbonChat;
 import net.draycia.carbon.api.CarbonChatProvider;
@@ -43,11 +42,15 @@ public final class CarbonBinding implements ChatPort {
         return new CarbonBinding(CarbonChatProvider.carbonChat(), server);
     }
 
-    /** Registers the ticket channel, and starts saving what is said in it. */
+    /**
+     * Registers the ticket channel, and starts saving what is said in it.
+     *
+     * @param senders who is on this server, so each message is saved by its sender's server only
+     */
     public void register(@NotNull MembershipCache cache, @NotNull ChatTexts texts,
-                         @NotNull TranscriptRecorder recorder) {
+                         @NotNull TranscriptRecorder recorder, @NotNull LocalSenders senders) {
         if (this.carbon.channelRegistry().channel(this.ticketKey) == null) {
-            this.carbon.channelRegistry().register(new TicketChannel(cache, texts));
+            this.carbon.channelRegistry().register(new TicketChannel(cache, texts, senders));
         }
         this.subscription = this.carbon.eventHandler().subscribe(CarbonChatEvent.class, LAST, false, event -> {
             ChatChannel channel = event.chatChannel();
@@ -55,7 +58,8 @@ public final class CarbonBinding implements ChatPort {
                 return;
             }
             UUID sender = event.sender().uuid();
-            recorder.record(sender, this.server.getPlayer(sender) != null, channel.key().asString(),
+            // Not the server's own player list: this runs on a chat or messaging thread.
+            recorder.record(sender, senders.isHere(sender), channel.key().asString(),
                     PlainTextComponentSerializer.plainText().serialize(event.message()));
         });
     }
@@ -109,16 +113,22 @@ public final class CarbonBinding implements ChatPort {
                 .orElseGet(() -> player.toString().substring(0, 8)));
     }
 
-    /** The one channel every ticket shares. Who hears a message depends on who sent it. */
+    /**
+     * The one channel every ticket shares. Who hears a message depends on who sent it. CarbonChat
+     * calls a channel from its chat, command and messaging threads, so nothing here may ask the
+     * server for its players; the methods of {@link ChatPort} above are main thread only.
+     */
     private final class TicketChannel implements ChatChannel {
 
         private final MembershipCache cache;
         private final ChatTexts texts;
+        private final LocalSenders senders;
         private final ChannelPermissions permissions;
 
-        TicketChannel(@NotNull MembershipCache cache, @NotNull ChatTexts texts) {
+        TicketChannel(@NotNull MembershipCache cache, @NotNull ChatTexts texts, @NotNull LocalSenders senders) {
             this.cache = cache;
             this.texts = texts;
+            this.senders = senders;
             // Asked every time, not cached: people join and leave tickets all the time.
             this.permissions = ChannelPermissions.uniformDynamic(player -> cache.isMember(player.uuid())
                     ? ChannelPermissionResult.allowed()
@@ -138,11 +148,15 @@ public final class CarbonBinding implements ChatPort {
         /** The members of the sender's ticket who are on this server. Other servers work out their own. */
         @Override
         public List<Audience> recipients(CarbonPlayer sender) {
-            Set<UUID> members = this.cache.membersWith(sender.uuid());
+            // CarbonChat asks on a chat, command or messaging thread, so the server's own player list
+            // is not asked; CarbonChat's user manager is its own to call from any thread.
             List<Audience> recipients = new ArrayList<>();
-            for (CarbonPlayer online : CarbonBinding.this.carbon.server().players()) {
-                if (members.contains(online.uuid())) {
-                    recipients.add(online);
+            for (UUID member : this.cache.membersWith(sender.uuid())) {
+                if (this.senders.isHere(member)) {
+                    CarbonPlayer here = CarbonBinding.this.carbon.userManager().user(member).getNow(null);
+                    if (here != null) {
+                        recipients.add(here);
+                    }
                 }
             }
             return recipients;

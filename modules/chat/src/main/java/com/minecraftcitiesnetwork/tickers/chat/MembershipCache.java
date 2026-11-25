@@ -11,8 +11,9 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Who is on which ticket's chat, kept in memory on every server. The chat plugin asks for a
- * message's recipients on the main thread, on every server the message reaches, so the answer
- * must be here and not in the database. Ticket events keep it current. Safe from any thread.
+ * message's recipients on its own chat, command and messaging threads, on every server the
+ * message reaches, so the answer must be here and not in the database. Ticket events keep it
+ * current. Safe from any thread.
  */
 public final class MembershipCache {
 
