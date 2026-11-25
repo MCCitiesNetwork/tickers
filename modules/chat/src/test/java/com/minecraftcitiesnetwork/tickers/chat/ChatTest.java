@@ -16,6 +16,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -27,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -67,11 +69,6 @@ class ChatTest {
                     .add(PlainTextComponentSerializer.plainText().serialize(message));
         }
 
-        @Override
-        public @NotNull String nameOf(@NotNull UUID player) {
-            return "P-" + player.toString().substring(0, 4);
-        }
-
         @NotNull List<String> toldTo(@NotNull UUID player) {
             return this.told.getOrDefault(player, List.of());
         }
@@ -101,6 +98,8 @@ class ChatTest {
     private final FakeChat chat = new FakeChat();
     private final FakeReturns returns = new FakeReturns();
     private final ChatTexts texts = bundled();
+    /** Names as the plugin's resolver gives them. */
+    private final Map<UUID, Optional<String>> names = new HashMap<>(Map.of(this.helper, Optional.of("Helper")));
     private final ChatSwitcher switcher = new ChatSwitcher(this.cache, this.chat, this.returns, this.texts,
             Runnable::run, Logger.getLogger("test"));
 
@@ -161,12 +160,12 @@ class ChatTest {
         this.chat.here.addAll(Set.of(this.owner, this.lead));
         this.chat.channels.put(this.lead, "carbon:staff");
 
-        this.switcher.sync(7, members());
+        this.switcher.sync(7, members(), this.names);
 
         Assertions.assertEquals(Optional.of(ChatPort.TICKET_CHANNEL), this.chat.currentChannel(this.lead));
         Assertions.assertEquals(Optional.of(ChatPort.TICKET_CHANNEL), this.chat.currentChannel(this.owner));
 
-        this.switcher.sync(7, Optional.empty());
+        this.switcher.sync(7, Optional.empty(), this.names);
 
         Assertions.assertEquals(Optional.of("carbon:staff"), this.chat.currentChannel(this.lead));
         // The owner was in the default channel, and is back in it.
@@ -178,7 +177,7 @@ class ChatTest {
     void whenChatStartsTheOwnerIsToldItIsSavedAndNobodyIsToldThatEveryoneJoined() {
         this.chat.here.addAll(Set.of(this.owner, this.lead));
 
-        this.switcher.sync(7, members());
+        this.switcher.sync(7, members(), this.names);
 
         Assertions.assertEquals(2, this.chat.toldTo(this.owner).size());
         Assertions.assertTrue(this.chat.toldTo(this.owner).get(1).contains("saved"), this.chat.toldTo(this.owner).toString());
@@ -188,15 +187,16 @@ class ChatTest {
     @Test
     void aHelperJoiningAndLeavingIsAnnouncedToTheOthersOnThisServerOnly() {
         this.chat.here.addAll(Set.of(this.owner, this.helper));
-        this.switcher.sync(7, members());
+        this.switcher.sync(7, members(), this.names);
         int before = this.chat.toldTo(this.owner).size();
 
-        this.switcher.sync(7, members(this.helper));
-        this.switcher.sync(7, members());
+        this.switcher.sync(7, members(this.helper), this.names);
+        this.switcher.sync(7, members(), this.names);
 
         List<String> since = this.chat.toldTo(this.owner).subList(before, this.chat.toldTo(this.owner).size());
         Assertions.assertEquals(2, since.size());
-        Assertions.assertTrue(since.getFirst().contains("joined") && since.get(1).contains("left"), since.toString());
+        Assertions.assertTrue(since.getFirst().contains("Helper joined") && since.get(1).contains("Helper left"),
+                since.toString());
         // The lead is on another server, which tells them itself.
         Assertions.assertTrue(this.chat.toldTo(this.lead).isEmpty());
         // The helper was moved in, then back out.
@@ -207,10 +207,10 @@ class ChatTest {
     void someoneWhoSwitchedAwayThemselvesIsNotMovedWhenTheTicketEnds() {
         this.chat.here.add(this.owner);
         this.chat.channels.put(this.owner, "carbon:global");
-        this.switcher.sync(7, members());
+        this.switcher.sync(7, members(), this.names);
         this.chat.channels.put(this.owner, "carbon:trade");
 
-        this.switcher.sync(7, Optional.empty());
+        this.switcher.sync(7, Optional.empty(), this.names);
 
         Assertions.assertEquals(Optional.of("carbon:trade"), this.chat.currentChannel(this.owner));
     }
@@ -237,6 +237,9 @@ class ChatTest {
 
     /** Member lookups that answer only when the test completes them, in the order they were asked. */
     private final List<CompletableFuture<Optional<TicketMembers>>> lookups = new ArrayList<>();
+    private final List<Set<UUID>> namesAskedFor = new ArrayList<>();
+    private Supplier<CompletableFuture<Map<UUID, Optional<String>>>> namesLookup =
+            () -> CompletableFuture.completedFuture(this.names);
 
     private @NotNull MembershipListener listener() {
         return new MembershipListener(new MemberLookups() {
@@ -249,7 +252,13 @@ class ChatTest {
             public @NotNull CompletableFuture<Optional<TicketMembers>> ofPlayer(@NotNull UUID player) {
                 return pendingLookup();
             }
-        }, this.switcher, Runnable::run, Logger.getLogger("test"));
+
+            @Override
+            public @NotNull CompletableFuture<Map<UUID, Optional<String>>> namesOf(@NotNull Collection<UUID> players) {
+                ChatTest.this.namesAskedFor.add(Set.copyOf(players));
+                return ChatTest.this.namesLookup.get();
+            }
+        }, this.cache, this.switcher, Runnable::run, Logger.getLogger("test"));
     }
 
     private @NotNull TicketClaimedEvent claimed() {
@@ -365,6 +374,43 @@ class ChatTest {
         // Every ticket ever seen would otherwise be remembered until the server stopped.
         Assertions.assertEquals(0, listener.remembered());
         Assertions.assertFalse(this.cache.isMember(this.owner));
+    }
+
+    @Test
+    void someoneWhoJoinsOrLeavesIsAnnouncedByTheNameThePluginKnowsThemBy() {
+        this.chat.here.add(this.owner);
+        MembershipListener listener = listener();
+        listener.onClaimed(claimed());
+        this.lookups.get(0).complete(members());
+        int before = this.chat.toldTo(this.owner).size();
+
+        listener.onClaimed(claimed());
+        this.lookups.get(1).complete(members(this.helper));
+        listener.onClaimed(claimed());
+        this.lookups.get(2).complete(members());
+
+        // The helper is on another server: their name comes from the plugin, not from this server's files.
+        Assertions.assertEquals(List.of("TICKET » Helper joined the ticket chat.", "TICKET » Helper left the ticket chat."),
+                this.chat.toldTo(this.owner).subList(before, this.chat.toldTo(this.owner).size()));
+        // Asked for everyone who may be named: those on the ticket before, and those on it now.
+        Assertions.assertTrue(this.namesAskedFor.get(2).contains(this.helper));
+    }
+
+    @Test
+    void whenNamesCannotBeLookedUpMembershipIsStillAppliedWithShortIds() {
+        this.chat.here.add(this.owner);
+        this.namesLookup = () -> CompletableFuture.failedFuture(new IllegalStateException("database down"));
+        MembershipListener listener = listener();
+        listener.onClaimed(claimed());
+        this.lookups.get(0).complete(members());
+        int before = this.chat.toldTo(this.owner).size();
+
+        listener.onClaimed(claimed());
+        this.lookups.get(1).complete(members(this.helper));
+
+        Assertions.assertTrue(this.cache.isMember(this.helper));
+        Assertions.assertEquals(List.of("TICKET » " + this.helper.toString().substring(0, 8) + " joined the ticket chat."),
+                this.chat.toldTo(this.owner).subList(before, this.chat.toldTo(this.owner).size()));
     }
 
     @Test

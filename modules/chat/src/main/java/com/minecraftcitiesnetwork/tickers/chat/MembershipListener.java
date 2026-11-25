@@ -12,9 +12,12 @@ import com.minecraftcitiesnetwork.tickers.api.event.TicketRemovedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRequeuedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketTransferredEvent;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -31,6 +34,7 @@ import org.jetbrains.annotations.NotNull;
 public final class MembershipListener implements Listener {
 
     private final MemberLookups lookups;
+    private final MembershipCache cache;
     private final ChatSwitcher switcher;
     private final Executor mainThread;
     private final Logger logger;
@@ -41,9 +45,10 @@ public final class MembershipListener implements Listener {
     /** For each ticket, the number of its newest lookup that has answered or failed. */
     private final Map<Long, Long> newestBack = new HashMap<>();
 
-    public MembershipListener(@NotNull MemberLookups lookups, @NotNull ChatSwitcher switcher,
-                              @NotNull Executor mainThread, @NotNull Logger logger) {
+    public MembershipListener(@NotNull MemberLookups lookups, @NotNull MembershipCache cache,
+                              @NotNull ChatSwitcher switcher, @NotNull Executor mainThread, @NotNull Logger logger) {
         this.lookups = lookups;
+        this.cache = cache;
         this.switcher = switcher;
         this.mainThread = mainThread;
         this.logger = logger;
@@ -103,11 +108,11 @@ public final class MembershipListener implements Listener {
     /** Learns the ticket a player on this server is part of, if any. */
     public void seed(@NotNull UUID player) {
         long number = begin();
-        this.lookups.ofPlayer(player).whenCompleteAsync((members, thrown) -> {
+        this.lookups.ofPlayer(player).thenCompose(this::named).whenCompleteAsync((answer, thrown) -> {
             if (thrown != null) {
                 failed(thrown);
             } else {
-                members.ifPresent(found -> applyIfNewest(found.ticketId(), number, members));
+                answer.members().ifPresent(found -> applyIfNewest(found.ticketId(), number, answer));
             }
             end();
         }, this.mainThread);
@@ -120,9 +125,9 @@ public final class MembershipListener implements Listener {
     /** @param again whether to look once more if this lookup fails */
     private void lookUp(long ticketId, boolean again) {
         long number = begin();
-        this.lookups.ofTicket(ticketId).whenCompleteAsync((members, thrown) -> {
+        this.lookups.ofTicket(ticketId).thenCompose(this::named).whenCompleteAsync((answer, thrown) -> {
             if (thrown == null) {
-                applyIfNewest(ticketId, number, members);
+                applyIfNewest(ticketId, number, answer);
             } else {
                 failed(thrown);
                 // An older answer still on its way is older than the change this lookup was for.
@@ -155,12 +160,47 @@ public final class MembershipListener implements Listener {
      * older answer arriving last would put back members a newer one had removed, and leave them in
      * the chat of a finished ticket.
      */
-    private void applyIfNewest(long ticketId, long number, @NotNull Optional<TicketMembers> members) {
+    private void applyIfNewest(long ticketId, long number, @NotNull Answer answer) {
         if (number < this.newestBack.getOrDefault(ticketId, 0L)) {
             return;
         }
         this.newestBack.put(ticketId, number);
-        this.switcher.sync(ticketId, members);
+        this.switcher.sync(ticketId, answer.members(), answer.names());
+    }
+
+    /** A ticket's members, with the names to announce them by. */
+    private record Answer(@NotNull Optional<TicketMembers> members, @NotNull Map<UUID, Optional<String>> names) {
+    }
+
+    /**
+     * Adds the names of everyone who may be announced: those on the ticket now, and those on it
+     * before, who may have left. Looked up here, before the main thread, because finding the name
+     * of a player who is not on this server can mean reading a file. Names that cannot be looked
+     * up are left out: membership matters more than what someone is called. The same goes for
+     * someone who joined and left again while this answer was on its way, who was on the ticket
+     * neither before it was asked for nor in it.
+     */
+    private @NotNull CompletableFuture<Answer> named(@NotNull Optional<TicketMembers> members) {
+        Set<UUID> involved = new HashSet<>();
+        members.ifPresent(found -> {
+            Set<UUID> before = this.cache.membersOf(found.ticketId());
+            // Nobody is announced when nobody has joined or left, which is most events.
+            if (!before.equals(found.all())) {
+                involved.addAll(found.all());
+                involved.addAll(before);
+            }
+        });
+        if (involved.isEmpty()) {
+            return CompletableFuture.completedFuture(new Answer(members, Map.of()));
+        }
+        // Composed, so that a resolver that throws counts as a failed lookup too.
+        return CompletableFuture.completedFuture(involved).thenCompose(this.lookups::namesOf)
+                .exceptionally(thrown -> {
+                    this.logger.log(Level.WARNING, "Could not look up names for ticket chat. People who join or"
+                            + " leave are shown by short ids.", thrown);
+                    return Map.of();
+                })
+                .thenApply(names -> new Answer(members, names));
     }
 
     /** How many tickets it is keeping a number for. */

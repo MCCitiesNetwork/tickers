@@ -8,6 +8,8 @@ import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -59,8 +61,14 @@ public final class ChatModule extends SimplePluginModule<TickersPlugin> {
                 public @NotNull CompletableFuture<Optional<TicketMembers>> ofPlayer(@NotNull UUID player) {
                     return api.membersOf(player);
                 }
+
+                @Override
+                public @NotNull CompletableFuture<Map<UUID, Optional<String>>> namesOf(
+                        @NotNull Collection<UUID> players) {
+                    return api.names().namesOf(players);
+                }
             };
-            MembershipListener listener = new MembershipListener(lookups, new ChatSwitcher(cache, binding,
+            MembershipListener listener = new MembershipListener(lookups, cache, new ChatSwitcher(cache, binding,
                     plugin.api().chatReturn(), texts, mainThread, plugin.getLogger()), mainThread, plugin.getLogger());
             registerListener(listener);
             // Tickets already being handled when this server started.

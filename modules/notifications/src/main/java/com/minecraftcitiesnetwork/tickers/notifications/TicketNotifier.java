@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.notifications;
 
+import com.minecraftcitiesnetwork.tickers.api.NameResolverApi;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketCancelledEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClaimedEvent;
@@ -226,17 +227,13 @@ public final class TicketNotifier implements Listener {
         return this.directory.namesOf(involved).thenApply(resolved -> {
             Map<String, String> values = new HashMap<>(extra);
             values.put("id", String.valueOf(ticket.id()));
-            values.put("owner", name(ticket.owner(), resolved));
-            values.put("staff", event.actor().map(actor -> name(actor, resolved)).orElse(CONSOLE));
+            values.put("owner", NameResolverApi.display(ticket.owner(), resolved));
+            values.put("staff", event.actor().map(actor -> NameResolverApi.display(actor, resolved)).orElse(CONSOLE));
             values.put("category", ticket.category());
             values.put("description", ticket.description());
-            people.forEach((key, player) -> values.put(key, name(player, resolved)));
+            people.forEach((key, player) -> values.put(key, NameResolverApi.display(player, resolved)));
             return values;
         });
-    }
-
-    private static @NotNull String name(@NotNull UUID player, @NotNull Map<UUID, Optional<String>> resolved) {
-        return resolved.getOrDefault(player, Optional.empty()).orElseGet(() -> player.toString().substring(0, 8));
     }
 
     private Void failed(@NotNull String text, @NotNull Throwable thrown) {

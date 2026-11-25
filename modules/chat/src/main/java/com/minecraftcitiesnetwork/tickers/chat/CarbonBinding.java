@@ -106,13 +106,6 @@ public final class CarbonBinding implements ChatPort {
         local(player).ifPresent(found -> found.sendMessage(message));
     }
 
-    @Override
-    public @NotNull String nameOf(@NotNull UUID player) {
-        return local(player).map(CarbonPlayer::username).orElseGet(() -> Optional
-                .ofNullable(this.server.getOfflinePlayer(player).getName())
-                .orElseGet(() -> player.toString().substring(0, 8)));
-    }
-
     /**
      * The one channel every ticket shares. Who hears a message depends on who sent it. CarbonChat
      * calls a channel from its chat, command and messaging threads, so nothing here may ask the
