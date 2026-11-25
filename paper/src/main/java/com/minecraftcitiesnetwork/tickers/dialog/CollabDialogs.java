@@ -11,7 +11,7 @@ import com.minecraftcitiesnetwork.tickers.config.TierSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.name.Names;
-import com.minecraftcitiesnetwork.tickers.player.Handling;
+import com.minecraftcitiesnetwork.tickers.player.EventEffects;
 import com.minecraftcitiesnetwork.tickers.player.TierResolver;
 import java.util.HashSet;
 import java.util.List;
@@ -35,14 +35,14 @@ public final class CollabDialogs {
     private final CollaborationService collab;
     private final NameResolver names;
     private final TicketReplies replies;
-    private final Handling handling;
+    private final EventEffects effects;
     private final AtomicReference<TierSettings> tiers;
     private final Executor mainThread;
     private final Logger logger;
 
     public CollabDialogs(@NotNull DialogRenderer renderer, @NotNull EscalateBuilder builder,
                          @NotNull CollaborationService collab, @NotNull NameResolver names,
-                         @NotNull TicketReplies replies, @NotNull Handling handling,
+                         @NotNull TicketReplies replies, @NotNull EventEffects effects,
                          @NotNull AtomicReference<TierSettings> tiers, @NotNull Executor mainThread,
             @NotNull Logger logger) {
         this.logger = logger;
@@ -51,7 +51,7 @@ public final class CollabDialogs {
         this.collab = collab;
         this.names = names;
         this.replies = replies;
-        this.handling = handling;
+        this.effects = effects;
         this.tiers = tiers;
         this.mainThread = mainThread;
     }
@@ -88,7 +88,7 @@ public final class CollabDialogs {
             return this.names.namesOf(involved).thenApply(resolved -> (Runnable) () -> {
                 lead.sendMessage(this.replies.escalated(result, Names.display(to, resolved), resolved));
                 if (result instanceof EscalateResult.Escalated) {
-                    this.handling.stopped(lead);
+                    this.effects.ended(lead.getUniqueId());
                 }
             });
         }).thenAcceptAsync(reply -> {

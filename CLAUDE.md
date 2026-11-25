@@ -75,6 +75,8 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   a transfer (`handlingStarted`) and anyone released (`handlingEnded`, from the `released` data).
   Those go through `EventEffects`, which reads what the staff member is handling now before it
   acts: events from different servers can arrive in another order than the changes were made.
+  A command ends its own staff member's effects through `EventEffects.ended` too, never
+  `Handling.stopped` directly: someone can lead one ticket and help on another.
 - **Every server runs the sweeper** (every 5 seconds), so anything it does must be a conditional
   change: a stage change through `TicketTransitions`, `claimNotice` for a reminder,
   `deleteIfExpired` for duty. Never "read, decide, then write unconditionally".
@@ -229,6 +231,8 @@ it with the same jar.
   Every module was seen loading without its plugin; only webhooks was seen working. Ticket
   chat, notifications, placeholders, fireworks and Namebook have not run against their plugins.
 - Transcripts: `/ticket transcript <id> [page]`, and a button on finished tickets in the history.
+- The fixes for the first review (issues #1 to #16) are built. Live checks:
+  `docs/verification/review-fixes.md`.
 - Tuning holds: `hold.grace-seconds`, `hold.notice-seconds` and `away-debounce-seconds` in
   `settings.yml`. The sweep interval and the settle time are constants (`SWEEP_TICKS`,
   `RedisPresence.DEFAULT_SETTLE`).

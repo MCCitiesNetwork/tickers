@@ -303,9 +303,9 @@ public final class TickersPlugin extends JavaPlugin {
                 statsService, pointsService, statsReplies, shopDialogs, historyDialogs,
                 () -> this.shop.get().enabled(), duty, collab, mentors,
                 new CollabDialogs(renderer, new EscalateBuilder(messages.container()), collab, names, replies,
-                        handling, this.tiers, mainThread, getLogger()), transcripts,
+                        eventEffects, this.tiers, mainThread, getLogger()), transcripts,
                 new MentorDialogs(renderer, new MentorBuilder(messages.container()), mentors, names, replies,
-                        mainThread, getLogger()), getLogger());
+                        mainThread, getLogger()), getLogger(), eventEffects);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar().register(
                 TicketCommand.create(commandDependencies), TicketCommand.DESCRIPTION, List.of(TicketCommand.ALIAS)));
 

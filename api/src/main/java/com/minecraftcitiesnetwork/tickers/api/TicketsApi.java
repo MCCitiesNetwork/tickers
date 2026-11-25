@@ -39,6 +39,10 @@ public interface TicketsApi {
      * Each server asks for its own, so that between them the servers reach every offline staff
      * member exactly once.
      *
+     * <p>While who is online cannot be read, or has only just become readable again, everyone
+     * counts as not on the network. That errs towards reaching someone twice, never towards
+     * missing them.
+     *
      * @param tier only staff of this tier, when given
      */
     @NotNull CompletableFuture<List<ProfileView>> offlineStaffLastOn(@NotNull String serverId,

@@ -15,6 +15,7 @@ import com.minecraftcitiesnetwork.tickers.duty.DutyService;
 import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
+import com.minecraftcitiesnetwork.tickers.player.EventEffects;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
 import com.minecraftcitiesnetwork.tickers.shop.LedgerLine;
 import com.minecraftcitiesnetwork.tickers.shop.PointsService;
@@ -109,7 +110,7 @@ public final class TicketCommand {
                                @NotNull DutyService duty, @NotNull CollaborationService collab,
                                @NotNull MentorService mentors, @NotNull CollabDialogs collabDialogs,
                                @NotNull TranscriptService transcripts, @NotNull MentorDialogs mentorDialogs,
-                               @NotNull Logger logger) {
+                               @NotNull Logger logger, @NotNull EventEffects effects) {
     }
 
     public static @NotNull LiteralCommandNode<CommandSourceStack> create(@NotNull Dependencies deps) {
@@ -390,7 +391,7 @@ public final class TicketCommand {
             return ownerNames(deps, handed).thenApply(names -> (Runnable) () -> {
                 lead.sendMessage(deps.replies().transfer(result, targetName, names));
                 if (handed.isPresent()) {
-                    deps.handling().stopped(lead);
+                    deps.effects().ended(lead.getUniqueId());
                 }
             });
         }).thenAcceptAsync(run -> runIfOnline(lead, run), deps.mainThread())
@@ -414,7 +415,7 @@ public final class TicketCommand {
                 .thenCompose(left -> ownerNames(deps, left).thenApply(names -> (Runnable) () -> {
                     helper.sendMessage(deps.replies().left(left, names));
                     if (left.isPresent()) {
-                        deps.handling().stopped(helper);
+                        deps.effects().ended(helper.getUniqueId());
                     }
                 }))
                 .thenAcceptAsync(run -> runIfOnline(helper, run), deps.mainThread())
@@ -606,7 +607,7 @@ public final class TicketCommand {
                     return ownerNames(deps, finished).thenApply(names -> (Runnable) () -> {
                         staff.sendMessage(drop ? deps.replies().drop(result, names) : deps.replies().close(result, names));
                         if (finished.isPresent()) {
-                            deps.handling().stopped(staff);
+                            deps.effects().ended(staff.getUniqueId());
                         }
                     });
                 })

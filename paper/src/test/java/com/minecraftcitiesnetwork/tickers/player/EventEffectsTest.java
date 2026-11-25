@@ -74,13 +74,15 @@ class EventEffectsTest {
     }
 
     @Test
-    void whenTheDatabaseCannotSayTheEventIsTakenAtItsWord() {
+    void whenTheDatabaseCannotSayEffectsAreEndedButNotStarted() {
         this.handlingNow = CompletableFuture.failedFuture(new IllegalStateException("database down"));
 
+        // Starting on a guess could leave them invulnerable for a ticket that has finished, with
+        // nothing coming later to undo it. Ending on a guess only takes away what a claim gives back.
         this.effects.started(this.staff, ticket(7));
         this.effects.ended(this.staff);
 
-        Assertions.assertEquals(List.of("start 7", "stop"), this.done);
+        Assertions.assertEquals(List.of("stop"), this.done);
     }
 
     @Test
