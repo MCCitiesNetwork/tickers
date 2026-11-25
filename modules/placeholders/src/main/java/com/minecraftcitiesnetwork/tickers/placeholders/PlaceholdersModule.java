@@ -2,12 +2,12 @@ package com.minecraftcitiesnetwork.tickers.placeholders;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.SimplePluginModule;
 import com.minecraftcitiesnetwork.tickers.TickersPlugin;
-import com.minecraftcitiesnetwork.tickers.api.TicketsApi;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
 import com.minecraftcitiesnetwork.tickers.config.BackgroundReload;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -27,10 +27,14 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
 
     private static final long TICKS_PER_SECOND = 20;
     private static final int MIN_REFRESH_SECONDS = 5;
+    /** How long one refresh's numbers are waited for before the next refresh is let out without them. */
+    private static final Duration GIVE_UP_AFTER = Duration.ofMinutes(2);
 
     private final PlaceholderCache cache = new PlaceholderCache();
     private @Nullable Runnable unregister;
     private @Nullable BukkitTask refreshTask;
+    /** One for as long as the module runs, so a reload cannot let a second refresh out beside one still out. */
+    private @Nullable PlaceholderRefresher refresher;
     private @Nullable BackgroundReload reloads;
     private volatile int topSize = 10;
 
@@ -54,6 +58,7 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
                     "PlaceholderAPI is enabled but its classes are not reachable from this module.", error);
             return;
         }
+        this.refresher = new PlaceholderRefresher(PlaceholderNumbers.of(plugin.api()), this.cache, GIVE_UP_AFTER);
         apply(plugin, config);
     }
 
@@ -94,18 +99,17 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
 
     /** Main thread: reads who is online here, then asks for fresh numbers in the background. */
     private void refresh(@NotNull TickersPlugin plugin) {
-        TicketsApi api = plugin.api();
+        PlaceholderRefresher current = this.refresher;
+        if (current == null) {
+            return;
+        }
         Set<UUID> staff = new HashSet<>();
         for (Player player : plugin.getServer().getOnlinePlayers()) {
             if (player.hasPermission(Permissions.STAFF)) {
                 staff.add(player.getUniqueId());
             }
         }
-        this.cache.keepOnly(staff);
-        // A failure is already logged by the plugin; the placeholders keep their last numbers.
-        api.queueCounts().thenAccept(this.cache::counts);
-        api.leaderboard(this.topSize).thenAccept(this.cache::top);
-        staff.forEach(player -> api.staffNumbers(player).thenAccept(numbers -> this.cache.staff(player, numbers)));
+        current.refresh(staff, this.topSize);
     }
 
     @Override
@@ -131,6 +135,7 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
         if (this.unregister != null) {
             this.unregister.run();
             this.unregister = null;
+            this.refresher = null;
         }
         super.shutdown(plugin);
     }
