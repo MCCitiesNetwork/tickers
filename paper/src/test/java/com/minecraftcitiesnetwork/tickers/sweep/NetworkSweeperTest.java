@@ -180,7 +180,7 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         this.presence.staffOnline(this.lead, "survival", true);
         sweeper.sweep();
         // Gone again later: the clock must start afresh, not count from the first absence.
-        this.presence.remove(this.lead);
+        this.presence.gone(this.lead);
         this.clock.advance(12);
         sweeper.sweep();
         this.clock.advance(5);

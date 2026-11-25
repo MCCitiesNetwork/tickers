@@ -1,0 +1,264 @@
+package com.minecraftcitiesnetwork.tickers.player;
+
+import com.minecraftcitiesnetwork.tickers.RecordingLog;
+import com.minecraftcitiesnetwork.tickers.network.FakePresence;
+import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Level;
+import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+
+class PresenceWriterTest {
+
+    private final FakePresence presence = new FakePresence();
+    private final RecordingLog log = new RecordingLog();
+    /** What the pool has been given and not yet run. */
+    private final List<Runnable> pool = new ArrayList<>();
+    private final PresenceWriter writer = new PresenceWriter(this.presence, "lobby", this.pool::add, this.log.logger());
+    private final UUID player = UUID.randomUUID();
+
+    private static @NotNull PresenceEntry on(@NotNull String server) {
+        return FakePresence.entryOn(server);
+    }
+
+    private void runThePool() {
+        while (!this.pool.isEmpty()) {
+            this.pool.removeFirst().run();
+        }
+    }
+
+    @Test
+    void aPlayerWhoJoinsIsWrittenAsPresentHere() {
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+
+        Assertions.assertEquals(Optional.of(on("lobby")), this.presence.of(this.player));
+    }
+
+    @Test
+    void aJoinTakesThePlayerFromTheServerTheyWereOn() {
+        this.presence.online(this.player, "survival");
+
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+
+        Assertions.assertEquals("lobby", this.presence.of(this.player).orElseThrow().server());
+    }
+
+    @Test
+    void aRefreshDoesNotTakeAPlayerAnotherServerHolds() {
+        // They switched to survival after this server read its players for the heartbeat.
+        this.presence.online(this.player, "survival");
+
+        this.writer.refresh(Map.of(this.player, on("lobby")));
+        runThePool();
+
+        Assertions.assertEquals("survival", this.presence.of(this.player).orElseThrow().server());
+    }
+
+    @Test
+    void aQuitRemovesThePlayerOnlyWhileTheyAreStillRecordedHere() {
+        UUID switched = UUID.randomUUID();
+        this.presence.online(this.player, "lobby");
+        this.presence.online(switched, "survival");
+
+        this.writer.left(this.player);
+        this.writer.left(switched);
+        runThePool();
+
+        Assertions.assertEquals(Optional.empty(), this.presence.of(this.player));
+        Assertions.assertEquals("survival", this.presence.of(switched).orElseThrow().server());
+    }
+
+    @Test
+    void onlyThePlayersLatestStateIsWrittenSoAQuitCanNeverLandBeforeItsJoin() {
+        this.writer.joined(this.player, on("lobby"));
+        this.writer.refresh(Map.of(this.player, on("lobby")));
+        this.writer.left(this.player);
+        AtomicInteger writes = new AtomicInteger();
+        this.presence.beforeWrite = writes::incrementAndGet;
+        runThePool();
+
+        Assertions.assertEquals(Optional.empty(), this.presence.of(this.player));
+        // One removal: the join and the heartbeat it replaced were never sent.
+        Assertions.assertEquals(1, writes.get());
+    }
+
+    @Test
+    void aRefreshReadBeforeAQuitDoesNotBringThePlayerBack() {
+        this.presence.online(this.player, "lobby");
+
+        this.writer.left(this.player);
+        this.writer.refresh(Map.of(this.player, on("lobby")));
+        runThePool();
+
+        Assertions.assertEquals(Optional.empty(), this.presence.of(this.player));
+    }
+
+    @Test
+    void aRejoinAfterAQuitNotYetWrittenIsAJoin() {
+        this.writer.left(this.player);
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+
+        Assertions.assertEquals(Optional.of(on("lobby")), this.presence.of(this.player));
+    }
+
+    @Test
+    void howeverManyPlayersJoinAtOnceTheyAreWrittenInOneGo() {
+        for (int join = 0; join < 100; join++) {
+            this.writer.joined(UUID.randomUUID(), on("lobby"));
+        }
+        AtomicInteger writes = new AtomicInteger();
+        this.presence.beforeWrite = writes::incrementAndGet;
+        runThePool();
+
+        // With Redis unreachable every write waits for its timeout, so their number must not grow with the players.
+        Assertions.assertEquals(1, writes.get());
+        Assertions.assertEquals(100, this.presence.all().size());
+    }
+
+    @Test
+    void aRefreshOnTopOfAJoinNotYetWrittenIsStillAJoin() {
+        this.presence.online(this.player, "survival");
+        PresenceEntry offDuty = new PresenceEntry("lobby", true, Optional.empty(), false);
+
+        this.writer.joined(this.player, on("lobby"));
+        this.writer.refresh(Map.of(this.player, offDuty));
+        runThePool();
+
+        Assertions.assertEquals(Optional.of(offDuty), this.presence.of(this.player));
+    }
+
+    @Test
+    void howeverManyChangesWaitThePoolHoldsOneWrite() {
+        for (int change = 0; change < 50; change++) {
+            this.writer.joined(UUID.randomUUID(), on("lobby"));
+            this.writer.refresh(Map.of(this.player, on("lobby")));
+        }
+
+        Assertions.assertEquals(1, this.pool.size());
+        runThePool();
+        Assertions.assertEquals(51, this.presence.all().size());
+    }
+
+    @Test
+    void aChangeMadeWhileAWriteIsGoingOutIsWrittenStraightAfterIt() {
+        UUID late = UUID.randomUUID();
+        this.presence.beforeWrite = () -> {
+            this.presence.beforeWrite = () -> { };
+            this.writer.joined(late, on("lobby"));
+        };
+
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+
+        Assertions.assertTrue(this.presence.of(late).isPresent());
+    }
+
+    @Test
+    void aChangeAfterTheWriterHasGoneQuietIsStillWritten() {
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+        this.writer.left(this.player);
+        runThePool();
+
+        Assertions.assertEquals(Optional.empty(), this.presence.of(this.player));
+    }
+
+    @Test
+    void aWriteThatFailsUnexpectedlyIsLoggedAndLaterChangesStillGoOut() {
+        IllegalStateException broken = new IllegalStateException("unexpected");
+        this.presence.beforeWrite = () -> {
+            this.presence.beforeWrite = () -> { };
+            throw broken;
+        };
+
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+        UUID next = UUID.randomUUID();
+        this.writer.joined(next, on("lobby"));
+        runThePool();
+
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+        Assertions.assertSame(broken, this.log.records().getFirst().getThrown());
+        Assertions.assertTrue(this.presence.of(next).isPresent());
+    }
+
+    @Test
+    void aPoolThatRefusesWorkDoesNotStopLaterChanges() {
+        List<Runnable> later = new ArrayList<>();
+        boolean[] refusing = {true};
+        PresenceWriter flaky = new PresenceWriter(this.presence, "lobby", task -> {
+            if (refusing[0]) {
+                throw new RejectedExecutionException("shutting down");
+            }
+            later.add(task);
+        }, this.log.logger());
+
+        flaky.joined(this.player, on("lobby"));
+        refusing[0] = false;
+        UUID next = UUID.randomUUID();
+        flaky.joined(next, on("lobby"));
+
+        Assertions.assertEquals(1, later.size());
+        later.removeFirst().run();
+        // The join the pool refused was kept, and goes out with the next.
+        Assertions.assertEquals(Map.of(this.player, on("lobby"), next, on("lobby")), this.presence.all());
+    }
+
+    @Test
+    void closingRemovesThisServersPlayersAndWritesNothingAfterwards() {
+        UUID elsewhere = UUID.randomUUID();
+        this.presence.online(this.player, "lobby");
+        this.presence.online(elsewhere, "survival");
+        // A heartbeat that was waiting when the server stopped.
+        this.writer.refresh(Map.of(this.player, on("lobby")));
+
+        this.writer.close(List.of(this.player, elsewhere));
+        runThePool();
+        this.writer.joined(UUID.randomUUID(), on("lobby"));
+        runThePool();
+
+        Assertions.assertEquals(Map.of(elsewhere, on("survival")), this.presence.all());
+    }
+
+    @Test
+    void closingWhileRedisIsDownDoesNotWaitOnIt() {
+        this.presence.online(this.player, "lobby");
+        this.presence.healthy = false;
+        AtomicInteger writes = new AtomicInteger();
+        this.presence.beforeWrite = writes::incrementAndGet;
+
+        this.writer.close(List.of(this.player));
+
+        // Each attempt would block the server's shutdown for a timeout; the entries expire by themselves.
+        Assertions.assertEquals(0, writes.get());
+    }
+
+    @Test
+    void aWriteCutShortByClosingSendsNothingMore() {
+        UUID leaving = UUID.randomUUID();
+        this.presence.online(leaving, "lobby");
+        this.writer.joined(this.player, on("lobby"));
+        this.writer.left(leaving);
+        // The server stops while the joins of this batch are going out.
+        this.presence.beforeWrite = () -> {
+            this.presence.beforeWrite = () -> { };
+            this.presence.healthy = false;
+            this.writer.close(List.of());
+            this.presence.healthy = true;
+        };
+
+        runThePool();
+
+        Assertions.assertTrue(this.presence.of(leaving).isPresent());
+    }
+}

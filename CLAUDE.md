@@ -38,7 +38,7 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 | `type` | The sealed `TicketType` with `HelpType` and `ReportType` |
 | `name` | `NameResolver`: names are looked up, never stored on tickets |
 | `network` | Redis: presence, `AwayTracker`, the cross-server event bus, and `EventDelivery` |
-| `player` | Staff effects, join and quit handling, the presence heartbeat, `DutyDelivery`, tiers, and moving staff between servers (`Mover`, `ReturnService`, `ArrivalListener`) |
+| `player` | Staff effects, join and quit handling, `PresenceWriter`, `DutyDelivery`, tiers, and moving staff between servers (`Mover`, `ReturnService`, `ArrivalListener`) |
 | `sweep` | `NetworkSweeper` and the pure `SweepPlanner`: holds, reminders, requeues, duty expiry |
 | `duty` | `DutyService` and `DutyCache`: staff going off duty for a set time |
 | `collab` | `CollaborationService` (transfer, helpers, escalation) and `MentorService` |
@@ -79,6 +79,14 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 - **Act on absence only when `Presence.settled()`**, not `healthy()`. After Redis restarts,
   presence is empty until every server's next heartbeat, and everyone would read as away.
   `settled()` waits 60 seconds after reconnecting.
+- **Presence is written only through `PresenceWriter`**, from the main thread. It keeps each
+  player's latest state and writes in batches on its own thread, so a quit never lands before
+  its join. Only a join takes a player from another server: a heartbeat or duty change is
+  written only while the player is absent or already recorded here (`Presence.refreshAll`), and
+  a quit removes them only while they are recorded here (`removeFrom`). Do not add an
+  unconditional write or delete.
+- **The heartbeat (`HEARTBEAT_TICKS`, 5 seconds) must stay well inside the away debounce.** It
+  is what puts right a presence write that was lost or arrived late.
 - **How long someone has been away is kept in Redis** (`AwayTracker`), not per server, so all
   servers agree when the debounce (`away-debounce-seconds`) has passed. A server switch is a few
   seconds of absence and must stay under it.

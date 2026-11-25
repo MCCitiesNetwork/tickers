@@ -49,7 +49,7 @@ import com.minecraftcitiesnetwork.tickers.player.BukkitMoveTarget;
 import com.minecraftcitiesnetwork.tickers.player.DutyDelivery;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
 import com.minecraftcitiesnetwork.tickers.player.Mover;
-import com.minecraftcitiesnetwork.tickers.player.PresenceHeartbeat;
+import com.minecraftcitiesnetwork.tickers.player.PresenceWriter;
 import com.minecraftcitiesnetwork.tickers.player.ProfileListener;
 import com.minecraftcitiesnetwork.tickers.player.ReturnService;
 import com.minecraftcitiesnetwork.tickers.player.StaffEffects;
@@ -106,7 +106,12 @@ import org.jetbrains.annotations.Nullable;
 public final class TickersPlugin extends JavaPlugin {
 
     private static final int DB_THREADS = 4;
-    private static final long HEARTBEAT_TICKS = 400;
+    /**
+     * How often everyone on this server is written as present again: every 5 seconds. It is what
+     * puts right a presence write that was lost or arrived late, so it must stay well inside the
+     * shortest sensible {@code away-debounce-seconds}, or one lost write puts a ticket on hold.
+     */
+    private static final long HEARTBEAT_TICKS = 100;
     /** How often tickets are checked for holds, reminders and requeues: every 5 seconds. */
     private static final long SWEEP_TICKS = 100;
     private static final int SHUTDOWN_SECONDS = 30;
@@ -119,7 +124,7 @@ public final class TickersPlugin extends JavaPlugin {
     private @Nullable ExecutorState executors;
     private @Nullable MariaDatabase database;
     private @Nullable RedisConnection redis;
-    private @Nullable RedisPresence presence;
+    private @Nullable PresenceWriter presenceWriter;
     private @Nullable ModuleLifecycleManager<TickersPlugin> modules;
     private @Nullable TicketsApi api;
 
@@ -162,7 +167,9 @@ public final class TickersPlugin extends JavaPlugin {
         RedisConnection redisConnection = new RedisConnection(network, executorState.redisExec(), getLogger());
         this.redis = redisConnection;
         RedisPresence redisPresence = new RedisPresence(redisConnection, RedisPresence.DEFAULT_TTL_SECONDS);
-        this.presence = redisPresence;
+        PresenceWriter presenceWriter = new PresenceWriter(redisPresence, network.serverId(),
+                executorState.presenceExec(), getLogger());
+        this.presenceWriter = presenceWriter;
         RedisEventBus bus = new RedisEventBus(redisConnection, network.serverId(), getLogger());
 
         Clock clock = Clock.systemUTC();
@@ -214,7 +221,7 @@ public final class TickersPlugin extends JavaPlugin {
         bus.subscribeDuty(new DutyDelivery(localPlayers, messages.container(), staff -> {
             PresenceEntry entry = localPresence(network.serverId(), dutyCache).get(staff);
             if (entry != null) {
-                dbExec.execute(() -> redisPresence.touch(staff, entry));
+                presenceWriter.refresh(Map.of(staff, entry));
             }
         }, clock, mainThread)::deliver);
         bus.start();
@@ -228,11 +235,12 @@ public final class TickersPlugin extends JavaPlugin {
                 new RejectBuilder(messages.container()), service, details, names, replies, handling,
                 messages.container(), this.menu, this.settings, mainThread);
 
-        getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, redisPresence,
+        getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, presenceWriter,
                 service::waitingCount, collab::handling, effects, messages.container(), this.settings,
                 network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers), this);
+        // The heartbeat: on the main thread, where the players are read.
         getServer().getScheduler().runTaskTimer(this,
-                new PresenceHeartbeat(redisPresence, () -> localPresence(network.serverId(), dutyCache), dbExec),
+                () -> presenceWriter.refresh(localPresence(network.serverId(), dutyCache)),
                 HEARTBEAT_TICKS, HEARTBEAT_TICKS);
         // Every server sweeps. Each change is conditional, so only one of them makes it.
         NetworkSweeper sweeper = new NetworkSweeper(transitions, new SweepStore(mariaDatabase), dutyStore,
@@ -309,16 +317,17 @@ public final class TickersPlugin extends JavaPlugin {
             this.modules.stop();
         }
         getServer().getScheduler().cancelTasks(this);
-        RedisPresence currentPresence = this.presence;
-        if (currentPresence != null) {
+        PresenceWriter currentWriter = this.presenceWriter;
+        if (currentWriter != null) {
             // So nobody on this server reads as online after it stops.
-            getServer().getOnlinePlayers().forEach(player -> currentPresence.remove(player.getUniqueId()));
+            currentWriter.close(getServer().getOnlinePlayers().stream().map(Player::getUniqueId).toList());
         }
         if (this.redis != null) {
             this.redis.close();
         }
         ExecutorState state = this.executors;
         if (state != null) {
+            shutDown(state.presenceExec(), "presence");
             shutDown(state.dbExec(), "database");
             shutDown(state.redisExec(), "Redis");
         }
@@ -350,6 +359,7 @@ public final class TickersPlugin extends JavaPlugin {
         };
         return new ExecutorState(getServer().getScheduler().getMainThreadExecutor(this),
                 Executors.newFixedThreadPool(DB_THREADS, threadFactory),
+                Executors.newSingleThreadExecutor(threadFactory),
                 Executors.newSingleThreadExecutor(threadFactory));
     }
 

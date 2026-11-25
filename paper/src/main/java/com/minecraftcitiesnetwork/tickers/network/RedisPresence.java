@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import redis.clients.jedis.AbstractPipeline;
 import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.params.ScanParams;
 import redis.clients.jedis.params.SetParams;
@@ -26,12 +27,53 @@ public final class RedisPresence implements Presence {
     public static final int DEFAULT_TTL_SECONDS = 60;
     /**
      * How long Redis must have been connected before absence is trusted. It covers the slowest
-     * server's reconnect (retried at most every 30 seconds) plus its next heartbeat (20 seconds).
+     * server's reconnect (retried at most every 30 seconds) plus its next heartbeat, with room to
+     * spare.
      */
     public static final Duration DEFAULT_SETTLE = Duration.ofSeconds(60);
 
     private static final String PREFIX = "tickers:presence:";
     private static final int SCAN_COUNT = 200;
+    /*
+     * Both scripts check an entry's server and then write, in one step, so that another server's
+     * write cannot slip in between. Redis has a compare-and-delete of its own (DELEX), but it
+     * compares the whole value, and the rest of an entry changes while its server stays the same.
+     *
+     * An entry that cannot be read as JSON has no server: a removal leaves it to expire, and a
+     * refresh replaces it. Each script takes many keys, which a Redis Cluster would refuse; the
+     * plugin connects to a single Redis.
+     */
+    private static final String SERVER_OF = """
+            local function serverOf(entry)
+                local read, decoded = pcall(cjson.decode, entry)
+                if read and type(decoded) == 'table' then
+                    return decoded['server']
+                end
+                return nil
+            end
+            """;
+    /** KEYS: presence keys. ARGV: the server. Deletes each key whose entry names that server. */
+    private static final String REMOVE_FROM_SERVER = SERVER_OF + """
+            for _, key in ipairs(KEYS) do
+                local entry = redis.call('GET', key)
+                if entry and serverOf(entry) == ARGV[1] then
+                    redis.call('DEL', key)
+                end
+            end
+            """;
+    /**
+     * KEYS: presence keys. ARGV: the server, the time-to-live in seconds, then one entry for each
+     * key. Writes each entry whose key is absent, unreadable or already names that server.
+     */
+    private static final String REFRESH_ON_SERVER = SERVER_OF + """
+            for index, key in ipairs(KEYS) do
+                local entry = redis.call('GET', key)
+                local server = entry and serverOf(entry)
+                if not server or server == ARGV[1] then
+                    redis.call('SET', key, ARGV[index + 2], 'EX', ARGV[2])
+                end
+            end
+            """;
 
     private final RedisConnection redis;
     private final int ttlSeconds;
@@ -102,20 +144,49 @@ public final class RedisPresence implements Presence {
     }
 
     @Override
-    public void touch(@NotNull UUID player, @NotNull PresenceEntry entry) {
-        try {
-            this.redis.client().set(PREFIX + player, toJson(entry), SetParams.setParams().ex(this.ttlSeconds));
+    public void touchAll(@NotNull Map<UUID, PresenceEntry> present) {
+        if (present.isEmpty()) {
+            return;
+        }
+        // One round trip, so an unreachable Redis costs one timeout, not one for each player.
+        try (AbstractPipeline pipeline = this.redis.client().pipelined()) {
+            SetParams expiring = SetParams.setParams().ex(this.ttlSeconds);
+            present.forEach((player, entry) -> pipeline.set(PREFIX + player, toJson(entry), expiring));
+            pipeline.sync();
         } catch (JedisException ex) {
             // The subscription loop already reports the outage; presence simply lapses.
         }
     }
 
     @Override
-    public void remove(@NotNull UUID player) {
+    public void refreshAll(@NotNull String server, @NotNull Map<UUID, PresenceEntry> present) {
+        if (present.isEmpty()) {
+            return;
+        }
+        List<String> keys = new ArrayList<>();
+        List<String> arguments = new ArrayList<>(List.of(server, String.valueOf(this.ttlSeconds)));
+        present.forEach((player, entry) -> {
+            keys.add(PREFIX + player);
+            arguments.add(toJson(entry));
+        });
+        // One round trip, so an unreachable Redis costs one timeout, not one for each player.
         try {
-            this.redis.client().del(PREFIX + player);
+            this.redis.client().eval(REFRESH_ON_SERVER, keys, arguments);
         } catch (JedisException ex) {
-            // The key expires by itself within its time-to-live.
+            // As for touch.
+        }
+    }
+
+    @Override
+    public void removeFrom(@NotNull String server, @NotNull Collection<UUID> players) {
+        if (players.isEmpty()) {
+            return;
+        }
+        List<String> keys = players.stream().map(player -> PREFIX + player).toList();
+        try {
+            this.redis.client().eval(REMOVE_FROM_SERVER, keys, List.of(server));
+        } catch (JedisException ex) {
+            // The keys expire by themselves within their time-to-live.
         }
     }
 

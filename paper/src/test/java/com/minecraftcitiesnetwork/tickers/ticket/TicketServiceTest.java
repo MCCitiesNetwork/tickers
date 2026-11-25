@@ -89,7 +89,7 @@ class TicketServiceTest extends AbstractDatabaseTest {
 
         // With Redis down nobody reads as present, so the check is skipped rather than blocking everyone.
         FakePresence down = this.presence;
-        down.remove(down.all().keySet().iterator().next());
+        down.gone(down.all().keySet().iterator().next());
         down.healthy = false;
         Assertions.assertInstanceOf(OpenResult.Opened.class, open(UUID.randomUUID()));
     }

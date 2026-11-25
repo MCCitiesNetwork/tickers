@@ -7,7 +7,6 @@ import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.config.Tier;
 import com.minecraftcitiesnetwork.tickers.config.TierSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
-import com.minecraftcitiesnetwork.tickers.network.Presence;
 import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
 import com.minecraftcitiesnetwork.tickers.storage.Profile;
 import java.time.Clock;
@@ -36,7 +35,7 @@ import org.jetbrains.annotations.NotNull;
 public final class ProfileListener implements Listener {
 
     private final Consumer<Profile> recordProfile;
-    private final Presence presence;
+    private final PresenceWriter presenceWriter;
     private final Supplier<CompletableFuture<Integer>> waitingCount;
     private final Function<UUID, CompletableFuture<Optional<Ticket>>> leading;
     private final StaffEffects effects;
@@ -55,7 +54,7 @@ public final class ProfileListener implements Listener {
      * @param leading       the ticket a staff member is leading right now
      * @param onDuty        whether a staff member is taking tickets
      */
-    public ProfileListener(@NotNull Consumer<Profile> recordProfile, @NotNull Presence presence,
+    public ProfileListener(@NotNull Consumer<Profile> recordProfile, @NotNull PresenceWriter presenceWriter,
                            @NotNull Supplier<CompletableFuture<Integer>> waitingCount,
                            @NotNull Function<UUID, CompletableFuture<Optional<Ticket>>> leading,
                            @NotNull StaffEffects effects, @NotNull MessageContainer messages,
@@ -63,7 +62,7 @@ public final class ProfileListener implements Listener {
                            @NotNull Clock clock, @NotNull Executor ioExecutor, @NotNull Executor mainThread,
                            @NotNull Predicate<UUID> onDuty, @NotNull AtomicReference<TierSettings> tiers) {
         this.recordProfile = recordProfile;
-        this.presence = presence;
+        this.presenceWriter = presenceWriter;
         this.waitingCount = waitingCount;
         this.leading = leading;
         this.effects = effects;
@@ -98,10 +97,9 @@ public final class ProfileListener implements Listener {
                 this.clock.instant().truncatedTo(ChronoUnit.SECONDS), staff, tier);
         // Players who are not staff always count as on duty: the flag only means something for staff.
         PresenceEntry entry = new PresenceEntry(this.serverId, staff, tier, !staff || this.onDuty.test(player));
-        this.ioExecutor.execute(() -> {
-            this.recordProfile.accept(profile);
-            this.presence.touch(player, entry);
-        });
+        // Separate tasks: a profile that cannot be stored must not cost the player their presence.
+        this.ioExecutor.execute(() -> this.recordProfile.accept(profile));
+        this.presenceWriter.joined(player, entry);
         if (!staff) {
             return;
         }
@@ -118,7 +116,7 @@ public final class ProfileListener implements Listener {
 
     void left(@NotNull UUID player) {
         this.effects.forget(player);
-        this.ioExecutor.execute(() -> this.presence.remove(player));
+        this.presenceWriter.left(player);
     }
 
     private @NotNull Component joinNotice(int count) {

@@ -14,9 +14,16 @@ public final class FakePresence implements Presence {
     private final Map<UUID, PresenceEntry> entries = new ConcurrentHashMap<>();
     public volatile boolean healthy = true;
     public volatile boolean settled = true;
+    /** Runs as each write starts, for a test to act while a write is going out, or to make it fail. */
+    public volatile Runnable beforeWrite = () -> { };
+
+    /** An ordinary player, not staff, on a server. */
+    public static @NotNull PresenceEntry entryOn(@NotNull String server) {
+        return new PresenceEntry(server, false, Optional.empty(), true);
+    }
 
     public @NotNull FakePresence online(@NotNull UUID player, @NotNull String server) {
-        this.entries.put(player, new PresenceEntry(server, false, Optional.empty(), true));
+        this.entries.put(player, entryOn(server));
         return this;
     }
 
@@ -53,12 +60,35 @@ public final class FakePresence implements Presence {
     }
 
     @Override
-    public void touch(@NotNull UUID player, @NotNull PresenceEntry entry) {
-        this.entries.put(player, entry);
+    public void touchAll(@NotNull Map<UUID, PresenceEntry> present) {
+        this.beforeWrite.run();
+        this.entries.putAll(present);
     }
 
     @Override
-    public void remove(@NotNull UUID player) {
+    public void refreshAll(@NotNull String server, @NotNull Map<UUID, PresenceEntry> present) {
+        this.beforeWrite.run();
+        present.forEach((player, entry) -> {
+            PresenceEntry held = this.entries.get(player);
+            if (held == null || held.server().equals(server)) {
+                this.entries.put(player, entry);
+            }
+        });
+    }
+
+    @Override
+    public void removeFrom(@NotNull String server, @NotNull Collection<UUID> players) {
+        this.beforeWrite.run();
+        for (UUID player : players) {
+            PresenceEntry entry = this.entries.get(player);
+            if (entry != null && entry.server().equals(server)) {
+                this.entries.remove(player);
+            }
+        }
+    }
+
+    /** For a test to make a player absent, whichever server they were on. */
+    public void gone(@NotNull UUID player) {
         this.entries.remove(player);
     }
 

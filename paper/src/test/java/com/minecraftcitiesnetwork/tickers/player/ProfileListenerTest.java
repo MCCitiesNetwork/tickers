@@ -19,7 +19,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -36,15 +39,49 @@ class ProfileListenerTest {
     private final FakePlayerState state = new FakePlayerState();
     private final UUID player = UUID.randomUUID();
     private boolean onDuty = true;
+    private Consumer<Profile> recordProfile = this.recorded::add;
+    private Executor ioExecutor = Runnable::run;
     private int waiting;
     private Optional<Ticket> leading = Optional.empty();
 
     private @NotNull ProfileListener listener() {
-        return new ProfileListener(this.recorded::add, this.presence,
-                () -> CompletableFuture.completedFuture(this.waiting),
+        return new ProfileListener(this.recordProfile, new PresenceWriter(this.presence, "lobby", Runnable::run,
+                Logger.getLogger("test")), () -> CompletableFuture.completedFuture(this.waiting),
                 staff -> CompletableFuture.completedFuture(this.leading), this.effects, this.messages, this.settings,
-                "lobby", Clock.fixed(NOW, ZoneOffset.UTC), Runnable::run, Runnable::run, staff -> this.onDuty,
+                "lobby", Clock.fixed(NOW, ZoneOffset.UTC), this.ioExecutor, Runnable::run, staff -> this.onDuty,
                 new AtomicReference<>(TestTiers.shipped()));
+    }
+
+    @Test
+    void leavingDoesNotRemoveThePresenceAnotherServerWrote() {
+        ProfileListener listener = listener();
+        listener.joined(this.player, "Steve", false, Optional.empty(), this.state);
+        // The player switched server, and the other server's join was written first.
+        this.presence.online(this.player, "survival");
+
+        listener.left(this.player);
+
+        Assertions.assertEquals("survival", this.presence.of(this.player).orElseThrow().server());
+    }
+
+    @Test
+    void aProfileThatCannotBeStoredDoesNotCostThePlayerTheirPresence() {
+        this.recordProfile = profile -> {
+            throw new IllegalStateException("database down");
+        };
+        // A pool thread dies with the exception; whoever queued the task never sees it.
+        this.ioExecutor = task -> {
+            try {
+                task.run();
+            } catch (RuntimeException ignored) {
+                // As a pool would.
+            }
+        };
+        ProfileListener listener = listener();
+
+        listener.joined(this.player, "Steve", false, Optional.empty(), this.state);
+
+        Assertions.assertTrue(this.presence.of(this.player).isPresent());
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -57,7 +58,7 @@ class RedisPresenceTest extends AbstractRedisTest {
         presence.touch(player, entry);
         Assertions.assertEquals(Optional.of(entry), presence.of(player));
 
-        presence.remove(player);
+        presence.removeFrom("lobby", List.of(player));
         Assertions.assertEquals(Optional.empty(), presence.of(player));
     }
 
@@ -92,5 +93,137 @@ class RedisPresenceTest extends AbstractRedisTest {
 
         presence.touch(UUID.randomUUID(), new PresenceEntry("survival", true, Optional.empty(), true));
         Assertions.assertTrue(presence.anyStaffOnDuty());
+    }
+
+    @Test
+    void removingFromAServerLeavesAnEntryAnotherServerHasSinceWritten() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+        UUID switched = UUID.randomUUID();
+        UUID left = UUID.randomUUID();
+        PresenceEntry onSurvival = new PresenceEntry("survival", false, Optional.empty(), true);
+        // The player switched to survival, whose join was written before lobby's quit.
+        presence.touch(switched, onSurvival);
+        presence.touch(left, new PresenceEntry("lobby", false, Optional.empty(), true));
+
+        presence.removeFrom("lobby", List.of(switched, left, UUID.randomUUID()));
+
+        Assertions.assertEquals(Optional.of(onSurvival), presence.of(switched));
+        Assertions.assertEquals(Optional.empty(), presence.of(left));
+    }
+
+    @Test
+    void removingNobodyDoesNothing() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+
+        Assertions.assertDoesNotThrow(() -> presence.removeFrom("lobby", List.of()));
+    }
+
+    @Test
+    void aRefreshWritesPlayersWhoAreAbsentOrAlreadyOnThatServer() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+        UUID fresh = UUID.randomUUID();
+        UUID known = UUID.randomUUID();
+        PresenceEntry freshEntry = new PresenceEntry("lobby", false, Optional.empty(), true);
+        PresenceEntry offDuty = new PresenceEntry("lobby", true, Optional.of("helper"), false);
+        presence.touch(known, new PresenceEntry("lobby", true, Optional.of("helper"), true));
+
+        presence.refreshAll("lobby", Map.of(fresh, freshEntry, known, offDuty));
+        presence.refreshAll("lobby", Map.of());
+
+        Assertions.assertEquals(Map.of(fresh, freshEntry, known, offDuty), presence.all());
+        Assertions.assertTrue(this.connection.client().ttl("tickers:presence:" + fresh) > 0);
+    }
+
+    @Test
+    void aRefreshDoesNotTakeAPlayerAnotherServerHasSinceClaimed() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+        UUID switched = UUID.randomUUID();
+        PresenceEntry onSurvival = new PresenceEntry("survival", false, Optional.empty(), true);
+        // The player joined survival after lobby read its players for this heartbeat.
+        presence.touch(switched, onSurvival);
+
+        presence.refreshAll("lobby", Map.of(switched, new PresenceEntry("lobby", false, Optional.empty(), true)));
+
+        Assertions.assertEquals(Optional.of(onSurvival), presence.of(switched));
+    }
+
+    @Test
+    void aRefreshOfSeveralPlayersGivesEachTheirOwnEntry() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+        Map<UUID, PresenceEntry> lobby = new LinkedHashMap<>();
+        UUID elsewhere = UUID.randomUUID();
+        presence.touch(elsewhere, new PresenceEntry("survival", false, Optional.empty(), true));
+        for (String tier : List.of("helper", "moderator", "admin", "owner")) {
+            lobby.put(UUID.randomUUID(), new PresenceEntry("lobby", true, Optional.of(tier), true));
+        }
+        Map<UUID, PresenceEntry> refreshed = new LinkedHashMap<>(lobby);
+        // In the middle, so a slip in lining entries up with keys would show on the players after it.
+        refreshed.put(elsewhere, new PresenceEntry("lobby", false, Optional.empty(), true));
+        UUID last = UUID.randomUUID();
+        refreshed.put(last, new PresenceEntry("lobby", true, Optional.of("trainee"), false));
+        lobby.put(last, refreshed.get(last));
+
+        presence.refreshAll("lobby", refreshed);
+
+        Assertions.assertEquals(lobby, presence.ofAll(lobby.keySet()));
+        Assertions.assertEquals("survival", presence.of(elsewhere).orElseThrow().server());
+    }
+
+    @Test
+    void anEntryThatCannotBeReadIsReplacedByARefreshAndDoesNotStopTheOthers() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+        UUID corrupt = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        PresenceEntry entry = new PresenceEntry("lobby", false, Optional.empty(), true);
+        this.connection.client().set("tickers:presence:" + corrupt, "not json");
+        Map<UUID, PresenceEntry> refreshed = new LinkedHashMap<>();
+        refreshed.put(corrupt, entry);
+        refreshed.put(other, entry);
+
+        presence.refreshAll("lobby", refreshed);
+
+        Assertions.assertEquals(Map.of(corrupt, entry, other, entry), presence.ofAll(List.of(corrupt, other)));
+    }
+
+    @Test
+    void anEntryThatCannotBeReadIsLeftByARemovalAndDoesNotStopTheOthers() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+        UUID corrupt = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        this.connection.client().set("tickers:presence:" + corrupt, "not json");
+        presence.touch(other, new PresenceEntry("lobby", false, Optional.empty(), true));
+
+        presence.removeFrom("lobby", List.of(corrupt, other));
+
+        Assertions.assertEquals(Optional.empty(), presence.of(other));
+        Assertions.assertEquals("not json", this.connection.client().get("tickers:presence:" + corrupt));
+    }
+
+    @Test
+    void severalPlayersTouchedAtOnceEachGetTheirEntryWhateverWasThereBefore() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+        UUID arriving = UUID.randomUUID();
+        UUID fresh = UUID.randomUUID();
+        PresenceEntry lobby = new PresenceEntry("lobby", false, Optional.empty(), true);
+        presence.touch(arriving, new PresenceEntry("survival", false, Optional.empty(), true));
+
+        presence.touchAll(Map.of(arriving, lobby, fresh, lobby));
+        presence.touchAll(Map.of());
+
+        Assertions.assertEquals(Map.of(arriving, lobby, fresh, lobby), presence.all());
+        Assertions.assertTrue(this.connection.client().ttl("tickers:presence:" + fresh) > 0);
+    }
+
+    @Test
+    void aRefreshRenewsTheTimeAnEntryHasLeft() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+        UUID player = UUID.randomUUID();
+        PresenceEntry entry = new PresenceEntry("lobby", false, Optional.empty(), true);
+        presence.touch(player, entry);
+        this.connection.client().expire("tickers:presence:" + player, 5);
+
+        presence.refreshAll("lobby", Map.of(player, entry));
+
+        Assertions.assertTrue(this.connection.client().ttl("tickers:presence:" + player) > 5);
     }
 }

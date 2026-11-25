@@ -24,10 +24,29 @@ public interface Presence {
 
     boolean anyStaffOnDuty();
 
-    /** Records a player as present, until the entry's time-to-live runs out. */
-    void touch(@NotNull UUID player, @NotNull PresenceEntry entry);
+    /**
+     * Records players as present, until their entries' time-to-live runs out, whatever was
+     * recorded before. For a join: the player is on that server now.
+     */
+    void touchAll(@NotNull Map<UUID, PresenceEntry> present);
 
-    void remove(@NotNull UUID player);
+    default void touch(@NotNull UUID player, @NotNull PresenceEntry entry) {
+        touchAll(Map.of(player, entry));
+    }
+
+    /**
+     * Renews players a server already holds: each is recorded only if absent or already recorded
+     * on that server. What a server knew a moment ago must not take a player from the server they
+     * have joined since.
+     */
+    void refreshAll(@NotNull String server, @NotNull Map<UUID, PresenceEntry> present);
+
+    /**
+     * Records players as gone from a server. An entry another server has written since is left
+     * alone: a player who switched server is present there, and the two servers' writes can land
+     * in either order.
+     */
+    void removeFrom(@NotNull String server, @NotNull Collection<UUID> players);
 
     /** Whether presence can be read right now. */
     boolean healthy();
