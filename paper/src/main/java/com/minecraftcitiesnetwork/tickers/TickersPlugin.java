@@ -86,7 +86,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -274,11 +273,12 @@ public final class TickersPlugin extends JavaPlugin {
         HistoryDialogs historyDialogs = new HistoryDialogs(renderer, statsService, details, names, statsReplies,
                 replies, transcripts, mainThread, getLogger());
 
+        LoggedTasks reloads = new LoggedTasks(dbExec, getLogger());
         Reloader reloader = new Reloader(files, messages, this.settings, this.menu, this.shop, this.tiers,
                 bundled, getLogger());
         TicketCommand.Dependencies commandDependencies = new TicketCommand.Dependencies(service, details, replies,
                 menus, queues, handling, names,
-                () -> CompletableFuture.supplyAsync(() -> {
+                () -> reloads.supply("reload the settings", () -> {
                     boolean loaded = reloader.reload();
                     if (loaded) {
                         menuBuilder.problems(this.menu.get()).forEach(getLogger()::warning);
@@ -290,7 +290,7 @@ public final class TickersPlugin extends JavaPlugin {
                         });
                     }
                     return loaded;
-                }, dbExec),
+                }),
                 getPluginMeta().getVersion(), String.join(", ", getPluginMeta().getAuthors()), mainThread,
                 statsService, pointsService, statsReplies, shopDialogs, historyDialogs,
                 () -> this.shop.get().enabled(), duty, collab, mentors,
