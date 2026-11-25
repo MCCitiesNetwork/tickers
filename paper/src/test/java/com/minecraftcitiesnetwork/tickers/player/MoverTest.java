@@ -105,6 +105,14 @@ class MoverTest extends AbstractDatabaseTest {
         Assertions.assertEquals(new MoveResult.Unavailable(), this.mover.moveTo(this.staff, this.owner, 7).join());
     }
 
+    @Test
+    void justAfterRedisComesBackAnOwnerWhoCannotBeFoundIsNotCalledOffline() {
+        // Presence is readable again but still empty: no server has reported its players yet.
+        this.presence.settled = false;
+
+        Assertions.assertEquals(new MoveResult.Unavailable(), this.mover.moveTo(this.staff, this.owner, 7).join());
+    }
+
     // --- returning
 
     @Test

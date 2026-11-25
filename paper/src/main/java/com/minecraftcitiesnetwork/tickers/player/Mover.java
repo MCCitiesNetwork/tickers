@@ -69,7 +69,9 @@ public final class Mover {
         }
         Optional<PresenceEntry> where = this.presence.of(owner);
         if (where.isEmpty()) {
-            return new Prepared(new MoveResult.OwnerOffline(), Optional.empty());
+            // Just after Redis comes back, an owner who cannot be found may simply not be reported yet.
+            return new Prepared(this.presence.settled() ? new MoveResult.OwnerOffline()
+                    : new MoveResult.Unavailable(), Optional.empty());
         }
         String server = where.get().server();
         ServerAddress address = this.network.servers().get(server);

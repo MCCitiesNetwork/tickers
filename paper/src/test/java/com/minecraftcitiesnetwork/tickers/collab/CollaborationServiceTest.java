@@ -211,6 +211,21 @@ class CollaborationServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void justAfterRedisComesBackNobodyIsCalledOfflineOrUnavailable() {
+        claimed();
+        // Presence is readable again but still empty: no server has reported its players yet.
+        this.presence.settled = false;
+
+        // An empty list of candidates would be a guess, not a fact.
+        Assertions.assertInstanceOf(EscalationOptions.Unavailable.class,
+                this.service.escalationOptions(this.lead, "Mod", Optional.of("helper")).join());
+        Assertions.assertFalse(types().contains(TicketEventType.ESCALATION_UNAVAILABLE));
+        // Whether the other staff member is online is not known, so it is not what refuses a transfer.
+        Assertions.assertFalse(this.service.transfer(this.lead, "Mod", this.other).join()
+                instanceof TransferResult.TargetOffline);
+    }
+
+    @Test
     void escalatingWithNobodyAvailablePublishesUnavailableWithTheTier() {
         claimed();
 

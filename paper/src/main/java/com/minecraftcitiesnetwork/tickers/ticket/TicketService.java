@@ -86,9 +86,12 @@ public final class TicketService {
         });
     }
 
-    /** Whether a ticket may be opened given who is on duty. True when the rule is off or presence cannot be read. */
+    /**
+     * Whether a ticket may be opened given who is on duty. True when the rule is off, or presence
+     * cannot be trusted to say that nobody is.
+     */
     public boolean mayOpenWithoutStaff() {
-        if (!this.settings.get().blockWithoutStaff() || !this.presence.healthy()) {
+        if (!this.settings.get().blockWithoutStaff() || !this.presence.settled()) {
             return true;
         }
         return this.presence.anyStaffOnDuty();
@@ -170,13 +173,14 @@ public final class TicketService {
 
     /**
      * Claims the oldest waiting ticket this staff member can take: not their own, and with its
-     * owner online. When presence cannot be read, every owner counts as online.
+     * owner online. When presence cannot be trusted, every owner counts as online.
      */
     public @NotNull CompletableFuture<NextResult> next(@NotNull UUID staff, @NotNull String staffName,
                                                        @NotNull Optional<String> category) {
         return async("take the next ticket", () -> {
             boolean sawWaiting = false;
-            boolean trustPresence = this.presence.healthy();
+            // settled, not healthy: just after Redis comes back, presence reads but is still empty.
+            boolean trustPresence = this.presence.settled();
             for (int offset = 0; ; offset += NEXT_BATCH) {
                 List<Ticket> batch = this.repository.queue(offset, NEXT_BATCH, category, Optional.empty());
                 if (batch.isEmpty()) {

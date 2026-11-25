@@ -80,10 +80,10 @@ public final class CollaborationService {
 
     /**
      * Whether the target can be handed a ticket at all, from presence and duty. When presence
-     * cannot be read, who is online is unknown, so only duty is checked.
+     * cannot be trusted, who is online is unknown, so only duty is checked.
      */
     private @NotNull Optional<TransferResult> whyNotAvailable(@NotNull UUID target) {
-        if (this.presence.healthy()) {
+        if (this.presence.settled()) {
             Optional<PresenceEntry> entry = this.presence.of(target);
             if (entry.isEmpty()) {
                 return Optional.of(new TransferResult.TargetOffline());
@@ -189,7 +189,8 @@ public final class CollaborationService {
         if (tier.isEmpty()) {
             return new EscalationOptions.NoHigherTier();
         }
-        if (!this.presence.healthy()) {
+        // Not settled, the list of who is free would be short of everyone not yet reported.
+        if (!this.presence.settled()) {
             return new EscalationOptions.Unavailable();
         }
         List<EscalationCandidate> candidates = new ArrayList<>();

@@ -110,6 +110,18 @@ class TicketServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void justAfterRedisComesBackNobodyIsTreatedAsOffline() {
+        // Presence is readable again but still empty: no server has reported its players yet.
+        this.presence.settled = false;
+        this.settings.set(TestSettings.with("block-without-staff", true));
+        UUID owner = UUID.randomUUID();
+
+        Assertions.assertInstanceOf(OpenResult.Opened.class, open(owner));
+        Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+    }
+
+    @Test
     void nextWithNobodyOnlineIsNoneOnlineAndWithNoTicketsIsNoneWaiting() {
         Assertions.assertInstanceOf(NextResult.NoneWaiting.class,
                 this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
