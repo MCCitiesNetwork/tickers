@@ -34,9 +34,7 @@ public final class RedisConnection implements Closeable {
     private final RedisClient client;
     private final ExecutorService redisExecutor;
     private final Logger logger;
-    private volatile boolean healthy;
-    /** {@code System.nanoTime()} when the subscription last connected. Only meaningful while healthy. */
-    private volatile long healthySinceNanos;
+    private final ConnectionHealth health = new ConnectionHealth(System::nanoTime);
     private volatile boolean closed;
     private volatile @Nullable JedisPubSub subscription;
 
@@ -87,8 +85,7 @@ public final class RedisConnection implements Closeable {
             JedisPubSub pubSub = new JedisPubSub() {
                 @Override
                 public void onSubscribe(String subscribedChannel, int subscribedChannels) {
-                    RedisConnection.this.healthySinceNanos = System.nanoTime();
-                    RedisConnection.this.healthy = true;
+                    RedisConnection.this.health.connected();
                     if (warned.getAndSet(false)) {
                         RedisConnection.this.logger.info("Reconnected to Redis. Alerts reach every server again.");
                     }
@@ -100,13 +97,10 @@ public final class RedisConnection implements Closeable {
                 }
             };
             this.subscription = pubSub;
-            boolean wasConnected = false;
             try {
                 // Blocks for as long as the subscription lives.
                 this.client.subscribe(pubSub, channel);
-                wasConnected = this.healthy;
             } catch (RuntimeException ex) {
-                wasConnected = this.healthy;
                 if (this.closed) {
                     return;
                 }
@@ -116,7 +110,8 @@ public final class RedisConnection implements Closeable {
                             + " working, but alerts reach only this server until it is back.");
                 }
             }
-            this.healthy = false;
+            boolean wasConnected = this.health.healthy();
+            this.health.disconnected();
             if (this.closed) {
                 return;
             }
@@ -136,19 +131,18 @@ public final class RedisConnection implements Closeable {
 
     /** Whether the subscription is connected, which is the plugin's measure of Redis being up. */
     public boolean healthy() {
-        return this.healthy;
+        return this.health.healthy();
     }
 
     /** How long the subscription has been connected without a break; empty while it is not. */
     public @NotNull Optional<Duration> healthyFor() {
-        long since = this.healthySinceNanos;
-        return this.healthy ? Optional.of(Duration.ofNanos(System.nanoTime() - since)) : Optional.empty();
+        return this.health.healthyFor();
     }
 
     @Override
     public void close() {
         this.closed = true;
-        this.healthy = false;
+        this.health.close();
         JedisPubSub current = this.subscription;
         if (current != null && current.isSubscribed()) {
             try {
