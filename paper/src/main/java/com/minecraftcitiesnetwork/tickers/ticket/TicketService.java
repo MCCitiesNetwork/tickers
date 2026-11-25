@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.ticket;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
@@ -22,7 +23,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -389,9 +389,7 @@ public final class TicketService {
 
     private void logFailure(@NotNull String what, Throwable thrown) {
         if (thrown != null) {
-            Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
-                    ? thrown.getCause() : thrown;
-            this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
+            this.logger.log(Level.SEVERE, "Could not " + what + ".", LoggedTasks.cause(thrown));
         }
     }
 }

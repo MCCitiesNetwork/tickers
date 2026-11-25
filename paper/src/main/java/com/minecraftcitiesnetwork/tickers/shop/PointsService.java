@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.shop;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.config.ShopReward;
 import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
 import com.minecraftcitiesnetwork.tickers.storage.PointsStore;
@@ -11,11 +12,9 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -31,16 +30,14 @@ public final class PointsService {
     private final PointsStore store;
     private final AtomicReference<ShopSettings> shop;
     private final Clock clock;
-    private final Executor dbExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
 
     public PointsService(@NotNull PointsStore store, @NotNull AtomicReference<ShopSettings> shop,
                          @NotNull Clock clock, @NotNull Executor dbExecutor, @NotNull Logger logger) {
         this.store = store;
         this.shop = shop;
         this.clock = clock;
-        this.dbExecutor = dbExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
     public @NotNull CompletableFuture<Long> balance(@NotNull UUID staff) {
@@ -104,12 +101,6 @@ public final class PointsService {
     }
 
     private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return CompletableFuture.supplyAsync(work, this.dbExecutor).whenComplete((result, thrown) -> {
-            if (thrown != null) {
-                Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
-                        ? thrown.getCause() : thrown;
-                this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
-            }
-        });
+        return this.tasks.supply(what, work);
     }
 }

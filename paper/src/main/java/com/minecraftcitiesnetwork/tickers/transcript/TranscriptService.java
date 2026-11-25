@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.transcript;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.TranscriptWriter;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.storage.TranscriptStore;
@@ -7,7 +8,6 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
@@ -40,7 +40,7 @@ public final class TranscriptService implements TranscriptWriter {
         CompletableFuture.runAsync(() -> this.store.add(ticketId, sender, plainText, sentTime), this.dbExecutor)
                 .exceptionally(thrown -> {
                     this.logger.log(Level.SEVERE, "Could not save a ticket chat message for ticket " + ticketId + ".",
-                            unwrap(thrown));
+                            LoggedTasks.cause(thrown));
                     return null;
                 });
     }
@@ -55,7 +55,7 @@ public final class TranscriptService implements TranscriptWriter {
                     pages);
         }, this.dbExecutor).whenComplete((result, thrown) -> {
             if (thrown != null) {
-                this.logger.log(Level.SEVERE, "Could not read a ticket's transcript.", unwrap(thrown));
+                this.logger.log(Level.SEVERE, "Could not read a ticket's transcript.", LoggedTasks.cause(thrown));
             }
         });
     }
@@ -63,9 +63,5 @@ public final class TranscriptService implements TranscriptWriter {
     /** The time zone transcript times are shown in. */
     public @NotNull ZoneId zone() {
         return this.settings.get().zone();
-    }
-
-    private static @NotNull Throwable unwrap(@NotNull Throwable thrown) {
-        return thrown instanceof CompletionException && thrown.getCause() != null ? thrown.getCause() : thrown;
     }
 }

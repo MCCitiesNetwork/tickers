@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.stats;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.storage.StatsStore;
 import java.time.Clock;
@@ -8,11 +9,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -25,16 +24,14 @@ public final class StatsService {
     private final StatsStore store;
     private final AtomicReference<TicketSettings> settings;
     private final Clock clock;
-    private final Executor dbExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
 
     public StatsService(@NotNull StatsStore store, @NotNull AtomicReference<TicketSettings> settings,
                         @NotNull Clock clock, @NotNull Executor dbExecutor, @NotNull Logger logger) {
         this.store = store;
         this.settings = settings;
         this.clock = clock;
-        this.dbExecutor = dbExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
     public @NotNull CompletableFuture<StaffStats> staffStats(@NotNull UUID staff) {
@@ -69,12 +66,6 @@ public final class StatsService {
     }
 
     private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return CompletableFuture.supplyAsync(work, this.dbExecutor).whenComplete((result, thrown) -> {
-            if (thrown != null) {
-                Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
-                        ? thrown.getCause() : thrown;
-                this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
-            }
-        });
+        return this.tasks.supply(what, work);
     }
 }

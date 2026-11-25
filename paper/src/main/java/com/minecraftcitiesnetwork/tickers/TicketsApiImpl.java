@@ -35,13 +35,11 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -61,8 +59,7 @@ public final class TicketsApiImpl implements TicketsApi {
     private final Predicate<UUID> onDuty;
     private final AtomicReference<TicketSettings> settings;
     private final Clock clock;
-    private final Executor dbExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
     /** The presence entry of every player on this server. Main thread only. */
     private final Supplier<Map<UUID, PresenceEntry>> localPresence;
 
@@ -87,8 +84,7 @@ public final class TicketsApiImpl implements TicketsApi {
         this.onDuty = onDuty;
         this.settings = settings;
         this.clock = clock;
-        this.dbExecutor = dbExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
         this.localPresence = localPresence;
     }
 
@@ -238,12 +234,6 @@ public final class TicketsApiImpl implements TicketsApi {
     }
 
     private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return CompletableFuture.supplyAsync(work, this.dbExecutor).whenComplete((result, thrown) -> {
-            if (thrown != null) {
-                Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
-                        ? thrown.getCause() : thrown;
-                this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
-            }
-        });
+        return this.tasks.supply(what, work);
     }
 }

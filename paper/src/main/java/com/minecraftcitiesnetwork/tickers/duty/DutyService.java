@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.duty;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.util.DurationParserUtil;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.network.DutyMessage;
 import com.minecraftcitiesnetwork.tickers.network.EventBus;
 import com.minecraftcitiesnetwork.tickers.storage.DutyStore;
@@ -13,10 +14,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -35,8 +34,7 @@ public final class DutyService {
     private final EventBus bus;
     private final String serverId;
     private final Clock clock;
-    private final Executor dbExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
 
     public DutyService(@NotNull DutyStore store, @NotNull TicketRepository repository, @NotNull DutyCache cache,
                        @NotNull EventBus bus, @NotNull String serverId, @NotNull Clock clock,
@@ -47,8 +45,7 @@ public final class DutyService {
         this.bus = bus;
         this.serverId = serverId;
         this.clock = clock;
-        this.dbExecutor = dbExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
     /** Fills the cache from the database. Call once when the server starts. */
@@ -109,12 +106,6 @@ public final class DutyService {
     }
 
     private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return CompletableFuture.supplyAsync(work, this.dbExecutor).whenComplete((result, thrown) -> {
-            if (thrown != null) {
-                Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
-                        ? thrown.getCause() : thrown;
-                this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
-            }
-        });
+        return this.tasks.supply(what, work);
     }
 }
