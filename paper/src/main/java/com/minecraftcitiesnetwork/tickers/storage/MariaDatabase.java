@@ -5,6 +5,7 @@ import java.io.Closeable;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
@@ -22,6 +23,9 @@ import org.jetbrains.annotations.NotNull;
 public final class MariaDatabase implements Closeable {
 
     private static final int PING_AFTER_IDLE_MILLIS = 600_000;
+    private static final int CONNECT_TIMEOUT_MILLIS = 10_000;
+    /** Longer than any query the plugin runs, migrations included. */
+    private static final int SOCKET_TIMEOUT_MILLIS = 30_000;
 
     private final PooledDataSource dataSource;
     private final SqlSessionFactory sessionFactory;
@@ -29,7 +33,7 @@ public final class MariaDatabase implements Closeable {
 
     public MariaDatabase(@NotNull DatabaseSettings settings, @NotNull Logger logger) {
         this.logger = logger;
-        this.dataSource = new PooledDataSource("org.mariadb.jdbc.Driver", "jdbc:" + settings.url(),
+        this.dataSource = new PooledDataSource("org.mariadb.jdbc.Driver", jdbcUrl(settings.url()),
                 settings.username(), settings.password());
         this.dataSource.setPoolPingEnabled(true);
         this.dataSource.setPoolPingQuery("SELECT 1");
@@ -59,6 +63,24 @@ public final class MariaDatabase implements Closeable {
         configuration.addMapper(MariaTranscriptLineMapper.class);
         configuration.addMapper(MariaChatReturnMapper.class);
         this.sessionFactory = new SqlSessionFactoryBuilder().build(configuration);
+    }
+
+    /**
+     * The driver's url, with a limit on how long it waits to connect and for an answer unless the
+     * operator set their own. The driver's default is to wait for an answer for ever, so a database
+     * host that stops responding would hold a thread, and everything queued behind it, until the
+     * operating system gave up on the connection.
+     */
+    static @NotNull String jdbcUrl(@NotNull String url) {
+        StringBuilder withTimeouts = new StringBuilder("jdbc:").append(url);
+        for (String timeout : List.of("connectTimeout=" + CONNECT_TIMEOUT_MILLIS,
+                "socketTimeout=" + SOCKET_TIMEOUT_MILLIS)) {
+            String name = timeout.substring(0, timeout.indexOf('=') + 1);
+            if (!url.contains("?" + name) && !url.contains("&" + name)) {
+                withTimeouts.append(withTimeouts.indexOf("?") < 0 ? '?' : '&').append(timeout);
+            }
+        }
+        return withTimeouts.toString();
     }
 
     /** Brings the schema to the plugin's version. Must run before anything reads the database. */

@@ -238,7 +238,7 @@ public final class TickersPlugin extends JavaPlugin {
         NetworkSweeper sweeper = new NetworkSweeper(transitions, new SweepStore(mariaDatabase), dutyStore,
                 redisPresence, new AwayTracker(redisConnection), bus, this.settings, network.serverId(), clock,
                 getLogger());
-        getServer().getScheduler().runTaskTimer(this, () -> dbExec.execute(sweeper), SWEEP_TICKS, SWEEP_TICKS);
+        getServer().getScheduler().runTaskTimer(this, () -> sweeper.sweepOn(dbExec), SWEEP_TICKS, SWEEP_TICKS);
 
         StatsService statsService = new StatsService(new StatsStore(mariaDatabase), this.settings, clock, dbExec,
                 getLogger());

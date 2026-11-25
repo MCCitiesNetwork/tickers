@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.sweep;
 
+import com.minecraftcitiesnetwork.tickers.OneAtATime;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.network.AwayTracker;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -35,9 +37,9 @@ import org.jetbrains.annotations.NotNull;
  * <p>Every server runs one. Each change is conditional, and the event is published only by the
  * server whose change won, so it does not matter how many run at once or which is first.
  *
- * <p>{@link #run()} blocks: call it from the database executor.
+ * <p>A sweep blocks: queue it on the database executor with {@link #sweepOn(Executor)}.
  */
-public final class NetworkSweeper implements Runnable {
+public final class NetworkSweeper {
 
     private final TicketTransitions transitions;
     private final SweepStore store;
@@ -51,6 +53,7 @@ public final class NetworkSweeper implements Runnable {
     private final Logger logger;
     /** So a database or Redis outage is reported once, not on every sweep. */
     private volatile boolean failing;
+    private final OneAtATime sweeps = new OneAtATime();
 
     public NetworkSweeper(@NotNull TicketTransitions transitions, @NotNull SweepStore store, @NotNull DutyStore duty,
                           @NotNull Presence presence, @NotNull AwayTracker away, @NotNull EventBus bus,
@@ -68,8 +71,13 @@ public final class NetworkSweeper implements Runnable {
         this.logger = logger;
     }
 
-    @Override
-    public void run() {
+    /** Queues a sweep, unless the last one queued has not finished: see {@link OneAtATime}. */
+    public void sweepOn(@NotNull Executor executor) {
+        this.sweeps.runOn(executor, this::sweep);
+    }
+
+    /** One sweep. Blocks on the database and Redis. */
+    void sweep() {
         try {
             Instant now = this.clock.instant().truncatedTo(ChronoUnit.SECONDS);
             endExpiredDuty(now);
