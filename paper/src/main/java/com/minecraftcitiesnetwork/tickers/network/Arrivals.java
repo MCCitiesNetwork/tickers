@@ -6,13 +6,17 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Hands a moving player's destination from the server they leave to the server they join. Both
- * methods do network IO, and throw when it fails.
+ * methods do network IO. Neither throws when Redis cannot be reached.
  */
 public interface Arrivals {
 
-    /** Records where the player should end up. It is forgotten if they do not arrive within a minute. */
-    void put(@NotNull UUID mover, @NotNull Arrival arrival);
+    /**
+     * Records where the player should end up. It is forgotten if they do not arrive within a minute.
+     *
+     * @return whether it was recorded; if not, the player must not be sent
+     */
+    boolean put(@NotNull UUID mover, @NotNull Arrival arrival);
 
-    /** Reads and removes the player's destination, so it is acted on once. */
+    /** Reads and removes the player's destination, so it is acted on once. Empty when it cannot be read. */
     @NotNull Optional<Arrival> take(@NotNull UUID mover);
 }

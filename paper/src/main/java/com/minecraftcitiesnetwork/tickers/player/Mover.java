@@ -56,8 +56,15 @@ public final class Mover {
         }
         return CompletableFuture.supplyAsync(() -> prepareTransfer(mover, owner, ticketId, from), this.ioExecutor)
                 .thenApplyAsync(prepared -> {
-                    prepared.address().ifPresent(address -> this.target.transfer(mover, address.host(),
-                            address.port()));
+                    prepared.address().ifPresent(address -> {
+                        if (this.target.isLocal(mover)) {
+                            this.target.transfer(mover, address.host(), address.port());
+                        } else {
+                            // They left while this was being prepared. Their destination must not wait
+                            // for them: it would move them on their next join, wherever that was.
+                            this.ioExecutor.execute(() -> this.arrivals.take(mover));
+                        }
+                    });
                     return prepared.result();
                 }, this.mainThread);
     }
@@ -78,8 +85,11 @@ public final class Mover {
         if (address == null) {
             return new Prepared(new MoveResult.UnknownServer(server), Optional.empty());
         }
+        // First, and only then anything else: without it they would arrive at the other server's spawn.
+        if (!this.arrivals.put(mover, new Arrival.ToPlayer(ticketId, owner))) {
+            return new Prepared(new MoveResult.Unavailable(), Optional.empty());
+        }
         remember(mover, from);
-        this.arrivals.put(mover, new Arrival.ToPlayer(ticketId, owner));
         return new Prepared(new MoveResult.Transferring(server), Optional.of(address));
     }
 

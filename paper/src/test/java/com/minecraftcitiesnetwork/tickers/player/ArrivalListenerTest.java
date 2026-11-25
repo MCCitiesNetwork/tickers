@@ -21,7 +21,7 @@ class ArrivalListenerTest {
     private final UUID owner = UUID.randomUUID();
 
     private @NotNull ArrivalListener listener(@NotNull Arrivals source) {
-        return new ArrivalListener(source, this.target, Runnable::run, Runnable::run, this.log.logger());
+        return new ArrivalListener(source, this.target, "lobby", Runnable::run, Runnable::run, this.log.logger());
     }
 
     @Test
@@ -49,6 +49,16 @@ class ArrivalListenerTest {
     }
 
     @Test
+    void aPlaceOnAnotherServerIsNotUsedOnThisOne() {
+        // A destination left over from a move they did not finish; this server may have a world of the same name.
+        this.arrivals.put(this.staff, new Arrival.ToPlace(new Place("survival", "world", 1.5, 64, -3.5, 90f, 0f)));
+
+        listener(this.arrivals).arrived(this.staff);
+
+        Assertions.assertTrue(this.target.done.isEmpty());
+    }
+
+    @Test
     void aPlayerNobodySentAnywhereStaysWhereTheyJoined() {
         listener(this.arrivals).arrived(this.staff);
 
@@ -61,7 +71,8 @@ class ArrivalListenerTest {
         IllegalStateException broken = new IllegalStateException("could not read the arrival");
         Arrivals failing = new Arrivals() {
             @Override
-            public void put(@NotNull UUID mover, @NotNull Arrival arrival) {
+            public boolean put(@NotNull UUID mover, @NotNull Arrival arrival) {
+                return true;
             }
 
             @Override
@@ -81,7 +92,7 @@ class ArrivalListenerTest {
     void aTeleportThatFailsIsLogged() {
         this.arrivals.put(this.staff, new Arrival.ToPlayer(7, this.owner));
         IllegalStateException broken = new IllegalStateException("world unloaded");
-        ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, Runnable::run, task -> {
+        ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, "lobby", Runnable::run, task -> {
             throw broken;
         }, this.log.logger());
 

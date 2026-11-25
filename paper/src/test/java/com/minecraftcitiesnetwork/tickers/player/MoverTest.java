@@ -43,6 +43,7 @@ class MoverTest extends AbstractDatabaseTest {
         this.returns = new ReturnService(this.arrivals, this.points, this.network, this.target, Runnable::run,
                 Runnable::run);
         this.target.places.put(this.staff, HERE);
+        this.target.local.add(this.staff);
     }
 
     @Test
@@ -113,7 +114,56 @@ class MoverTest extends AbstractDatabaseTest {
         Assertions.assertEquals(new MoveResult.Unavailable(), this.mover.moveTo(this.staff, this.owner, 7).join());
     }
 
+    @Test
+    void whenTheDestinationCannotBeHandedOverNothingIsSavedAndNobodyIsSent() {
+        this.presence.online(this.owner, "survival");
+        this.arrivals.reachable = false;
+
+        Assertions.assertEquals(new MoveResult.Unavailable(), this.mover.moveTo(this.staff, this.owner, 7).join());
+
+        // Sent anyway, they would arrive at the other server's spawn with nowhere to go back to.
+        Assertions.assertTrue(this.target.done.isEmpty());
+        Assertions.assertTrue(this.points.find(this.staff).isEmpty());
+    }
+
+    @Test
+    void aStaffMemberWhoLeftBeforeTheyCouldBeSentLeavesNoDestinationBehind() {
+        this.presence.online(this.owner, "survival");
+        this.target.local.remove(this.staff);
+
+        this.mover.moveTo(this.staff, this.owner, 7).join();
+
+        // Left behind, it would move them on their next join within a minute, on whichever server that was.
+        Assertions.assertTrue(this.arrivals.waiting.isEmpty());
+        Assertions.assertTrue(this.target.done.isEmpty());
+    }
+
     // --- returning
+
+    @Test
+    void whenTheWayBackCannotBeHandedOverTheReturnPointIsKept() {
+        Place survival = new Place("survival", "world", 1, 2, 3, 4f, 5f);
+        this.points.saveIfAbsent(this.staff, survival, Instant.parse("2026-11-21T12:00:00Z"));
+        this.arrivals.reachable = false;
+
+        Assertions.assertEquals(new ReturnResult.Unavailable(), this.returns.returnBack(this.staff).join());
+
+        Assertions.assertTrue(this.target.done.isEmpty());
+        Assertions.assertEquals(Optional.of(survival), this.points.find(this.staff));
+    }
+
+    @Test
+    void aStaffMemberWhoLeftBeforeTheyCouldBeTakenBackKeepsTheirReturnPoint() {
+        Place survival = new Place("survival", "world", 1, 2, 3, 4f, 5f);
+        this.points.saveIfAbsent(this.staff, survival, Instant.parse("2026-11-21T12:00:00Z"));
+        this.target.local.remove(this.staff);
+
+        this.returns.returnBack(this.staff).join();
+
+        Assertions.assertTrue(this.target.done.isEmpty());
+        Assertions.assertTrue(this.arrivals.waiting.isEmpty());
+        Assertions.assertEquals(Optional.of(survival), this.points.find(this.staff));
+    }
 
     @Test
     void returningOnTheSameServerTeleportsBackAndForgetsThePoint() {

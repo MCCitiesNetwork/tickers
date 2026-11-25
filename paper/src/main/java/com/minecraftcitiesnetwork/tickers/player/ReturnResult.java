@@ -18,6 +18,10 @@ public sealed interface ReturnResult {
     record UnknownServer(@NotNull String server) implements ReturnResult {
     }
 
+    /** The way back could not be handed to the other server right now. The return point is kept. */
+    record Unavailable() implements ReturnResult {
+    }
+
     /** The place was in a world that no longer exists. */
     record PlaceGone() implements ReturnResult {
     }

@@ -57,20 +57,33 @@ public final class ReturnService {
             return new Prepared(new ReturnResult.NoReturnPoint(), Optional.empty(), Optional.empty());
         }
         Place place = saved.get();
-        // Forgotten before the move: a place that cannot be reached is not worth offering again.
-        this.returnPoints.clear(staff);
         if (place.server().equals(this.network.serverId())) {
             return new Prepared(new ReturnResult.Returned(), Optional.of(place), Optional.empty());
         }
         ServerAddress address = this.network.servers().get(place.server());
         if (address == null) {
+            // A place that cannot be reached is not worth offering again.
+            this.returnPoints.clear(staff);
             return new Prepared(new ReturnResult.UnknownServer(place.server()), Optional.empty(), Optional.empty());
         }
-        this.arrivals.put(staff, new Arrival.ToPlace(place));
+        if (!this.arrivals.put(staff, new Arrival.ToPlace(place))) {
+            return new Prepared(new ReturnResult.Unavailable(), Optional.empty(), Optional.empty());
+        }
         return new Prepared(new ReturnResult.Transferring(place.server()), Optional.empty(), Optional.of(address));
     }
 
+    /** Main thread. The return point is forgotten only once the staff member is on their way. */
     private @NotNull ReturnResult finish(@NotNull UUID staff, @NotNull Prepared prepared) {
+        if (prepared.here().isEmpty() && prepared.address().isEmpty()) {
+            return prepared.result();
+        }
+        if (!this.target.isLocal(staff)) {
+            // They left while this was being prepared: the point is kept, and a destination must not
+            // wait for them, or it would move them on their next join, wherever that was.
+            this.ioExecutor.execute(() -> this.arrivals.take(staff));
+            return prepared.result();
+        }
+        this.ioExecutor.execute(() -> this.returnPoints.clear(staff));
         if (prepared.here().isPresent() && !this.target.teleportToPlace(staff, prepared.here().get())) {
             return new ReturnResult.PlaceGone();
         }

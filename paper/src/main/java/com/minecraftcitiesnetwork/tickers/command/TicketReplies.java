@@ -201,6 +201,7 @@ public final class TicketReplies {
             case ReturnResult.UnknownServer unknown -> message(MessageKeys.HANDLING_RETURN_UNKNOWN_SERVER,
                     MessageContainer.value("server", unknown.server()));
             case ReturnResult.PlaceGone ignored -> message(MessageKeys.HANDLING_RETURN_GONE);
+            case ReturnResult.Unavailable ignored -> message(MessageKeys.HANDLING_RETURN_UNAVAILABLE);
         };
     }
 

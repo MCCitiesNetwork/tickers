@@ -66,12 +66,15 @@ class RedisArrivalsTest extends AbstractRedisTest {
     }
 
     @Test
-    void withRedisUnreachableNobodyHasAnArrivalAndNothingIsThrown() {
+    void withRedisUnreachableNothingIsThrownAndNoDestinationIsTakenOrRecorded() {
         // Nothing listens on port 1, so every command fails at once.
         NetworkSettings nowhere = new NetworkSettings("lobby", "redis://localhost:1", "", "",
                 Map.of("lobby", new ServerAddress("localhost", 25565)));
         try (RedisConnection unreachable = new RedisConnection(nowhere, this.executor, Logger.getLogger("test"))) {
-            Assertions.assertEquals(Optional.empty(), new RedisArrivals(unreachable, 60).take(UUID.randomUUID()));
+            RedisArrivals arrivals = new RedisArrivals(unreachable, 60);
+            Assertions.assertEquals(Optional.empty(), arrivals.take(UUID.randomUUID()));
+            // And a destination that could not be recorded says so, so nobody is sent after it.
+            Assertions.assertFalse(arrivals.put(UUID.randomUUID(), new Arrival.ToPlayer(7, UUID.randomUUID())));
         }
     }
 }

@@ -209,7 +209,7 @@ public final class TickersPlugin extends JavaPlugin {
         Handling handling = new Handling(effects, mover, returns, names, replies, this.settings, mainThread,
                 getLogger());
         // A tick later: a player who has only just joined cannot be teleported yet.
-        getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, dbExec,
+        getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, network.serverId(), dbExec,
                 task -> getServer().getScheduler().runTaskLater(this, task, 1L), getLogger()), this);
 
         // What an event says is checked against the database before a staff member's effects change.

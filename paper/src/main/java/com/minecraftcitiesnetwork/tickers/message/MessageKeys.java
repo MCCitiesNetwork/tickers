@@ -94,6 +94,7 @@ public final class MessageKeys {
     public static final String HANDLING_NO_RETURN = "handling.no-return";
     public static final String HANDLING_RETURN_UNKNOWN_SERVER = "handling.return-unknown-server";
     public static final String HANDLING_RETURN_GONE = "handling.return-gone";
+    public static final String HANDLING_RETURN_UNAVAILABLE = "handling.return-unavailable";
     public static final String HANDLING_DROPPED = "handling.dropped";
     public static final String HANDLING_CLOSED = "handling.closed";
     public static final String INFO_HEADER = "info.header";

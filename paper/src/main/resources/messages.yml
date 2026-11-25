@@ -176,6 +176,7 @@ handling:
   # <server>
   return-unknown-server: '<prefix> <red>You were on <white><server></white>, which this server cannot send you to any more.'
   return-gone: '<prefix> <red>The world you were in no longer exists.'
+  return-unavailable: '<prefix> <red>You cannot be taken back right now. Try again in a moment.'
   # <owner>
   dropped: '<prefix> <gray>You dropped <gold><owner></gold>''s ticket.'
   # <owner>

@@ -19,12 +19,14 @@ public final class ArrivalListener implements Listener {
 
     private final Arrivals arrivals;
     private final MoveTarget target;
+    private final String serverId;
     private final LoggedTasks tasks;
     private final Executor afterSpawn;
 
     /** @param afterSpawn runs on the main thread a tick later, once the joining player is fully in the world */
-    public ArrivalListener(@NotNull Arrivals arrivals, @NotNull MoveTarget target, @NotNull Executor ioExecutor,
-                           @NotNull Executor afterSpawn, @NotNull Logger logger) {
+    public ArrivalListener(@NotNull Arrivals arrivals, @NotNull MoveTarget target, @NotNull String serverId,
+                           @NotNull Executor ioExecutor, @NotNull Executor afterSpawn, @NotNull Logger logger) {
+        this.serverId = serverId;
         this.arrivals = arrivals;
         this.target = target;
         this.tasks = new LoggedTasks(ioExecutor, logger);
@@ -56,7 +58,13 @@ public final class ArrivalListener implements Listener {
                     this.target.teleportToPlayer(player, toPlayer.target());
                 }
             }
-            case Arrival.ToPlace toPlace -> this.target.teleportToPlace(player, toPlace.place());
+            case Arrival.ToPlace toPlace -> {
+                // A place is on one server. Left over from a move they did not finish, it may name
+                // a world this server has too.
+                if (toPlace.place().server().equals(this.serverId)) {
+                    this.target.teleportToPlace(player, toPlace.place());
+                }
+            }
         }
     }
 }

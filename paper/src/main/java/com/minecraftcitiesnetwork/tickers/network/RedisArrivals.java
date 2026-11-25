@@ -25,8 +25,14 @@ public final class RedisArrivals implements Arrivals {
     }
 
     @Override
-    public void put(@NotNull UUID mover, @NotNull Arrival arrival) {
-        this.redis.client().set(PREFIX + mover, toJson(arrival), SetParams.setParams().ex(this.ttlSeconds));
+    public boolean put(@NotNull UUID mover, @NotNull Arrival arrival) {
+        try {
+            this.redis.client().set(PREFIX + mover, toJson(arrival), SetParams.setParams().ex(this.ttlSeconds));
+            return true;
+        } catch (JedisException ex) {
+            // The subscription loop already reports the outage.
+            return false;
+        }
     }
 
     @Override
