@@ -56,15 +56,10 @@ public final class Mover {
         }
         return CompletableFuture.supplyAsync(() -> prepareTransfer(mover, owner, ticketId, from), this.ioExecutor)
                 .thenApplyAsync(prepared -> {
-                    prepared.address().ifPresent(address -> {
-                        if (this.target.isLocal(mover)) {
-                            this.target.transfer(mover, address.host(), address.port());
-                        } else {
-                            // They left while this was being prepared. Their destination must not wait
-                            // for them: it would move them on their next join, wherever that was.
-                            this.ioExecutor.execute(() -> this.arrivals.take(mover));
-                        }
-                    });
+                    // If they left while this was being prepared, their destination waits a minute at
+                    // most, and is only used while the ticket is still theirs.
+                    prepared.address().filter(address -> this.target.isLocal(mover))
+                            .ifPresent(address -> this.target.transfer(mover, address.host(), address.port()));
                     return prepared.result();
                 }, this.mainThread);
     }

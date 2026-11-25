@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,7 +42,7 @@ class MoverTest extends AbstractDatabaseTest {
         this.mover = new Mover(this.presence, this.arrivals, this.points, this.network, this.target, clock,
                 Runnable::run, Runnable::run);
         this.returns = new ReturnService(this.arrivals, this.points, this.network, this.target, Runnable::run,
-                Runnable::run);
+                Runnable::run, Logger.getLogger("test"));
         this.target.places.put(this.staff, HERE);
         this.target.local.add(this.staff);
     }
@@ -127,14 +128,12 @@ class MoverTest extends AbstractDatabaseTest {
     }
 
     @Test
-    void aStaffMemberWhoLeftBeforeTheyCouldBeSentLeavesNoDestinationBehind() {
+    void aStaffMemberWhoLeftBeforeTheyCouldBeSentIsNotSent() {
         this.presence.online(this.owner, "survival");
         this.target.local.remove(this.staff);
 
         this.mover.moveTo(this.staff, this.owner, 7).join();
 
-        // Left behind, it would move them on their next join within a minute, on whichever server that was.
-        Assertions.assertTrue(this.arrivals.waiting.isEmpty());
         Assertions.assertTrue(this.target.done.isEmpty());
     }
 
@@ -161,7 +160,6 @@ class MoverTest extends AbstractDatabaseTest {
         this.returns.returnBack(this.staff).join();
 
         Assertions.assertTrue(this.target.done.isEmpty());
-        Assertions.assertTrue(this.arrivals.waiting.isEmpty());
         Assertions.assertEquals(Optional.of(survival), this.points.find(this.staff));
     }
 
@@ -188,7 +186,8 @@ class MoverTest extends AbstractDatabaseTest {
 
         Assertions.assertEquals(Map.of(this.staff, new Arrival.ToPlace(survival)), this.arrivals.waiting);
         Assertions.assertEquals(List.of("transfer " + this.staff + " to survival.example:25566"), this.target.done);
-        Assertions.assertTrue(this.points.find(this.staff).isEmpty());
+        // Kept until they arrive: sending them is not the same as their getting there.
+        Assertions.assertEquals(Optional.of(survival), this.points.find(this.staff));
     }
 
     @Test

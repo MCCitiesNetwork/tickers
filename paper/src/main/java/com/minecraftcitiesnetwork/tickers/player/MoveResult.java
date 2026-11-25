@@ -20,7 +20,11 @@ public sealed interface MoveResult {
     record UnknownServer(@NotNull String server) implements MoveResult {
     }
 
-    /** Where the owner is cannot be found out right now, because Redis is unreachable. */
+    /**
+     * The staff member cannot be taken to the owner right now: Redis is unreachable or has only
+     * just come back, so where the owner is cannot be found out, or the destination could not be
+     * handed to the owner's server.
+     */
     record Unavailable() implements MoveResult {
     }
 }

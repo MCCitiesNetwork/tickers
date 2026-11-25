@@ -205,12 +205,16 @@ public final class TickersPlugin extends JavaPlugin {
         RedisArrivals arrivals = new RedisArrivals(redisConnection, RedisArrivals.DEFAULT_TTL_SECONDS);
         ReturnPointStore returnPoints = new ReturnPointStore(mariaDatabase);
         Mover mover = new Mover(redisPresence, arrivals, returnPoints, network, moveTarget, clock, dbExec, mainThread);
-        ReturnService returns = new ReturnService(arrivals, returnPoints, network, moveTarget, dbExec, mainThread);
+        ReturnService returns = new ReturnService(arrivals, returnPoints, network, moveTarget, dbExec, mainThread,
+                getLogger());
         Handling handling = new Handling(effects, mover, returns, names, replies, this.settings, mainThread,
                 getLogger());
         // A tick later: a player who has only just joined cannot be teleported yet.
-        getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, network.serverId(), dbExec,
-                task -> getServer().getScheduler().runTaskLater(this, task, 1L), getLogger()), this);
+        getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, network.serverId(),
+                (staff, ticketId) -> repository.ledBy(staff).filter(led -> led.id() == ticketId).isPresent()
+                        || repository.helpingOn(staff).stream().anyMatch(helped -> helped.id() == ticketId),
+                returnPoints::clear, dbExec, task -> getServer().getScheduler().runTaskLater(this, task, 1L),
+                getLogger()), this);
 
         // What an event says is checked against the database before a staff member's effects change.
         EventEffects eventEffects = new EventEffects(collab::handling, mainThread,

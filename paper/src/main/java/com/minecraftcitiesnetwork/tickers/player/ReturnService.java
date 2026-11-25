@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
 import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import com.minecraftcitiesnetwork.tickers.network.Arrival;
@@ -9,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -23,16 +25,18 @@ public final class ReturnService {
     private final MoveTarget target;
     private final Executor ioExecutor;
     private final Executor mainThread;
+    private final LoggedTasks tasks;
 
     public ReturnService(@NotNull Arrivals arrivals, @NotNull ReturnPointStore returnPoints,
                          @NotNull NetworkSettings network, @NotNull MoveTarget target, @NotNull Executor ioExecutor,
-                         @NotNull Executor mainThread) {
+                         @NotNull Executor mainThread, @NotNull Logger logger) {
         this.arrivals = arrivals;
         this.returnPoints = returnPoints;
         this.network = network;
         this.target = target;
         this.ioExecutor = ioExecutor;
         this.mainThread = mainThread;
+        this.tasks = new LoggedTasks(ioExecutor, logger);
     }
 
     /** Whether there is somewhere to go back to, which decides whether the offer is shown. */
@@ -72,20 +76,21 @@ public final class ReturnService {
         return new Prepared(new ReturnResult.Transferring(place.server()), Optional.empty(), Optional.of(address));
     }
 
-    /** Main thread. The return point is forgotten only once the staff member is on their way. */
+    /**
+     * Main thread. A return point on this server is forgotten as they are taken to it. One on
+     * another server is forgotten there, when they arrive: sending them is not their getting there.
+     */
     private @NotNull ReturnResult finish(@NotNull UUID staff, @NotNull Prepared prepared) {
-        if (prepared.here().isEmpty() && prepared.address().isEmpty()) {
-            return prepared.result();
-        }
         if (!this.target.isLocal(staff)) {
-            // They left while this was being prepared: the point is kept, and a destination must not
-            // wait for them, or it would move them on their next join, wherever that was.
-            this.ioExecutor.execute(() -> this.arrivals.take(staff));
+            // They left while this was being prepared, and keep their return point.
             return prepared.result();
         }
-        this.ioExecutor.execute(() -> this.returnPoints.clear(staff));
-        if (prepared.here().isPresent() && !this.target.teleportToPlace(staff, prepared.here().get())) {
-            return new ReturnResult.PlaceGone();
+        if (prepared.here().isPresent()) {
+            // Whether or not its world still exists: a place that cannot be reached is not worth offering again.
+            this.tasks.run("forget a used return point", () -> this.returnPoints.clear(staff));
+            if (!this.target.teleportToPlace(staff, prepared.here().get())) {
+                return new ReturnResult.PlaceGone();
+            }
         }
         prepared.address().ifPresent(address -> this.target.transfer(staff, address.host(), address.port()));
         return prepared.result();
