@@ -201,22 +201,6 @@ class MoverTest extends AbstractDatabaseTest {
     }
 
     @Test
-    void forgettingAReturnPointAlsoDropsADestinationLeftOverFromAReturnTheyNeverFinished() {
-        Place survival = new Place("survival", "world", 1, 2, 3, 4f, 5f);
-        this.points.saveIfAbsent(this.staff, survival, Instant.parse("2026-11-21T12:00:00Z"));
-        // Their client never connected to the other server, so the destination is still waiting there.
-        this.returns.returnBack(this.staff).join();
-        Assertions.assertFalse(this.arrivals.waiting.isEmpty());
-
-        // A new ticket starts.
-        this.returns.forget(this.staff).join();
-
-        Assertions.assertTrue(this.points.find(this.staff).isEmpty());
-        // Left there, going to that server within the minute would take them to the old place.
-        Assertions.assertTrue(this.arrivals.waiting.isEmpty());
-    }
-
-    @Test
     void returningOnTheSameServerTeleportsBackAndForgetsThePoint() {
         this.target.local.add(this.owner);
         this.mover.moveTo(this.staff, this.owner, 7).join();

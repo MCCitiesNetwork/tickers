@@ -42,16 +42,9 @@ public final class ReturnService {
         return this.tasks.supply("look for a return point", () -> this.returnPoints.find(staff).isPresent());
     }
 
-    /**
-     * Forgets the saved place, because a new ticket is starting and it belongs to an earlier one.
-     * A way back they were sent on and never finished is dropped with it: left waiting, it would
-     * take them to the old place if they reached that server within the minute.
-     */
+    /** Forgets the saved place, because a new ticket is starting and it belongs to an earlier one. */
     public @NotNull CompletableFuture<Void> forget(@NotNull UUID staff) {
-        return this.tasks.run("forget an old return point", () -> {
-            this.returnPoints.clear(staff);
-            this.arrivals.remove(staff);
-        });
+        return this.tasks.run("forget an old return point", () -> this.returnPoints.clear(staff));
     }
 
     /** The future completes on the main thread. */

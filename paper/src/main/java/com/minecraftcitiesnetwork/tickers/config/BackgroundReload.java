@@ -12,8 +12,8 @@ import org.jetbrains.annotations.NotNull;
  * was read is put in force on it. A feature module's {@code reload} is called on the main thread,
  * so each module uses one of these.
  *
- * <p>Reloads asked for while one is under way wait their turn, and each reads the file only once
- * the one before has finished with it. Reading can also write, when a missing file is put back
+ * <p>Reloads asked for while one is under way wait their turn: each reads the file only once the
+ * one before has been read and put in force. Reading can also write, when a missing file is put back
  * from the defaults, and two at once could have one read what the other was half-way through
  * writing. In turn, the one asked for last is also the one left in force.
  */
@@ -21,8 +21,8 @@ public final class BackgroundReload {
 
     private final Executor background;
     private final Executor mainThread;
-    /** The newest read asked for, which the next one waits for. Guarded by this. */
-    private CompletableFuture<?> lastRead = CompletableFuture.completedFuture(null);
+    /** The newest reload asked for, which the next one waits for. Guarded by this. */
+    private CompletableFuture<Void> last = CompletableFuture.completedFuture(null);
 
     /**
      * @param background runs the read, which blocks on the disk
@@ -49,13 +49,14 @@ public final class BackgroundReload {
      * @return done once the result is in force; failed when the read or apply fails
      */
     public <T> @NotNull CompletableFuture<Void> reload(@NotNull Supplier<T> read, @NotNull Consumer<T> apply) {
-        CompletableFuture<T> loaded;
         synchronized (this) {
-            // After the read before it, whether or not that one worked.
-            loaded = this.lastRead.handle((before, thrown) -> null)
-                    .thenApplyAsync(turn -> read.get(), this.background);
-            this.lastRead = loaded;
+            // After the reload before it has been read and put in force, whether or not it worked.
+            // Waiting only for its read would let this one's result reach the main thread first.
+            CompletableFuture<Void> done = this.last.handle((before, thrown) -> null)
+                    .thenApplyAsync(turn -> read.get(), this.background)
+                    .thenAcceptAsync(apply, this.mainThread);
+            this.last = done;
+            return done;
         }
-        return loaded.thenAcceptAsync(apply, this.mainThread);
     }
 }

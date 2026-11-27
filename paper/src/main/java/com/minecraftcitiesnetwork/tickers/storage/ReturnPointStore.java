@@ -40,6 +40,14 @@ public final class ReturnPointStore {
     }
 
     /**
+     * Whether this place is the one saved right now. A staff member sent back to a place may never
+     * arrive, and may have had it forgotten, or a newer one saved, by the time they do.
+     */
+    public boolean isStill(@NotNull UUID staff, @NotNull Place place) {
+        return find(staff).filter(place::equals).isPresent();
+    }
+
+    /**
      * Forgets the place only if it is still the one saved. A staff member sent back to a place may
      * never arrive, and may have a newer one saved for a later ticket by the time they do.
      *

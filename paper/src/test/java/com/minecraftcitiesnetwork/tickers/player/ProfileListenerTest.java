@@ -50,7 +50,9 @@ class ProfileListenerTest {
     private @NotNull ProfileListener listener() {
         return new ProfileListener(this.recordProfile, new PresenceWriter(this.presence, "lobby", Runnable::run,
                 this.log.logger()), () -> CompletableFuture.completedFuture(this.waiting),
-                staff -> CompletableFuture.completedFuture(this.leading), this.effects, this.messages, this.settings,
+                new EventEffects(staff -> CompletableFuture.completedFuture(this.leading), this.mainThread,
+                        (staff, ticket) -> { }, staff -> { }, this.log.logger()),
+                this.effects, this.messages, this.settings,
                 "lobby", Clock.fixed(NOW, ZoneOffset.UTC), this.ioExecutor, this.mainThread, staff -> this.onDuty,
                 new AtomicReference<>(TestTiers.shipped()), this.log.logger());
     }
@@ -65,7 +67,10 @@ class ProfileListenerTest {
         listener.joined(this.player, "Steve", true, Optional.empty(), this.state);
         this.state.connected = false;
         listener.left(this.player, this.state);
-        backOnMain.forEach(Runnable::run);
+        // One staff member's turns queue behind each other, so running one can hand over the next.
+        while (!backOnMain.isEmpty()) {
+            backOnMain.removeFirst().run();
+        }
 
         Assertions.assertFalse(this.state.isInvulnerable());
         Assertions.assertTrue(this.state.received.isEmpty());
@@ -87,7 +92,10 @@ class ProfileListenerTest {
         this.state.connected = false;
         listener.left(this.player, this.state);
         listener.joined(this.player, "Steve", true, Optional.empty(), rejoined);
-        backOnMain.forEach(Runnable::run);
+        // One staff member's turns queue behind each other, so running one can hand over the next.
+        while (!backOnMain.isEmpty()) {
+            backOnMain.removeFirst().run();
+        }
 
         // The first visit's player object is dead: nothing is done to it.
         Assertions.assertFalse(this.state.isInvulnerable());
@@ -111,6 +119,17 @@ class ProfileListenerTest {
         FakePlayerState back = this.state.nextVisit();
         this.leading = Optional.empty();
         listener.joined(this.player, "Steve", true, Optional.empty(), back);
+
+        Assertions.assertFalse(back.isInvulnerable());
+    }
+
+    @Test
+    void someoneWhoIsNoLongerStaffLosesWhatTheServerLeftOnThemWhenItStopped() {
+        // Invulnerable for a ticket when the server crashed, and demoted before they came back.
+        this.effects.startHandling(this.state);
+        FakePlayerState back = this.state.nextVisit();
+
+        listener().joined(this.player, "Steve", false, Optional.empty(), back);
 
         Assertions.assertFalse(back.isInvulnerable());
     }

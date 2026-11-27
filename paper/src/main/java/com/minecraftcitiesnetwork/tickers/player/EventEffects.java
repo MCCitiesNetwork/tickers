@@ -11,14 +11,13 @@ import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
 /**
  * Starts and ends a staff member's handling: when a ticket event says so, for staff who did
- * nothing themselves (the new lead of a transfer, anyone released when a ticket ends), and when a
- * command ends it for the staff member who ran it.
+ * nothing themselves (the new lead of a transfer, anyone released when a ticket ends), when a
+ * command ends it for the staff member who ran it, and when a staff member joins this server.
  *
  * <p>An event is not taken at its word. Events from different servers can arrive in another order
  * than the changes were made, so a hand-over can turn up after the ticket has finished, and a
@@ -26,6 +25,8 @@ import org.jetbrains.annotations.NotNull;
  * from the database first, and the event is acted on only if it still holds.
  */
 public final class EventEffects {
+
+    private static final Runnable NOTHING = () -> { };
 
     private final Function<UUID, CompletableFuture<Optional<Ticket>>> handlingNow;
     private final Executor mainThread;
@@ -54,8 +55,9 @@ public final class EventEffects {
     public void started(@NotNull UUID staff, @NotNull Ticket ticket) {
         // If the database cannot say, nothing is started: effects given on a guess for a ticket that
         // has finished would never be taken away again.
-        ifStillSo(staff, now -> now.filter(theirs -> theirs.id() == ticket.id()).isPresent(), false,
-                "start a staff member's handling of a ticket handed to them", () -> this.start.accept(staff, ticket));
+        inTurn(staff, "start a staff member's handling of a ticket handed to them",
+                now -> now.filter(theirs -> theirs.id() == ticket.id()).isPresent()
+                        ? () -> this.start.accept(staff, ticket) : NOTHING, NOTHING);
     }
 
     /**
@@ -65,31 +67,41 @@ public final class EventEffects {
      */
     public void ended(@NotNull UUID staff) {
         // If the database cannot say, they are ended: a claim gives them back.
-        ifStillSo(staff, Optional::isEmpty, true, "end a staff member's handling of a ticket",
-                () -> this.stop.accept(staff));
+        Runnable end = () -> this.stop.accept(staff);
+        inTurn(staff, "end a staff member's handling of a ticket", now -> now.isEmpty() ? end : NOTHING, end);
     }
 
     /**
-     * Reads what the staff member is handling and acts if the event still holds, after whatever
-     * was asked for them before has been read and acted on. The reads run side by side on a pool,
-     * so without the queue a start that read "still theirs" could be acted on after the stop that
-     * followed it. One staff member's events never wait for another's.
+     * This staff member has joined this server. Whether they are handling a ticket is read in turn
+     * with their events, so that what is read here cannot be acted on after an event that came
+     * later has ended it.
      *
-     * @param ifUnknown whether to act when what they are handling cannot be read; that failure is logged where it happens
+     * @param restore main thread: told whether they are handling a ticket. Not called when the
+     *                database cannot say
      */
-    private void ifStillSo(@NotNull UUID staff, @NotNull Predicate<Optional<Ticket>> stillSo, boolean ifUnknown,
-                           @NotNull String what, @NotNull Runnable act) {
+    public void joined(@NotNull UUID staff, @NotNull Consumer<Boolean> restore) {
+        inTurn(staff, "restore a staff member's effects when they joined",
+                now -> () -> restore.accept(now.isPresent()), NOTHING);
+    }
+
+    /**
+     * Reads what the staff member is handling and acts on it, after whatever was asked for them
+     * before has been read and acted on. The reads run side by side on a pool, so without the
+     * queue a start that read "still theirs" could be acted on after the stop that followed it.
+     * One staff member's turns never wait for another's.
+     *
+     * @param decide    what to do on the main thread, given what they are handling now
+     * @param ifUnknown what to do when that cannot be read; the failure is logged where it happens
+     */
+    private void inTurn(@NotNull UUID staff, @NotNull String what,
+                        @NotNull Function<Optional<Ticket>, Runnable> decide, @NotNull Runnable ifUnknown) {
         CompletableFuture<Void> mine;
         synchronized (this.last) {
             mine = this.last.getOrDefault(staff, CompletableFuture.completedFuture(null))
                     .thenCompose(before -> this.handlingNow.apply(staff))
-                    .thenApply(stillSo::test)
+                    .thenApply(decide)
                     .exceptionally(thrown -> ifUnknown)
-                    .thenAcceptAsync(holds -> {
-                        if (holds) {
-                            this.tasks.guard(what, act);
-                        }
-                    }, this.mainThread)
+                    .thenAcceptAsync(act -> this.tasks.guard(what, act), this.mainThread)
                     // Whatever went wrong, the next in line still gets its turn.
                     .exceptionally(thrown -> null);
             this.last.put(staff, mine);

@@ -39,7 +39,7 @@ public final class ProfileListener implements Listener {
     private final Consumer<Profile> recordProfile;
     private final PresenceWriter presenceWriter;
     private final Supplier<CompletableFuture<Integer>> waitingCount;
-    private final Function<UUID, CompletableFuture<Optional<Ticket>>> leading;
+    private final EventEffects handlingEffects;
     private final StaffEffects effects;
     private final MessageContainer messages;
     private final AtomicReference<TicketSettings> settings;
@@ -53,12 +53,12 @@ public final class ProfileListener implements Listener {
     /**
      * @param recordProfile blocking: stores the profile
      * @param waitingCount  how many tickets are waiting
-     * @param leading       the ticket a staff member is leading right now
+     * @param handlingEffects reads whether a joining staff member is handling a ticket
      * @param onDuty        whether a staff member is taking tickets
      */
     public ProfileListener(@NotNull Consumer<Profile> recordProfile, @NotNull PresenceWriter presenceWriter,
                            @NotNull Supplier<CompletableFuture<Integer>> waitingCount,
-                           @NotNull Function<UUID, CompletableFuture<Optional<Ticket>>> leading,
+                           @NotNull EventEffects handlingEffects,
                            @NotNull StaffEffects effects, @NotNull MessageContainer messages,
                            @NotNull AtomicReference<TicketSettings> settings, @NotNull String serverId,
                            @NotNull Clock clock, @NotNull Executor ioExecutor, @NotNull Executor mainThread,
@@ -67,7 +67,7 @@ public final class ProfileListener implements Listener {
         this.recordProfile = recordProfile;
         this.presenceWriter = presenceWriter;
         this.waitingCount = waitingCount;
-        this.leading = leading;
+        this.handlingEffects = handlingEffects;
         this.effects = effects;
         this.messages = messages;
         this.settings = settings;
@@ -104,14 +104,13 @@ public final class ProfileListener implements Listener {
         this.tasks.run("store a player's profile", () -> this.recordProfile.accept(profile));
         this.presenceWriter.joined(player, entry);
         if (!staff) {
+            // Someone who was staff when the server last stopped may still carry what it gave them.
+            this.effects.joined(state, false);
             return;
         }
-        // A staff member who changed server, or whose server restarted, mid-ticket.
-        // A failed lookup is logged by the service that made it; what is done with the answer is logged here.
-        this.leading.apply(player).thenAcceptAsync(ticket -> this.tasks.guard(
-                "restore a staff member's effects when they joined",
-                // Does nothing if they left while it was being looked up.
-                () -> this.effects.joined(state, ticket.isPresent())), this.mainThread);
+        // A staff member who changed server, or whose server restarted, mid-ticket. Does nothing
+        // if they left while it was being looked up.
+        this.handlingEffects.joined(player, handling -> this.effects.joined(state, handling));
         if (this.settings.get().joinNotice()) {
             this.waitingCount.get().thenAcceptAsync(count -> this.tasks.guard(
                     "tell a staff member what is waiting when they joined", () -> {

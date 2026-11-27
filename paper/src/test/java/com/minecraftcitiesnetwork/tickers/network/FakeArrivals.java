@@ -31,10 +31,4 @@ public final class FakeArrivals implements Arrivals {
         return Optional.ofNullable(this.waiting.remove(mover));
     }
 
-    @Override
-    public void remove(@NotNull UUID mover) {
-        if (this.reachable) {
-            this.waiting.remove(mover);
-        }
-    }
 }

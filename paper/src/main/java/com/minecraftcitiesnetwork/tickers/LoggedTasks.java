@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers;
 
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -84,10 +85,13 @@ public final class LoggedTasks {
      * happened. What is left is a failure in what was done with a result, which nothing else logs.
      */
     public static void logUnlessLogged(@NotNull Logger logger, @NotNull String what, @NotNull Throwable thrown) {
+        unloggedCause(thrown).ifPresent(cause -> logger.log(Level.SEVERE, "Could not " + what + ".", cause));
+    }
+
+    /** What was thrown, unless {@link LoggedTasks} logged it where it happened. */
+    public static @NotNull Optional<Throwable> unloggedCause(@NotNull Throwable thrown) {
         Throwable cause = cause(thrown);
-        if (!(cause instanceof LoggedFailure)) {
-            logger.log(Level.SEVERE, "Could not " + what + ".", cause);
-        }
+        return cause instanceof LoggedFailure ? Optional.empty() : Optional.of(cause);
     }
 
     /** What was actually thrown, without the wrapper a future puts around it. */

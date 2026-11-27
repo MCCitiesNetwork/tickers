@@ -212,8 +212,8 @@ public final class TickersPlugin extends JavaPlugin {
                 getLogger());
         // A tick later: a player who has only just joined cannot be teleported yet.
         getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, network.serverId(),
-                collab::isHandling, returnPoints::clearIfStill, dbExec, task -> getServer().getScheduler().runTaskLater(this, task, 1L),
-                getLogger()), this);
+                collab::isHandling, returnPoints::isStill, returnPoints::clearIfStill, dbExec,
+                task -> getServer().getScheduler().runTaskLater(this, task, 1L), getLogger()), this);
 
         // What an event says is checked against the database before a staff member's effects change.
         EventEffects eventEffects = new EventEffects(collab::handling, mainThread,
@@ -249,7 +249,7 @@ public final class TickersPlugin extends JavaPlugin {
                 messages.container(), this.menu, this.settings, mainThread, getLogger());
 
         getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, presenceWriter,
-                service::waitingCount, collab::handling, effects, messages.container(), this.settings,
+                service::waitingCount, eventEffects, effects, messages.container(), this.settings,
                 network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers, getLogger()),
                 this);
         // The heartbeat: on the main thread, where the players are read.

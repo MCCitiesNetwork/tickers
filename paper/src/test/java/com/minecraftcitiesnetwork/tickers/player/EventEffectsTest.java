@@ -123,6 +123,35 @@ class EventEffectsTest {
     }
 
     @Test
+    void aStaffMemberWhoJoinsIsToldWhetherTheyAreHandlingATicketInTurnWithTheirEvents() {
+        List<CompletableFuture<Optional<Ticket>>> reads = new ArrayList<>();
+        EventEffects racing = new EventEffects(player -> {
+            CompletableFuture<Optional<Ticket>> read = new CompletableFuture<>();
+            reads.add(read);
+            return read;
+        }, Runnable::run, (player, ticket) -> this.done.add("start " + ticket.id()),
+                player -> this.done.add("stop"), this.log.logger());
+
+        // They join mid-ticket, and the ticket is closed before the join's read is back.
+        racing.joined(this.staff, handling -> this.done.add("joined, handling: " + handling));
+        racing.ended(this.staff);
+        reads.get(0).complete(Optional.of(ticket(7)));
+        reads.get(1).complete(Optional.empty());
+
+        // The other way round they would be left invulnerable with no ticket.
+        Assertions.assertEquals(List.of("joined, handling: true", "stop"), this.done);
+    }
+
+    @Test
+    void whenTheDatabaseCannotSayAJoiningStaffMemberIsLeftAsTheyAre() {
+        this.handlingNow = CompletableFuture.failedFuture(new IllegalStateException("database down"));
+
+        this.effects.joined(this.staff, handling -> this.done.add("joined"));
+
+        Assertions.assertTrue(this.done.isEmpty());
+    }
+
+    @Test
     void oneStaffMembersEventsDoNotWaitForAnothers() {
         List<CompletableFuture<Optional<Ticket>>> reads = new ArrayList<>();
         EventEffects racing = new EventEffects(player -> {

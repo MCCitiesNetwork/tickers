@@ -1,7 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
-import com.minecraftcitiesnetwork.tickers.LoggedFailure;
 import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
@@ -212,10 +211,9 @@ public final class EventDelivery {
         if (recovered) {
             this.logger.info("Names can be looked up again. Ticket alerts show them as usual.");
         } else if (newlyFailing) {
-            Throwable cause = LoggedTasks.cause(thrown);
             // Logged where it happened, its cause is in the log already.
             this.logger.log(Level.WARNING, "Could not look up the names for a ticket event. Until it works"
-                    + " again, alerts show short ids in their place.", cause instanceof LoggedFailure ? null : cause);
+                    + " again, alerts show short ids in their place.", LoggedTasks.unloggedCause(thrown).orElse(null));
         }
     }
 

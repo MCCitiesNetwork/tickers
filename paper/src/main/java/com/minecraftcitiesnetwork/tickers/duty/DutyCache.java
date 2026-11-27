@@ -24,9 +24,9 @@ public final class DutyCache {
     private final Clock clock;
     /** Never changed in place: a reader always sees a whole copy. */
     private volatile Map<UUID, Instant> offUntil = Map.of();
-    /** How many duty messages have been applied. Guarded by this. */
-    private long applied;
-    /** The messages applied since the read under way began. Guarded by this. */
+    /** Whether a load is under way. Guarded by this. */
+    private boolean loading;
+    /** The messages applied since the read under way began; empty while no load is. Guarded by this. */
     private final List<DutyMessage> sinceRead = new ArrayList<>();
 
     public DutyCache(@NotNull Clock clock) {
@@ -52,20 +52,26 @@ public final class DutyCache {
      * @param read blocking: everyone off duty and until when
      */
     public void load(@NotNull Supplier<Map<UUID, Instant>> read) {
-        for (int attempt = 1; attempt <= MAX_READS; attempt++) {
-            long before;
-            synchronized (this) {
-                before = this.applied;
-                this.sinceRead.clear();
-            }
-            Map<UUID, Instant> loaded = read.get();
-            synchronized (this) {
-                if (this.applied == before || attempt == MAX_READS) {
-                    Map<UUID, Instant> current = new HashMap<>(loaded);
-                    this.sinceRead.forEach(message -> put(current, message));
-                    this.offUntil = Map.copyOf(current);
-                    return;
+        try {
+            for (int attempt = 1; attempt <= MAX_READS; attempt++) {
+                synchronized (this) {
+                    this.loading = true;
+                    this.sinceRead.clear();
                 }
+                Map<UUID, Instant> loaded = read.get();
+                synchronized (this) {
+                    if (this.sinceRead.isEmpty() || attempt == MAX_READS) {
+                        Map<UUID, Instant> current = new HashMap<>(loaded);
+                        this.sinceRead.forEach(message -> put(current, message));
+                        this.offUntil = Map.copyOf(current);
+                        return;
+                    }
+                }
+            }
+        } finally {
+            synchronized (this) {
+                this.loading = false;
+                this.sinceRead.clear();
             }
         }
     }
@@ -74,8 +80,9 @@ public final class DutyCache {
         Map<UUID, Instant> changed = new HashMap<>(this.offUntil);
         put(changed, message);
         this.offUntil = Map.copyOf(changed);
-        this.applied++;
-        this.sinceRead.add(message);
+        if (this.loading) {
+            this.sinceRead.add(message);
+        }
     }
 
     private static void put(@NotNull Map<UUID, Instant> offUntil, @NotNull DutyMessage message) {

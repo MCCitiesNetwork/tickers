@@ -46,7 +46,7 @@ class BackgroundReloadTest {
     }
 
     @Test
-    void aSecondReloadDoesNotReadTheFileUntilTheFirstHasFinishedWithIt() {
+    void aSecondReloadDoesNotReadTheFileUntilTheFirstHasBeenReadAndPutInForce() {
         // Reading can also write: a missing file is put back from the defaults. Two at once could
         // have one read the file while the other was half-way through writing it.
         CompletableFuture<Void> older = this.reloads.reload(() -> "first edit", this.settings::set);
@@ -54,9 +54,12 @@ class BackgroundReloadTest {
 
         Assertions.assertEquals(1, this.background.size());
         this.background.removeFirst().run();
-        Assertions.assertEquals(1, this.background.size());
+        // Not read yet: on a pool of several threads it could finish, and be put in force, first.
+        Assertions.assertTrue(this.background.isEmpty());
+        this.mainThread.removeFirst().run();
+        Assertions.assertEquals("first edit", this.settings.get());
         this.background.removeFirst().run();
-        this.mainThread.forEach(Runnable::run);
+        this.mainThread.removeFirst().run();
 
         // In the order asked for, so the last asked for is the one left in force.
         Assertions.assertEquals("second edit", this.settings.get());
@@ -73,7 +76,7 @@ class BackgroundReloadTest {
 
         this.background.removeFirst().run();
         this.background.removeFirst().run();
-        this.mainThread.forEach(Runnable::run);
+        this.mainThread.removeFirst().run();
 
         Assertions.assertEquals("fixed", this.settings.get());
         Assertions.assertTrue(fixed.isDone());

@@ -42,6 +42,15 @@ class ReturnPointStoreTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void aPlaceIsStillTheOneSavedOnlyWhileItIs() {
+        Assertions.assertFalse(this.points.isStill(this.staff, OLD));
+        this.points.saveIfAbsent(this.staff, OLD, NOW);
+
+        Assertions.assertTrue(this.points.isStill(this.staff, OLD));
+        Assertions.assertFalse(this.points.isStill(this.staff, NEWER));
+    }
+
+    @Test
     void forgettingAPlaceWhenNoneIsSavedDoesNothing() {
         Assertions.assertFalse(this.points.clearIfStill(this.staff, OLD));
     }
