@@ -3,7 +3,9 @@ package com.minecraftcitiesnetwork.tickers.duty;
 import com.minecraftcitiesnetwork.tickers.network.DutyMessage;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -24,6 +26,8 @@ public final class DutyCache {
     private volatile Map<UUID, Instant> offUntil = Map.of();
     /** How many duty messages have been applied. Guarded by this. */
     private long applied;
+    /** The messages applied since the read under way began. Guarded by this. */
+    private final List<DutyMessage> sinceRead = new ArrayList<>();
 
     public DutyCache(@NotNull Clock clock) {
         this.clock = clock;
@@ -36,23 +40,30 @@ public final class DutyCache {
      * <p>If a duty message arrives while the database is being read, what was read may be older
      * than the message, so it is read again: a message is sent after its change is saved, so the
      * next read has it. That also puts right two messages that arrived in the wrong order. Should
-     * messages keep arriving, the copy is left as it is, with all of them applied.
+     * messages keep arriving, the last read is taken with the messages that arrived during it
+     * applied on top, in the order they came. That can only be wrong where two of those messages
+     * arrived out of order, and the next load puts it right.
      *
      * <p>A change this server only learns of here was never announced to it, so a staff member put
      * on or off duty by someone else is not told. Their presence follows with the next heartbeat.
      *
+     * <p>One load at a time.
+     *
      * @param read blocking: everyone off duty and until when
      */
     public void load(@NotNull Supplier<Map<UUID, Instant>> read) {
-        for (int attempt = 0; attempt < MAX_READS; attempt++) {
+        for (int attempt = 1; attempt <= MAX_READS; attempt++) {
             long before;
             synchronized (this) {
                 before = this.applied;
+                this.sinceRead.clear();
             }
-            Map<UUID, Instant> loaded = Map.copyOf(read.get());
+            Map<UUID, Instant> loaded = read.get();
             synchronized (this) {
-                if (this.applied == before) {
-                    this.offUntil = loaded;
+                if (this.applied == before || attempt == MAX_READS) {
+                    Map<UUID, Instant> current = new HashMap<>(loaded);
+                    this.sinceRead.forEach(message -> put(current, message));
+                    this.offUntil = Map.copyOf(current);
                     return;
                 }
             }
@@ -61,10 +72,15 @@ public final class DutyCache {
 
     public synchronized void apply(@NotNull DutyMessage message) {
         Map<UUID, Instant> changed = new HashMap<>(this.offUntil);
-        message.offUntil().ifPresentOrElse(until -> changed.put(message.staff(), until),
-                () -> changed.remove(message.staff()));
+        put(changed, message);
         this.offUntil = Map.copyOf(changed);
         this.applied++;
+        this.sinceRead.add(message);
+    }
+
+    private static void put(@NotNull Map<UUID, Instant> offUntil, @NotNull DutyMessage message) {
+        message.offUntil().ifPresentOrElse(until -> offUntil.put(message.staff(), until),
+                () -> offUntil.remove(message.staff()));
     }
 
     /** Time off that has run out counts as on duty, even before the sweeper has ended it. */

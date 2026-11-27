@@ -83,7 +83,7 @@ class DutyCacheTest {
     }
 
     @Test
-    void whenChangesKeepArrivingItGivesUpAndKeepsTheCopyTheyWereAppliedTo() {
+    void whenChangesKeepArrivingItTakesTheLastReadWithTheChangesThatArrivedDuringItOnTop() {
         UUID other = UUID.randomUUID();
 
         this.cache.load(() -> {
@@ -95,7 +95,8 @@ class DutyCacheTest {
 
         Assertions.assertEquals(DutyCache.MAX_READS, this.readsDone);
         Assertions.assertFalse(this.cache.isOnDuty(this.staff));
-        Assertions.assertTrue(this.cache.isOnDuty(other));
+        // What the database held is not thrown away: at startup the copy would otherwise stay empty.
+        Assertions.assertFalse(this.cache.isOnDuty(other));
     }
 
     @Test
