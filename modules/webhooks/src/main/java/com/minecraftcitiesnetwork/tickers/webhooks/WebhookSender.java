@@ -7,7 +7,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -33,9 +36,12 @@ public final class WebhookSender {
     private final ScheduledExecutorService executor;
     private final long firstRetryMillis;
     private final Logger logger;
+    /** The posts neither accepted nor given up on yet. */
+    private final Set<CompletableFuture<Boolean>> unfinished = ConcurrentHashMap.newKeySet();
+    private volatile boolean closed;
 
     /**
-     * @param executor         runs the requests and their retries; the caller shuts it down
+     * @param executor         runs the requests and their retries; the caller shuts it down, then calls {@link #close}
      * @param firstRetryMillis the wait before the first retry of a failure; it doubles each time
      */
     public WebhookSender(@NotNull ScheduledExecutorService executor, long firstRetryMillis, @NotNull Logger logger) {
@@ -49,8 +55,24 @@ public final class WebhookSender {
     public @NotNull CompletableFuture<Boolean> send(@NotNull String webhookName, @NotNull URI url,
                                                     @NotNull String json) {
         CompletableFuture<Boolean> done = new CompletableFuture<>();
-        attempt(webhookName, url, json, 0, done);
+        this.unfinished.add(done);
+        done.whenComplete((posted, thrown) -> this.unfinished.remove(done));
+        if (this.closed) {
+            done.complete(false);
+        } else {
+            attempt(webhookName, url, json, 0, done);
+        }
         return done;
+    }
+
+    /**
+     * Gives up on every post not finished yet, for when the module stops. A retry that was waiting
+     * for its turn, or a request cut off with the pool, would otherwise never say how it ended.
+     */
+    public void close() {
+        this.closed = true;
+        // A post added while this runs sees closed, or is in the set by now: either way it ends.
+        List.copyOf(this.unfinished).forEach(done -> done.complete(false));
     }
 
     private void attempt(@NotNull String name, @NotNull URI url, @NotNull String json, int retries,

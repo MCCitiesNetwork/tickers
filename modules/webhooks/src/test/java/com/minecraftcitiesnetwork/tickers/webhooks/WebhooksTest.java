@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -177,6 +178,26 @@ class WebhooksTest {
 
         Assertions.assertFalse(stoppingSender.send("log", this.url, "{}").get(5, TimeUnit.SECONDS));
 
+        Assertions.assertEquals(1, this.received.size());
+    }
+
+    @Test
+    void closingGivesUpOnAPostThatIsWaitingToBeTriedAgain() throws Exception {
+        // A minute until the retry: the module stops long before it.
+        WebhookSender patient = new WebhookSender(this.executor, 60_000, Logger.getLogger("test"));
+        this.answers.add(500);
+        CompletableFuture<Boolean> posted = patient.send("log", this.url, "{}");
+        for (int attempt = 0; attempt < 100 && this.received.isEmpty(); attempt++) {
+            Thread.sleep(20);
+        }
+        Thread.sleep(100);
+        Assertions.assertFalse(posted.isDone());
+
+        patient.close();
+
+        // Not left for ever neither posted nor given up on.
+        Assertions.assertFalse(posted.get(5, TimeUnit.SECONDS));
+        Assertions.assertFalse(patient.send("log", this.url, "{}").get(5, TimeUnit.SECONDS));
         Assertions.assertEquals(1, this.received.size());
     }
 

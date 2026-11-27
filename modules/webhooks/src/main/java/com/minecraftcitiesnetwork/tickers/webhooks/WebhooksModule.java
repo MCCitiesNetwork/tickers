@@ -23,6 +23,7 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
     private final AtomicReference<WebhookSettings> settings = new AtomicReference<>(
             new WebhookSettings(List.of(), Map.of()));
     private @Nullable ScheduledExecutorService executor;
+    private @Nullable WebhookSender sender;
     private @Nullable BackgroundReload reloads;
 
     public WebhooksModule() {
@@ -39,8 +40,9 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
             return thread;
         });
         this.executor = pool;
-        WebhookSender sender = new WebhookSender(pool, FIRST_RETRY_MILLIS, plugin.getLogger());
-        registerListener(new TicketEventListener(new WebhookDispatcher(this.settings, sender), plugin.api().names(),
+        WebhookSender posts = new WebhookSender(pool, FIRST_RETRY_MILLIS, plugin.getLogger());
+        this.sender = posts;
+        registerListener(new TicketEventListener(new WebhookDispatcher(this.settings, posts), plugin.api().names(),
                 plugin.getLogger()));
     }
 
@@ -72,6 +74,10 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
             // Posts still waiting to retry are dropped: the server is stopping.
             this.executor.shutdownNow();
             this.executor = null;
+        }
+        if (this.sender != null) {
+            this.sender.close();
+            this.sender = null;
         }
         super.shutdown(plugin);
     }
