@@ -2,6 +2,8 @@ package com.minecraftcitiesnetwork.tickers.player;
 
 import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -30,6 +32,8 @@ public final class EventEffects {
     private final BiConsumer<UUID, Ticket> start;
     private final Consumer<UUID> stop;
     private final LoggedTasks tasks;
+    /** For each staff member with work under way, the last piece of it asked for. Guarded by itself. */
+    private final Map<UUID, CompletableFuture<Void>> last = new HashMap<>();
 
     /**
      * @param handlingNow the ticket a staff member is working on right now, from the database
@@ -65,16 +69,43 @@ public final class EventEffects {
                 () -> this.stop.accept(staff));
     }
 
-    /** @param ifUnknown whether to act when what they are handling cannot be read; that failure is logged where it happens */
+    /**
+     * Reads what the staff member is handling and acts if the event still holds, after whatever
+     * was asked for them before has been read and acted on. The reads run side by side on a pool,
+     * so without the queue a start that read "still theirs" could be acted on after the stop that
+     * followed it. One staff member's events never wait for another's.
+     *
+     * @param ifUnknown whether to act when what they are handling cannot be read; that failure is logged where it happens
+     */
     private void ifStillSo(@NotNull UUID staff, @NotNull Predicate<Optional<Ticket>> stillSo, boolean ifUnknown,
                            @NotNull String what, @NotNull Runnable act) {
-        this.handlingNow.apply(staff)
-                .thenApply(stillSo::test)
-                .exceptionally(thrown -> ifUnknown)
-                .thenAcceptAsync(holds -> {
-                    if (holds) {
-                        this.tasks.guard(what, act);
-                    }
-                }, this.mainThread);
+        CompletableFuture<Void> mine;
+        synchronized (this.last) {
+            mine = this.last.getOrDefault(staff, CompletableFuture.completedFuture(null))
+                    .thenCompose(before -> this.handlingNow.apply(staff))
+                    .thenApply(stillSo::test)
+                    .exceptionally(thrown -> ifUnknown)
+                    .thenAcceptAsync(holds -> {
+                        if (holds) {
+                            this.tasks.guard(what, act);
+                        }
+                    }, this.mainThread)
+                    // Whatever went wrong, the next in line still gets its turn.
+                    .exceptionally(thrown -> null);
+            this.last.put(staff, mine);
+        }
+        mine.thenRun(() -> {
+            synchronized (this.last) {
+                // Nobody is kept once nothing is waiting for them.
+                this.last.remove(staff, mine);
+            }
+        });
+    }
+
+    /** How many staff members have something waiting to be read or acted on. */
+    int waiting() {
+        synchronized (this.last) {
+            return this.last.size();
+        }
     }
 }

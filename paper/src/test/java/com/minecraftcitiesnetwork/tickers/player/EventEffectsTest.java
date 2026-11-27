@@ -97,4 +97,63 @@ class EventEffectsTest {
 
         Assertions.assertSame(broken, this.log.records().getFirst().getThrown());
     }
+
+    @Test
+    void whatASecondEventSaysIsNotReadUntilTheFirstHasBeenActedOn() {
+        // The reads run side by side on a pool. Left to race, a hand-over that read "still theirs"
+        // could be acted on after the release that followed it, and leave effects on for good.
+        List<CompletableFuture<Optional<Ticket>>> reads = new ArrayList<>();
+        EventEffects racing = new EventEffects(player -> {
+            CompletableFuture<Optional<Ticket>> read = new CompletableFuture<>();
+            reads.add(read);
+            return read;
+        }, Runnable::run, (player, ticket) -> this.done.add("start " + ticket.id()),
+                player -> this.done.add("stop"), this.log.logger());
+
+        racing.started(this.staff, ticket(7));
+        racing.ended(this.staff);
+        Assertions.assertEquals(1, reads.size());
+        reads.get(0).complete(Optional.of(ticket(7)));
+        Assertions.assertEquals(List.of("start 7"), this.done);
+        Assertions.assertEquals(2, reads.size());
+        reads.get(1).complete(Optional.empty());
+
+        Assertions.assertEquals(List.of("start 7", "stop"), this.done);
+        Assertions.assertEquals(0, racing.waiting());
+    }
+
+    @Test
+    void oneStaffMembersEventsDoNotWaitForAnothers() {
+        List<CompletableFuture<Optional<Ticket>>> reads = new ArrayList<>();
+        EventEffects racing = new EventEffects(player -> {
+            CompletableFuture<Optional<Ticket>> read = new CompletableFuture<>();
+            reads.add(read);
+            return read;
+        }, Runnable::run, (player, ticket) -> this.done.add("start " + ticket.id()),
+                player -> this.done.add("stop"), this.log.logger());
+
+        racing.ended(this.staff);
+        racing.ended(UUID.randomUUID());
+
+        Assertions.assertEquals(2, reads.size());
+    }
+
+    @Test
+    void aReadThatThrowsOutrightDoesNotHoldUpWhatComesAfter() {
+        List<String> asked = new ArrayList<>();
+        EventEffects throwing = new EventEffects(player -> {
+            asked.add("read");
+            if (asked.size() == 1) {
+                throw new IllegalStateException("pool shut down");
+            }
+            return CompletableFuture.completedFuture(Optional.empty());
+        }, Runnable::run, (player, ticket) -> this.done.add("start " + ticket.id()),
+                player -> this.done.add("stop"), this.log.logger());
+
+        throwing.started(this.staff, ticket(7));
+        throwing.ended(this.staff);
+
+        Assertions.assertEquals(List.of("stop"), this.done);
+        Assertions.assertEquals(0, throwing.waiting());
+    }
 }
