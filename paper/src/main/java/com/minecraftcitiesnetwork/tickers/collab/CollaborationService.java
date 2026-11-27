@@ -154,6 +154,13 @@ public final class CollaborationService {
                 .or(() -> this.repository.helpingOn(staff).stream().findFirst()));
     }
 
+    /** Whether this staff member leads or helps on this ticket right now. */
+    public @NotNull CompletableFuture<Boolean> isHandling(@NotNull UUID staff, long ticketId) {
+        return async("read whether a ticket is still being handled", () -> this.repository.ledBy(staff)
+                .filter(led -> led.id() == ticketId).isPresent()
+                || this.repository.helpingOn(staff).stream().anyMatch(helped -> helped.id() == ticketId));
+    }
+
     /** The helpers on the ticket this staff member leads; none when they lead nothing. */
     public @NotNull CompletableFuture<List<UUID>> helpersOfLed(@NotNull UUID lead) {
         return async("read a ticket's helpers", () -> this.repository.ledBy(lead)

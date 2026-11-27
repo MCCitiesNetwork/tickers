@@ -46,6 +46,15 @@ public final class RedisArrivals implements Arrivals {
         }
     }
 
+    @Override
+    public void remove(@NotNull UUID mover) {
+        try {
+            this.redis.client().del(PREFIX + mover);
+        } catch (JedisException ex) {
+            // It is gone by itself within its time-to-live.
+        }
+    }
+
     private static @NotNull String toJson(@NotNull Arrival arrival) {
         JsonObject json = new JsonObject();
         switch (arrival) {

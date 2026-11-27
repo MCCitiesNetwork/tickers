@@ -211,9 +211,7 @@ public final class TickersPlugin extends JavaPlugin {
                 getLogger());
         // A tick later: a player who has only just joined cannot be teleported yet.
         getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, network.serverId(),
-                (staff, ticketId) -> repository.ledBy(staff).filter(led -> led.id() == ticketId).isPresent()
-                        || repository.helpingOn(staff).stream().anyMatch(helped -> helped.id() == ticketId),
-                returnPoints::clear, dbExec, task -> getServer().getScheduler().runTaskLater(this, task, 1L),
+                collab::isHandling, returnPoints::clearIfStill, dbExec, task -> getServer().getScheduler().runTaskLater(this, task, 1L),
                 getLogger()), this);
 
         // What an event says is checked against the database before a staff member's effects change.

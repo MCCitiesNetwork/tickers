@@ -44,9 +44,16 @@ public final class ReturnService {
         return CompletableFuture.supplyAsync(() -> this.returnPoints.find(staff).isPresent(), this.ioExecutor);
     }
 
-    /** Forgets the saved place, because a new ticket is starting and it belongs to an earlier one. */
+    /**
+     * Forgets the saved place, because a new ticket is starting and it belongs to an earlier one.
+     * A way back they were sent on and never finished is dropped with it: left waiting, it would
+     * take them to the old place if they reached that server within the minute.
+     */
     public @NotNull CompletableFuture<Void> forget(@NotNull UUID staff) {
-        return CompletableFuture.runAsync(() -> this.returnPoints.clear(staff), this.ioExecutor);
+        return CompletableFuture.runAsync(() -> {
+            this.returnPoints.clear(staff);
+            this.arrivals.remove(staff);
+        }, this.ioExecutor);
     }
 
     /** The future completes on the main thread. */

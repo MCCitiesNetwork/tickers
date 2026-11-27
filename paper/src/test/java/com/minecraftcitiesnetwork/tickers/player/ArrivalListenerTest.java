@@ -7,12 +7,15 @@ import com.minecraftcitiesnetwork.tickers.network.FakeArrivals;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.logging.Level;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class ArrivalListenerTest {
@@ -24,12 +27,22 @@ class ArrivalListenerTest {
     private final UUID owner = UUID.randomUUID();
     /** The tickets the arriving staff member is handling. */
     private final Set<Long> handling = new HashSet<>(Set.of(7L));
-    /** Whose return points were forgotten. */
-    private final List<UUID> forgotten = new ArrayList<>();
+    /** The return points that were forgotten because their staff member got back to them. */
+    private final List<Map.Entry<UUID, Place>> forgotten = new ArrayList<>();
+
+    @BeforeEach
+    void setUp() {
+        this.target.local.add(this.staff);
+    }
+
+    private void forget(@NotNull UUID player, @NotNull Place place) {
+        this.forgotten.add(Map.entry(player, place));
+    }
 
     private @NotNull ArrivalListener listener(@NotNull Arrivals source) {
-        return new ArrivalListener(source, this.target, "lobby", (player, ticketId) -> this.handling.contains(ticketId),
-                this.forgotten::add, Runnable::run, Runnable::run, this.log.logger());
+        return new ArrivalListener(source, this.target, "lobby",
+                (player, ticketId) -> CompletableFuture.completedFuture(this.handling.contains(ticketId)),
+                this::forget, Runnable::run, Runnable::run, this.log.logger());
     }
 
     @Test
@@ -70,13 +83,51 @@ class ArrivalListenerTest {
     }
 
     @Test
-    void arrivingBackWhereTheyWereIsWhatForgetsTheReturnPoint() {
-        this.arrivals.put(this.staff, new Arrival.ToPlace(new Place("lobby", "world", 1.5, 64, -3.5, 90f, 0f)));
+    void whenTheDatabaseCannotSayWhetherTheTicketIsStillTheirsTheyAreTakenToItsOwner() {
+        // Their destination has been read, and so removed, by now: dropped here it would be lost.
+        this.target.local.add(this.owner);
+        this.arrivals.put(this.staff, new Arrival.ToPlayer(7, this.owner));
+        ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, "lobby",
+                (player, ticketId) -> CompletableFuture.failedFuture(new IllegalStateException("database down")),
+                this::forget, Runnable::run, Runnable::run, this.log.logger());
+
+        listener.arrived(this.staff);
+
+        Assertions.assertEquals(List.of("teleport " + this.staff + " to player " + this.owner), this.target.done);
+    }
+
+    @Test
+    void arrivingBackWhereTheyWereForgetsThatPlaceAndNoOther() {
+        Place back = new Place("lobby", "world", 1.5, 64, -3.5, 90f, 0f);
+        this.arrivals.put(this.staff, new Arrival.ToPlace(back));
 
         listener(this.arrivals).arrived(this.staff);
 
         Assertions.assertEquals(1, this.target.done.size());
-        Assertions.assertEquals(List.of(this.staff), this.forgotten);
+        // By the place, not by the staff member: they may have saved a newer one since they were sent.
+        Assertions.assertEquals(List.of(Map.entry(this.staff, back)), this.forgotten);
+    }
+
+    @Test
+    void aStaffMemberWhoLeftAgainBeforeTheyCouldBeTakenBackKeepsTheirReturnPoint() {
+        this.arrivals.put(this.staff, new Arrival.ToPlace(new Place("lobby", "world", 1.5, 64, -3.5, 90f, 0f)));
+        this.target.local.remove(this.staff);
+
+        listener(this.arrivals).arrived(this.staff);
+
+        Assertions.assertTrue(this.target.done.isEmpty());
+        Assertions.assertTrue(this.forgotten.isEmpty());
+    }
+
+    @Test
+    void aPlaceWhoseWorldHasGoneIsForgottenSinceItCannotBeOfferedAgain() {
+        Place back = new Place("lobby", "world", 1.5, 64, -3.5, 90f, 0f);
+        this.arrivals.put(this.staff, new Arrival.ToPlace(back));
+        this.target.missingWorlds.add("world");
+
+        listener(this.arrivals).arrived(this.staff);
+
+        Assertions.assertEquals(List.of(Map.entry(this.staff, back)), this.forgotten);
     }
 
     @Test
@@ -112,6 +163,10 @@ class ArrivalListenerTest {
             public @NotNull Optional<Arrival> take(@NotNull UUID mover) {
                 throw broken;
             }
+
+            @Override
+            public void remove(@NotNull UUID mover) {
+            }
         };
 
         listener(failing).arrived(this.staff);
@@ -127,7 +182,7 @@ class ArrivalListenerTest {
         IllegalStateException broken = new IllegalStateException("world unloaded");
         this.handling.add(7L);
         ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, "lobby",
-                (player, ticketId) -> true, this.forgotten::add, Runnable::run, task -> {
+                (player, ticketId) -> CompletableFuture.completedFuture(true), this::forget, Runnable::run, task -> {
             throw broken;
         }, this.log.logger());
 

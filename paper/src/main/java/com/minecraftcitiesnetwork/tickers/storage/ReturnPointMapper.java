@@ -17,5 +17,8 @@ public interface ReturnPointMapper {
 
     @NotNull Optional<ReturnPointEntity> select(@NotNull UUID staffUuid);
 
+    /** The same, holding the row until the transaction ends, so that it can be deleted only if it is still this one. */
+    @NotNull Optional<ReturnPointEntity> selectForUpdate(@NotNull UUID staffUuid);
+
     int delete(@NotNull UUID staffUuid);
 }

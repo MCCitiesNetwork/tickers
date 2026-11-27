@@ -19,4 +19,7 @@ public interface Arrivals {
 
     /** Reads and removes the player's destination, so it is acted on once. Empty when it cannot be read. */
     @NotNull Optional<Arrival> take(@NotNull UUID mover);
+
+    /** Drops the player's destination, if one is waiting: what it was for is over. */
+    void remove(@NotNull UUID mover);
 }

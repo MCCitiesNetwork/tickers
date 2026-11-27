@@ -26,4 +26,11 @@ public final class FakeArrivals implements Arrivals {
     public @NotNull Optional<Arrival> take(@NotNull UUID mover) {
         return Optional.ofNullable(this.waiting.remove(mover));
     }
+
+    @Override
+    public void remove(@NotNull UUID mover) {
+        if (this.reachable) {
+            this.waiting.remove(mover);
+        }
+    }
 }

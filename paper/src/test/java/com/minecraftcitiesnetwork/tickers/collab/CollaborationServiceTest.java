@@ -103,6 +103,18 @@ class CollaborationServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void aStaffMemberIsHandlingTheTicketTheyLeadOrHelpOnAndNoOther() {
+        long ticketId = claimed();
+        Assertions.assertTrue(this.mentors.add(this.other, this.lead, Optional.empty()).join());
+        this.service.join(this.other, "Senior", this.owner, false).join();
+
+        Assertions.assertTrue(this.service.isHandling(this.lead, ticketId).join());
+        Assertions.assertTrue(this.service.isHandling(this.other, ticketId).join());
+        Assertions.assertFalse(this.service.isHandling(this.lead, ticketId + 1).join());
+        Assertions.assertFalse(this.service.isHandling(UUID.randomUUID(), ticketId).join());
+    }
+
+    @Test
     void aTransferToSomeoneOfflineOffDutyOrNotStaffIsRefusedWithThatReasonAndPublishesNothing() {
         claimed();
 

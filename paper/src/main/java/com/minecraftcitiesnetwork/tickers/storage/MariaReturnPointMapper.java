@@ -40,6 +40,26 @@ public interface MariaReturnPointMapper extends ReturnPointMapper {
     @NotNull Optional<ReturnPointEntity> select(@Param("staffUuid") @NotNull UUID staffUuid);
 
     @Override
+    @Select("""
+            SELECT staffUuid, server, worldName, x, y, z, yaw, pitch, createdTime
+            FROM ReturnPoint
+            WHERE staffUuid = #{staffUuid}
+            FOR UPDATE
+            """)
+    @ConstructorArgs({
+            @Arg(column = "staffUuid", javaType = UUID.class),
+            @Arg(column = "server", javaType = String.class),
+            @Arg(column = "worldName", javaType = String.class),
+            @Arg(column = "x", javaType = double.class),
+            @Arg(column = "y", javaType = double.class),
+            @Arg(column = "z", javaType = double.class),
+            @Arg(column = "yaw", javaType = float.class),
+            @Arg(column = "pitch", javaType = float.class),
+            @Arg(column = "createdTime", javaType = Instant.class)
+    })
+    @NotNull Optional<ReturnPointEntity> selectForUpdate(@Param("staffUuid") @NotNull UUID staffUuid);
+
+    @Override
     @Delete("""
             DELETE FROM ReturnPoint
             WHERE staffUuid = #{staffUuid}
