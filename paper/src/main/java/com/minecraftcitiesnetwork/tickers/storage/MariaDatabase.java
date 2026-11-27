@@ -10,6 +10,7 @@ import java.util.UUID;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
 import org.apache.ibatis.datasource.pooled.PooledDataSource;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.mapping.Environment;
 import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -24,16 +25,21 @@ public final class MariaDatabase implements Closeable {
 
     private static final int PING_AFTER_IDLE_MILLIS = 600_000;
     private static final int CONNECT_TIMEOUT_MILLIS = 10_000;
-    /** Longer than any query the plugin runs, migrations included. */
+    /** Longer than any query the plugin runs. Migrations run without it. */
     private static final int SOCKET_TIMEOUT_MILLIS = 30_000;
+    private static final String DRIVER = "org.mariadb.jdbc.Driver";
+    private static final String CONNECT_TIMEOUT = "connectTimeout=";
+    private static final String SOCKET_TIMEOUT = "socketTimeout=";
 
     private final PooledDataSource dataSource;
+    private final DatabaseSettings settings;
     private final SqlSessionFactory sessionFactory;
     private final Logger logger;
 
     public MariaDatabase(@NotNull DatabaseSettings settings, @NotNull Logger logger) {
         this.logger = logger;
-        this.dataSource = new PooledDataSource("org.mariadb.jdbc.Driver", jdbcUrl(settings.url()),
+        this.settings = settings;
+        this.dataSource = new PooledDataSource(DRIVER, jdbcUrl(settings.url()),
                 settings.username(), settings.password());
         this.dataSource.setPoolPingEnabled(true);
         this.dataSource.setPoolPingQuery("SELECT 1");
@@ -72,20 +78,39 @@ public final class MariaDatabase implements Closeable {
      * operating system gave up on the connection.
      */
     static @NotNull String jdbcUrl(@NotNull String url) {
-        StringBuilder withTimeouts = new StringBuilder("jdbc:").append(url);
-        for (String timeout : List.of("connectTimeout=" + CONNECT_TIMEOUT_MILLIS,
-                "socketTimeout=" + SOCKET_TIMEOUT_MILLIS)) {
-            String name = timeout.substring(0, timeout.indexOf('=') + 1);
+        return withDefaults(url, List.of(CONNECT_TIMEOUT + CONNECT_TIMEOUT_MILLIS,
+                SOCKET_TIMEOUT + SOCKET_TIMEOUT_MILLIS));
+    }
+
+    /**
+     * The url for migrations, with no limit on how long an answer takes, the operator's own
+     * included. A change to a big table can take longer than any limit fit for a query, and cut
+     * off, the database goes on applying it while the plugin sees a failure: the next start would
+     * run a migration that is already partly applied.
+     */
+    static @NotNull String migrationUrl(@NotNull String url) {
+        String unlimited = url.replaceAll("(?<=[?&])" + SOCKET_TIMEOUT + "[^&]*(&|$)", "").replaceAll("[?&]$", "");
+        return withDefaults(unlimited, List.of(CONNECT_TIMEOUT + CONNECT_TIMEOUT_MILLIS));
+    }
+
+    /** @param options {@code name=value} options, each added unless the url already sets it */
+    private static @NotNull String withDefaults(@NotNull String url, @NotNull List<String> options) {
+        StringBuilder withOptions = new StringBuilder("jdbc:").append(url);
+        for (String option : options) {
+            String name = option.substring(0, option.indexOf('=') + 1);
             if (!url.contains("?" + name) && !url.contains("&" + name)) {
-                withTimeouts.append(withTimeouts.indexOf("?") < 0 ? '?' : '&').append(timeout);
+                withOptions.append(withOptions.indexOf("?") < 0 ? '?' : '&').append(option);
             }
         }
-        return withTimeouts.toString();
+        return withOptions.toString();
     }
 
     /** Brings the schema to the plugin's version. Must run before anything reads the database. */
     public void migrate() throws SQLException {
-        new TickersSchemaMigrator().migrate(this.dataSource, Path.of("sql/migrations"),
+        // Its own connections, not the pool's: see migrationUrl.
+        DataSource unlimited = new UnpooledDataSource(DRIVER, migrationUrl(this.settings.url()),
+                this.settings.username(), this.settings.password());
+        new TickersSchemaMigrator().migrate(unlimited, Path.of("sql/migrations"),
                 TickersSchemaMigrator.MIGRATIONS, getClass().getClassLoader(), this.logger);
     }
 
