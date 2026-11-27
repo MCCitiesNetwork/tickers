@@ -320,6 +320,8 @@ class TicketRepliesTest {
                 new TransferResult.NotStaff(), MessageKeys.TRANSFER_NOT_STAFF);
         refusals.forEach((result, key) -> Assertions.assertEquals(this.messages.messageFor(key, target),
                 this.replies.transfer(result, "Senior", this.names)));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.TRANSFER_UNAVAILABLE),
+                this.replies.transfer(new TransferResult.Unavailable(), "Senior", this.names));
     }
 
     @Test

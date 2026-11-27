@@ -82,7 +82,15 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   `deleteIfExpired` for duty. Never "read, decide, then write unconditionally".
 - **Act on absence only when `Presence.settled()`**, not `healthy()`. After Redis restarts,
   presence is empty until every server's next heartbeat, and everyone would read as away.
-  `settled()` waits 60 seconds after reconnecting.
+  `settled()` waits 60 seconds after reconnecting. A server that has just started counts them from
+  when Redis itself started (`RedisConnection.steadyFor`), so a restart of one server opens no
+  window. **An entry that is there is believed as soon as presence is `healthy()`**; only a
+  missing one waits for `settled()`. Until then: opening is not blocked for want of staff,
+  `/ticket next` tries owners known to be online first, escalation lists only staff already
+  reported, and nothing is put on hold.
+- **A ticket is handed only to someone presence says is staff.** Presence is the only thing that
+  knows who is staff on another server, so with no entry for the target a transfer is refused
+  (`TransferResult.Unavailable`), never let through on the duty check alone.
 - **Presence is written only through `PresenceWriter`**, from the main thread. It keeps each
   player's latest state and writes in batches on its own thread, so a quit never lands before
   its join. Only a join takes a player from another server: a heartbeat or duty change is

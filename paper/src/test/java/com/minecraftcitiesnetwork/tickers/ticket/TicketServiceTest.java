@@ -122,6 +122,26 @@ class TicketServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void justAfterRedisComesBackNextTakesATicketWhoseOwnerIsKnownToBeOnlineFirst() {
+        this.presence.settled = false;
+        UUID notReportedYet = UUID.randomUUID();
+        UUID reported = UUID.randomUUID();
+        long first = ((OpenResult.Opened) open(notReportedYet)).ticket().id();
+        this.clock.advanceSeconds(1);
+        long second = ((OpenResult.Opened) open(reported)).ticket().id();
+        this.presence.online(reported, "survival");
+
+        NextResult.Claimed known = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+        NextResult.Claimed unknown = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Other", Optional.empty()).join());
+
+        Assertions.assertEquals(second, known.ticket().id());
+        // Nobody is known to be online for it, but nobody is known to be offline either.
+        Assertions.assertEquals(first, unknown.ticket().id());
+    }
+
+    @Test
     void nextWithNobodyOnlineIsNoneOnlineAndWithNoTicketsIsNoneWaiting() {
         Assertions.assertInstanceOf(NextResult.NoneWaiting.class,
                 this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());

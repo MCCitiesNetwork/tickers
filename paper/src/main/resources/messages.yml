@@ -222,6 +222,7 @@ transfer:
   target-own-ticket: '<prefix> <gold><staff></gold> <red>has a ticket of their own being handled, and takes nothing on until it is finished.'
   # <staff>
   not-staff: '<prefix> <gold><staff></gold> <red>is not staff.'
+  unavailable: '<prefix> <red>Who is online cannot be checked right now. Try again in a moment.'
 
 join:
   # <owner>

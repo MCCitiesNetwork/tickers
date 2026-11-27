@@ -14,46 +14,66 @@ class ConnectionHealthTest {
     @Test
     void beforeTheFirstConnectionItIsNotHealthyAndHasNoDuration() {
         Assertions.assertFalse(this.health.healthy());
-        Assertions.assertEquals(Optional.empty(), this.health.healthyFor());
+        Assertions.assertEquals(Optional.empty(), this.health.steadyFor());
     }
 
     @Test
     void theDurationCountsFromTheMomentItConnected() {
-        this.health.connected();
+        this.health.connected(Duration.ZERO);
         this.nanos.addAndGet(Duration.ofSeconds(7).toNanos());
 
         Assertions.assertTrue(this.health.healthy());
-        Assertions.assertEquals(Optional.of(Duration.ofSeconds(7)), this.health.healthyFor());
+        Assertions.assertEquals(Optional.of(Duration.ofSeconds(7)), this.health.steadyFor());
     }
 
     @Test
     void aDroppedConnectionHasNoDuration() {
-        this.health.connected();
+        this.health.connected(Duration.ZERO);
         this.health.disconnected();
 
         Assertions.assertFalse(this.health.healthy());
-        Assertions.assertEquals(Optional.empty(), this.health.healthyFor());
+        Assertions.assertEquals(Optional.empty(), this.health.steadyFor());
     }
 
     @Test
     void aReconnectionStartsTheDurationAgain() {
-        this.health.connected();
+        this.health.connected(Duration.ZERO);
         this.nanos.addAndGet(Duration.ofMinutes(10).toNanos());
         this.health.disconnected();
-        this.health.connected();
+        this.health.connected(Duration.ZERO);
         this.nanos.addAndGet(Duration.ofSeconds(2).toNanos());
 
-        Assertions.assertEquals(Optional.of(Duration.ofSeconds(2)), this.health.healthyFor());
+        Assertions.assertEquals(Optional.of(Duration.ofSeconds(2)), this.health.steadyFor());
     }
 
     @Test
     void aConnectionReportedAfterClosingIsIgnored() {
-        this.health.connected();
+        this.health.connected(Duration.ZERO);
         this.health.close();
         // A subscription that was still connecting when the plugin stopped reports in late.
-        this.health.connected();
+        this.health.connected(Duration.ZERO);
 
         Assertions.assertFalse(this.health.healthy());
-        Assertions.assertEquals(Optional.empty(), this.health.healthyFor());
+        Assertions.assertEquals(Optional.empty(), this.health.steadyFor());
+    }
+
+    @Test
+    void theFirstConnectionCountsHowLongTheOtherEndHadAlreadyBeenUp() {
+        // A server that has only just started finds a Redis the rest of the network has used all day.
+        this.health.connected(Duration.ofHours(3));
+        this.nanos.addAndGet(Duration.ofSeconds(1).toNanos());
+
+        Assertions.assertEquals(Optional.of(Duration.ofHours(3).plusSeconds(1)), this.health.steadyFor());
+    }
+
+    @Test
+    void aReconnectionCountsOnlyFromItself() {
+        this.health.connected(Duration.ZERO);
+        this.health.disconnected();
+        // Whatever cut this server off may have cut the others off too, however long Redis has been up.
+        this.health.connected(Duration.ofHours(3));
+        this.nanos.addAndGet(Duration.ofSeconds(2).toNanos());
+
+        Assertions.assertEquals(Optional.of(Duration.ofSeconds(2)), this.health.steadyFor());
     }
 }

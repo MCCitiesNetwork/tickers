@@ -50,6 +50,32 @@ class RedisPresenceTest extends AbstractRedisTest {
     }
 
     @Test
+    void aServerThatHasJustStartedTrustsAbsenceOnceRedisItselfHasBeenUpForTheSettleTime()
+            throws InterruptedException {
+        Duration settle = Duration.ofSeconds(2);
+        while (RedisConnection.uptimeIn(this.connection.client().info("server")).compareTo(settle) < 0) {
+            Thread.sleep(100);
+        }
+
+        this.connection.subscribe("tickers:test", message -> { });
+        for (int attempt = 0; attempt < 100 && !this.connection.healthy(); attempt++) {
+            Thread.sleep(50);
+        }
+
+        // The rest of the network has been writing to this Redis all along: nothing to wait for.
+        Assertions.assertTrue(new RedisPresence(this.connection, 60, settle).settled());
+        Assertions.assertFalse(new RedisPresence(this.connection, 60, Duration.ofHours(1)).settled());
+    }
+
+    @Test
+    void theUptimeIsReadFromWhatRedisSaysAboutItselfAndIsNothingWhenItIsNotThere() {
+        Assertions.assertEquals(Duration.ofSeconds(1234), RedisConnection.uptimeIn(
+                "# Server\r\nredis_version:7.4.0\r\nuptime_in_seconds:1234\r\nuptime_in_days:0\r\n"));
+        Assertions.assertEquals(Duration.ZERO, RedisConnection.uptimeIn("# Server\r\nredis_version:7.4.0\r\n"));
+        Assertions.assertEquals(Duration.ZERO, RedisConnection.uptimeIn("uptime_in_seconds:soon\r\n"));
+    }
+
+    @Test
     void aTouchedPlayerIsPresentWithTheirEntryAndARemovedOneIsNot() {
         RedisPresence presence = new RedisPresence(this.connection, 60);
         UUID player = UUID.randomUUID();

@@ -26,9 +26,9 @@ public final class RedisPresence implements Presence {
 
     public static final int DEFAULT_TTL_SECONDS = 60;
     /**
-     * How long Redis must have been connected before absence is trusted. It covers the slowest
-     * server's reconnect (retried at most every 30 seconds) plus its next heartbeat, with room to
-     * spare.
+     * How long Redis must have been steady before absence is trusted: connected, or for a server
+     * that has just started, running. It covers the slowest server's reconnect (retried at most
+     * every 30 seconds) plus its next heartbeat, with room to spare.
      */
     public static final Duration DEFAULT_SETTLE = Duration.ofSeconds(60);
 
@@ -197,7 +197,7 @@ public final class RedisPresence implements Presence {
 
     @Override
     public boolean settled() {
-        return this.redis.healthyFor().map(connected -> connected.compareTo(this.settle) >= 0).orElse(false);
+        return this.redis.steadyFor().map(connected -> connected.compareTo(this.settle) >= 0).orElse(false);
     }
 
     private static @NotNull String toJson(@NotNull PresenceEntry entry) {

@@ -30,6 +30,7 @@ public final class RedisConnection implements Closeable {
     private static final int TIMEOUT_MILLIS = 2_000;
     private static final long FIRST_RETRY_MILLIS = 1_000;
     private static final long MAX_RETRY_MILLIS = 30_000;
+    private static final String UPTIME_FIELD = "uptime_in_seconds:";
 
     private final RedisClient client;
     private final ExecutorService redisExecutor;
@@ -85,7 +86,7 @@ public final class RedisConnection implements Closeable {
             JedisPubSub pubSub = new JedisPubSub() {
                 @Override
                 public void onSubscribe(String subscribedChannel, int subscribedChannels) {
-                    RedisConnection.this.health.connected();
+                    RedisConnection.this.health.connected(redisUptime());
                     if (warned.getAndSet(false)) {
                         RedisConnection.this.logger.info("Reconnected to Redis. Alerts reach every server again.");
                     }
@@ -129,14 +130,42 @@ public final class RedisConnection implements Closeable {
         }
     }
 
+    /** How long Redis has been running; nothing when it will not say. */
+    private @NotNull Duration redisUptime() {
+        try {
+            return uptimeIn(this.client.info("server"));
+        } catch (RuntimeException ex) {
+            return Duration.ZERO;
+        }
+    }
+
+    /** Reads {@code uptime_in_seconds} out of what Redis answers to INFO. */
+    static @NotNull Duration uptimeIn(@NotNull String info) {
+        for (String line : info.split("\\R")) {
+            if (line.startsWith(UPTIME_FIELD)) {
+                try {
+                    return Duration.ofSeconds(Long.parseLong(line.substring(UPTIME_FIELD.length()).trim()));
+                } catch (NumberFormatException ex) {
+                    return Duration.ZERO;
+                }
+            }
+        }
+        return Duration.ZERO;
+    }
+
     /** Whether the subscription is connected, which is the plugin's measure of Redis being up. */
     public boolean healthy() {
         return this.health.healthy();
     }
 
-    /** How long the subscription has been connected without a break; empty while it is not. */
-    public @NotNull Optional<Duration> healthyFor() {
-        return this.health.healthyFor();
+    /**
+     * How long what Redis holds has been building up without a break; empty while the subscription
+     * is not connected. It counts from when the subscription last connected, except that a server
+     * which has only just started counts from when Redis itself did: the rest of the network has
+     * been writing to it all along.
+     */
+    public @NotNull Optional<Duration> steadyFor() {
+        return this.health.steadyFor();
     }
 
     @Override

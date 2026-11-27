@@ -115,6 +115,7 @@ public final class MessageKeys {
     public static final String TRANSFER_TARGET_IS_OWNER = "transfer.target-is-owner";
     public static final String TRANSFER_TARGET_OWN_TICKET = "transfer.target-own-ticket";
     public static final String TRANSFER_NOT_STAFF = "transfer.not-staff";
+    public static final String TRANSFER_UNAVAILABLE = "transfer.unavailable";
     public static final String JOIN_DONE = "join.done";
     public static final String JOIN_NOT_MENTOR = "join.not-mentor";
     public static final String JOIN_OWN_TICKET = "join.own-ticket";

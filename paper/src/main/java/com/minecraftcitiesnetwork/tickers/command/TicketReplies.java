@@ -220,6 +220,7 @@ public final class TicketReplies {
             case TransferResult.TargetOwnTicketHandled ignored -> message(MessageKeys.TRANSFER_TARGET_OWN_TICKET,
                     target);
             case TransferResult.NotStaff ignored -> message(MessageKeys.TRANSFER_NOT_STAFF, target);
+            case TransferResult.Unavailable ignored -> message(MessageKeys.TRANSFER_UNAVAILABLE);
         };
     }
 

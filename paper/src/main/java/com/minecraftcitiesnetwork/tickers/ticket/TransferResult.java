@@ -39,4 +39,8 @@ public sealed interface TransferResult {
     /** The target is online but is not staff. */
     record NotStaff() implements TransferResult {
     }
+
+    /** Nothing says whether the target is online or staff, so the ticket stays where it is. */
+    record Unavailable() implements TransferResult {
+    }
 }

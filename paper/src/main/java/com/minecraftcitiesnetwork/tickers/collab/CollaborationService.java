@@ -79,18 +79,22 @@ public final class CollaborationService {
     }
 
     /**
-     * Whether the target can be handed a ticket at all, from presence and duty. When presence
-     * cannot be trusted, who is online is unknown, so only duty is checked.
+     * Whether the target can be handed a ticket at all, from presence and duty. Presence is the
+     * only thing that says someone on another server is staff, so without an entry for them the
+     * ticket is not handed over. An entry that is there is believed even before presence has
+     * settled; only a missing one may mean "not reported yet" and not "offline".
      */
     private @NotNull Optional<TransferResult> whyNotAvailable(@NotNull UUID target) {
-        if (this.presence.settled()) {
-            Optional<PresenceEntry> entry = this.presence.of(target);
-            if (entry.isEmpty()) {
-                return Optional.of(new TransferResult.TargetOffline());
-            }
-            if (!entry.get().staff()) {
-                return Optional.of(new TransferResult.NotStaff());
-            }
+        if (!this.presence.healthy()) {
+            return Optional.of(new TransferResult.Unavailable());
+        }
+        Optional<PresenceEntry> entry = this.presence.of(target);
+        if (entry.isEmpty()) {
+            return Optional.of(this.presence.settled() ? new TransferResult.TargetOffline()
+                    : new TransferResult.Unavailable());
+        }
+        if (!entry.get().staff()) {
+            return Optional.of(new TransferResult.NotStaff());
         }
         return this.onDuty.test(target) ? Optional.empty() : Optional.of(new TransferResult.TargetOffDuty());
     }
@@ -189,10 +193,7 @@ public final class CollaborationService {
         if (tier.isEmpty()) {
             return new EscalationOptions.NoHigherTier();
         }
-        // Not settled, the list of who is free would be short of everyone not yet reported.
-        if (!this.presence.settled()) {
-            return new EscalationOptions.Unavailable();
-        }
+        boolean everyoneReported = this.presence.settled();
         List<EscalationCandidate> candidates = new ArrayList<>();
         for (Map.Entry<UUID, PresenceEntry> present : this.presence.all().entrySet()) {
             UUID staff = present.getKey();
@@ -201,6 +202,11 @@ public final class CollaborationService {
                     && isFree(staff, led.get())) {
                 candidates.add(new EscalationCandidate(staff, entry.server()));
             }
+        }
+        // Not settled, the list is short of everyone not yet reported. Those on it are real, but an
+        // empty one would be a guess.
+        if (candidates.isEmpty() && !everyoneReported) {
+            return new EscalationOptions.Unavailable();
         }
         candidates.sort(Comparator.comparing(EscalationCandidate::staff));
         return new EscalationOptions.Available(led.get(), tier.get(), candidates);

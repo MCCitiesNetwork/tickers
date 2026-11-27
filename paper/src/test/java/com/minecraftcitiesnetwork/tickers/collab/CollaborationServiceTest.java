@@ -220,9 +220,39 @@ class CollaborationServiceTest extends AbstractDatabaseTest {
         Assertions.assertInstanceOf(EscalationOptions.Unavailable.class,
                 this.service.escalationOptions(this.lead, "Mod", Optional.of("helper")).join());
         Assertions.assertFalse(types().contains(TicketEventType.ESCALATION_UNAVAILABLE));
-        // Whether the other staff member is online is not known, so it is not what refuses a transfer.
-        Assertions.assertFalse(this.service.transfer(this.lead, "Mod", this.other).join()
-                instanceof TransferResult.TargetOffline);
+        // Whether the other staff member is online is not known, so they are not called offline.
+        Assertions.assertInstanceOf(TransferResult.Unavailable.class,
+                this.service.transfer(this.lead, "Mod", this.other).join());
+    }
+
+    @Test
+    void justAfterRedisComesBackSomeoneWhoHasBeenReportedIsTakenAtTheirWord() {
+        claimed();
+        this.presence.settled = false;
+
+        // Present and not staff: that much is known, however few have been reported.
+        this.presence.online(this.other, "lobby");
+        Assertions.assertInstanceOf(TransferResult.NotStaff.class,
+                this.service.transfer(this.lead, "Mod", this.other).join());
+
+        staffOnline(this.other, "moderator");
+        EscalationOptions.Available available = Assertions.assertInstanceOf(EscalationOptions.Available.class,
+                this.service.escalationOptions(this.lead, "Mod", Optional.of("helper")).join());
+        Assertions.assertEquals(List.of(new EscalationCandidate(this.other, "survival")), available.candidates());
+        Assertions.assertInstanceOf(TransferResult.Transferred.class,
+                this.service.transfer(this.lead, "Mod", this.other).join());
+    }
+
+    @Test
+    void whilePresenceCannotBeReadATicketIsHandedToNobody() {
+        claimed();
+        staffOnline(this.other, "helper");
+        this.presence.healthy = false;
+
+        // Nothing says they are staff, and a ticket is never handed over on a guess.
+        Assertions.assertInstanceOf(TransferResult.Unavailable.class,
+                this.service.transfer(this.lead, "Mod", this.other).join());
+        Assertions.assertTrue(this.published.isEmpty());
     }
 
     @Test
