@@ -27,8 +27,11 @@ public interface Presence {
     /**
      * Records players as present, until their entries' time-to-live runs out, whatever was
      * recorded before. For a join: the player is on that server now.
+     *
+     * @return whether it was recorded. If not, it must be tried again: nothing else may take a
+     *         player from the server they were on before
      */
-    void touchAll(@NotNull Map<UUID, PresenceEntry> present);
+    boolean touchAll(@NotNull Map<UUID, PresenceEntry> present);
 
     default void touch(@NotNull UUID player, @NotNull PresenceEntry entry) {
         touchAll(Map.of(player, entry));

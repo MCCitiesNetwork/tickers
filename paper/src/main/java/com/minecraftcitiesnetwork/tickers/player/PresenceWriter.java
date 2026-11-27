@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.network.Presence;
 import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
 import java.util.ArrayList;
@@ -10,7 +11,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.logging.Level;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -26,6 +27,10 @@ import org.jetbrains.annotations.NotNull;
  * written only while the player is absent or still recorded here. A quit removes a player only
  * while they are still recorded here.
  *
+ * <p>A join that could not be written is kept and tried again with the next change, which the
+ * heartbeat brings within seconds. If the server the player came from has crashed, its entry
+ * would otherwise stand until it ran out, and no heartbeat may replace it.
+ *
  * <p>What it cannot rule out is a join's own write arriving late, after the player has gone on to
  * another server and that server's join has been written: for that the write must be delayed in
  * the network for longer than the player's whole stay. The heartbeat puts it right, which is why
@@ -38,7 +43,7 @@ public final class PresenceWriter {
     private final Presence presence;
     private final String serverId;
     private final Executor ioExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
     /** Guards {@link #pending}, {@link #writing} and {@link #closed}. */
     private final Object stateLock = new Object();
     /** Held while writing, so that closing waits for a write that is going out. */
@@ -68,7 +73,7 @@ public final class PresenceWriter {
         this.presence = presence;
         this.serverId = serverId;
         this.ioExecutor = ioExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(ioExecutor, logger);
     }
 
     public void joined(@NotNull UUID player, @NotNull PresenceEntry entry) {
@@ -154,16 +159,30 @@ public final class PresenceWriter {
                 changes = this.pending;
                 this.pending = new HashMap<>();
             }
-            try {
-                write(changes);
-            } catch (RuntimeException ex) {
-                // Redis being unreachable is not reported here: the connection reports the outage itself.
-                this.logger.log(Level.SEVERE, "Could not write who is on this server.", ex);
+            Map<UUID, Change> unwritten = new HashMap<>();
+            // Redis being unreachable is not thrown, so not logged here: the connection reports that itself.
+            this.tasks.guard("write who is on this server", () -> write(changes, unwritten));
+            if (!unwritten.isEmpty()) {
+                synchronized (this.stateLock) {
+                    // Under anything that has come in since, which is newer.
+                    unwritten.forEach((player, change) -> this.pending.merge(player, change,
+                            (newer, failed) -> latest(failed, newer)));
+                    // Not straight away, which could mean one timeout after another. The next change
+                    // starts the next try, and the heartbeat is one.
+                    this.writing = false;
+                }
+                return;
             }
         }
     }
 
-    private void write(@NotNull Map<UUID, Change> changes) {
+    /**
+     * @param unwritten filled with the changes that must be tried again. Only joins: a join is the
+     *                  one write that takes a player from another server, so nothing else makes up
+     *                  for a lost one. A lost refresh is repeated by the next heartbeat, and a lost
+     *                  quit by the entry running out.
+     */
+    private void write(@NotNull Map<UUID, Change> changes, @NotNull Map<UUID, Change> unwritten) {
         Map<UUID, PresenceEntry> joined = new HashMap<>();
         Map<UUID, PresenceEntry> refreshed = new HashMap<>();
         List<UUID> left = new ArrayList<>();
@@ -176,25 +195,39 @@ public final class PresenceWriter {
         });
         // Three steps at most, however many players: each can wait for a timeout.
         if (!joined.isEmpty()) {
-            step(() -> this.presence.touchAll(joined));
+            // Unwritten until it is known to be written: the write may also throw.
+            joined.forEach((player, entry) -> unwritten.put(player, new Change.Joined(entry)));
+            if (step(() -> this.presence.touchAll(joined))) {
+                unwritten.clear();
+            }
         }
         if (!refreshed.isEmpty()) {
-            step(() -> this.presence.refreshAll(this.serverId, refreshed));
+            step(() -> {
+                this.presence.refreshAll(this.serverId, refreshed);
+                return true;
+            });
         }
         if (!left.isEmpty()) {
-            step(() -> this.presence.removeFrom(this.serverId, left));
+            step(() -> {
+                this.presence.removeFrom(this.serverId, left);
+                return true;
+            });
         }
     }
 
-    /** One write, unless the writer has been closed. Closing waits for a step, never for a whole batch. */
-    private void step(@NotNull Runnable write) {
+    /**
+     * One write, unless the writer has been closed. Closing waits for a step, never for a whole batch.
+     *
+     * @return whether there is nothing to try again: it was written, or the writer has been closed
+     */
+    private boolean step(@NotNull BooleanSupplier write) {
         synchronized (this.writeLock) {
             synchronized (this.stateLock) {
                 if (this.closed) {
-                    return;
+                    return true;
                 }
             }
-            write.run();
+            return write.getAsBoolean();
         }
     }
 }

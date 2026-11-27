@@ -13,6 +13,7 @@ import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import redis.clients.jedis.AbstractPipeline;
+import redis.clients.jedis.exceptions.JedisConnectionException;
 import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.params.ScanParams;
 import redis.clients.jedis.params.SetParams;
@@ -20,7 +21,9 @@ import redis.clients.jedis.resps.ScanResult;
 
 /**
  * Presence kept in Redis: one key per online player, refreshed by the server they are on and
- * left to expire if that server dies. A failed command reads as "nobody is present".
+ * left to expire if that server dies. A read that fails reads as "nobody is present". A write
+ * passes over Redis being unreachable, which the subscription reports; anything else that goes
+ * wrong with one is thrown for the writer to log.
  */
 public final class RedisPresence implements Presence {
 
@@ -144,17 +147,19 @@ public final class RedisPresence implements Presence {
     }
 
     @Override
-    public void touchAll(@NotNull Map<UUID, PresenceEntry> present) {
+    public boolean touchAll(@NotNull Map<UUID, PresenceEntry> present) {
         if (present.isEmpty()) {
-            return;
+            return true;
         }
         // One round trip, so an unreachable Redis costs one timeout, not one for each player.
         try (AbstractPipeline pipeline = this.redis.client().pipelined()) {
             SetParams expiring = SetParams.setParams().ex(this.ttlSeconds);
             present.forEach((player, entry) -> pipeline.set(PREFIX + player, toJson(entry), expiring));
             pipeline.sync();
-        } catch (JedisException ex) {
-            // The subscription loop already reports the outage; presence simply lapses.
+            return true;
+        } catch (JedisConnectionException ex) {
+            // The subscription loop already reports the outage.
+            return false;
         }
     }
 
@@ -172,8 +177,8 @@ public final class RedisPresence implements Presence {
         // One round trip, so an unreachable Redis costs one timeout, not one for each player.
         try {
             this.redis.client().eval(REFRESH_ON_SERVER, keys, arguments);
-        } catch (JedisException ex) {
-            // As for touch.
+        } catch (JedisConnectionException ex) {
+            // The subscription loop already reports the outage; the next heartbeat writes them again.
         }
     }
 
@@ -185,7 +190,7 @@ public final class RedisPresence implements Presence {
         List<String> keys = players.stream().map(player -> PREFIX + player).toList();
         try {
             this.redis.client().eval(REMOVE_FROM_SERVER, keys, List.of(server));
-        } catch (JedisException ex) {
+        } catch (JedisConnectionException ex) {
             // The keys expire by themselves within their time-to-live.
         }
     }

@@ -43,6 +43,69 @@ class PresenceWriterTest {
     }
 
     @Test
+    void aJoinThatCouldNotBeWrittenIsWrittenWithTheNextHeartbeat() {
+        // The server they came from crashed, so nothing else will ever correct its entry.
+        this.presence.online(this.player, "survival");
+        this.presence.reachable = false;
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+        Assertions.assertEquals("survival", this.presence.of(this.player).orElseThrow().server());
+
+        this.presence.reachable = true;
+        // A heartbeat alone may not take a player another server holds; the join still waiting may.
+        this.writer.refresh(Map.of(this.player, on("lobby")));
+        runThePool();
+
+        Assertions.assertEquals("lobby", this.presence.of(this.player).orElseThrow().server());
+    }
+
+    @Test
+    void aJoinThatCouldNotBeWrittenIsNotTriedAgainAndAgainWithoutAPause() {
+        this.presence.reachable = false;
+        AtomicInteger writes = new AtomicInteger();
+        this.presence.beforeWrite = writes::incrementAndGet;
+
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+
+        // Each try can wait for a timeout. The next one comes with the next heartbeat.
+        Assertions.assertEquals(1, writes.get());
+    }
+
+    @Test
+    void aPlayerWhoQuitsBeforeTheirJoinCouldBeWrittenIsNotWrittenAsPresent() {
+        this.presence.reachable = false;
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+
+        this.presence.reachable = true;
+        this.writer.left(this.player);
+        runThePool();
+
+        Assertions.assertTrue(this.presence.of(this.player).isEmpty());
+    }
+
+    @Test
+    void aWriteRedisRefusesIsLoggedOnceAndItsJoinIsKept() {
+        IllegalStateException refused = new IllegalStateException("NOAUTH");
+        this.presence.beforeWrite = () -> {
+            throw refused;
+        };
+        this.writer.joined(this.player, on("lobby"));
+        runThePool();
+        this.writer.refresh(Map.of(this.player, on("lobby")));
+        runThePool();
+
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+        Assertions.assertSame(refused, this.log.records().getFirst().getThrown());
+
+        this.presence.beforeWrite = () -> { };
+        this.writer.refresh(Map.of(this.player, on("lobby")));
+        runThePool();
+        Assertions.assertEquals(Optional.of(on("lobby")), this.presence.of(this.player));
+    }
+
+    @Test
     void aJoinTakesThePlayerFromTheServerTheyWereOn() {
         this.presence.online(this.player, "survival");
 

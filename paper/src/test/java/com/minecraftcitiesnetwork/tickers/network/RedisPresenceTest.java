@@ -1,5 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
+import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
+import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -73,6 +75,25 @@ class RedisPresenceTest extends AbstractRedisTest {
                 "# Server\r\nredis_version:7.4.0\r\nuptime_in_seconds:1234\r\nuptime_in_days:0\r\n"));
         Assertions.assertEquals(Duration.ZERO, RedisConnection.uptimeIn("# Server\r\nredis_version:7.4.0\r\n"));
         Assertions.assertEquals(Duration.ZERO, RedisConnection.uptimeIn("uptime_in_seconds:soon\r\n"));
+    }
+
+    @Test
+    void aJoinThatCannotReachRedisSaysSoAndTheOtherWritesPassOverIt() {
+        // Nothing listens on port 1, so every command fails at once.
+        NetworkSettings nowhere = new NetworkSettings("lobby", "redis://localhost:1", "", "",
+                Map.of("lobby", new ServerAddress("localhost", 25565)));
+        try (RedisConnection unreachable = new RedisConnection(nowhere, this.executor, Logger.getLogger("test"))) {
+            RedisPresence presence = new RedisPresence(unreachable, 60);
+            Map<UUID, PresenceEntry> joining = Map.of(UUID.randomUUID(),
+                    new PresenceEntry("lobby", false, Optional.empty(), true));
+
+            // So that the writer keeps the join and tries it again.
+            Assertions.assertFalse(presence.touchAll(joining));
+            presence.refreshAll("lobby", joining);
+            presence.removeFrom("lobby", joining.keySet());
+        }
+        Assertions.assertTrue(new RedisPresence(this.connection, 60).touchAll(Map.of(UUID.randomUUID(),
+                new PresenceEntry("lobby", false, Optional.empty(), true))));
     }
 
     @Test

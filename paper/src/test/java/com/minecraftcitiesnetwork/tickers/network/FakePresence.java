@@ -14,6 +14,8 @@ public final class FakePresence implements Presence {
     private final Map<UUID, PresenceEntry> entries = new ConcurrentHashMap<>();
     public volatile boolean healthy = true;
     public volatile boolean settled = true;
+    /** False while a write cannot reach Redis: it is not made, and says so. */
+    public volatile boolean reachable = true;
     /** Runs as each write starts, for a test to act while a write is going out, or to make it fail. */
     public volatile Runnable beforeWrite = () -> { };
 
@@ -60,14 +62,20 @@ public final class FakePresence implements Presence {
     }
 
     @Override
-    public void touchAll(@NotNull Map<UUID, PresenceEntry> present) {
+    public boolean touchAll(@NotNull Map<UUID, PresenceEntry> present) {
         this.beforeWrite.run();
-        this.entries.putAll(present);
+        if (this.reachable) {
+            this.entries.putAll(present);
+        }
+        return this.reachable;
     }
 
     @Override
     public void refreshAll(@NotNull String server, @NotNull Map<UUID, PresenceEntry> present) {
         this.beforeWrite.run();
+        if (!this.reachable) {
+            return;
+        }
         present.forEach((player, entry) -> {
             PresenceEntry held = this.entries.get(player);
             if (held == null || held.server().equals(server)) {
@@ -79,6 +87,9 @@ public final class FakePresence implements Presence {
     @Override
     public void removeFrom(@NotNull String server, @NotNull Collection<UUID> players) {
         this.beforeWrite.run();
+        if (!this.reachable) {
+            return;
+        }
         for (UUID player : players) {
             PresenceEntry entry = this.entries.get(player);
             if (entry != null && entry.server().equals(server)) {
