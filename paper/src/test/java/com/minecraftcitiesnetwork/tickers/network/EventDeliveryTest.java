@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
@@ -192,10 +193,45 @@ class EventDeliveryTest {
         Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
 
         names.broken = false;
-        flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        for (int worked = 1; worked < EventDelivery.LOOKUPS_TO_RECOVER; worked++) {
+            flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        }
+        // Not said after the first that works: one in a run of failures may just have been lucky.
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
         flaky.deliver(openedWithoutNames(UUID.randomUUID()));
         Assertions.assertEquals(List.of(Level.WARNING, Level.INFO), this.log.levels());
-        Assertions.assertEquals(4, this.fired.size());
+        Assertions.assertEquals(2 + EventDelivery.LOOKUPS_TO_RECOVER, this.fired.size());
+    }
+
+    @Test
+    void lookupsThatFailEveryOtherTimeAreOneOutageNotMany() {
+        // As when each lookup takes about as long as it is allowed to.
+        BrokenNames names = new BrokenNames(
+                () -> CompletableFuture.failedFuture(new IllegalStateException("too slow")));
+        EventDelivery flapping = delivery(names, this.fired::add);
+
+        for (int event = 0; event < 6; event++) {
+            names.broken = event % 2 == 0;
+            flapping.deliver(openedWithoutNames(UUID.randomUUID()));
+        }
+
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+    }
+
+    @Test
+    void aFailedLookupThatWasLoggedWhereItHappenedIsNotLoggedWithItsCauseAgain() {
+        // The name resolver logs a database failure itself; its stack trace once is enough.
+        RecordingLog resolverLog = new RecordingLog();
+        BrokenNames names = new BrokenNames(() -> new LoggedTasks(Runnable::run, resolverLog.logger())
+                .supply("read player names", () -> {
+                    throw new IllegalStateException("database down");
+                }));
+
+        delivery(names, this.fired::add).deliver(openedWithoutNames(UUID.randomUUID()));
+
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+        Assertions.assertNull(this.log.records().getFirst().getThrown());
+        Assertions.assertEquals(1, this.fired.size());
     }
 
     @Test

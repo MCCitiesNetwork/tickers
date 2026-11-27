@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.LoggedFailure;
 import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
@@ -41,7 +42,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -64,6 +64,8 @@ public final class EventDelivery {
 
     /** Long enough for a slow database, short enough that one stuck lookup does not stall alerts. */
     static final Duration DEFAULT_LOOKUP_TIMEOUT = Duration.ofSeconds(5);
+    /** How many name lookups in a row must work before a run of failures counts as over. */
+    static final int LOOKUPS_TO_RECOVER = 3;
 
     private final LocalPlayers players;
     private final MessageContainer messages;
@@ -80,7 +82,10 @@ public final class EventDelivery {
     private final Function<String, Component> tierLabel;
     private final Logger logger;
     private final Duration lookupTimeout;
-    private final AtomicBoolean namesFailing = new AtomicBoolean();
+    /** Guards the two fields after it. */
+    private final Object lookupHealth = new Object();
+    private boolean namesFailing;
+    private int workedInARow;
     private final Object deliveryOrder = new Object();
     /** Done once the latest event has been handed to the main thread. Guarded by {@link #deliveryOrder}. */
     private CompletableFuture<Void> lastHandedOver = CompletableFuture.completedFuture(null);
@@ -186,15 +191,31 @@ public final class EventDelivery {
                 .exceptionally(thrown -> Map.of());
     }
 
-    /** One warning for a run of failed lookups, not one for each event. */
+    /**
+     * One warning for a run of failed lookups, not one for each event. The run is over only once
+     * several lookups in a row have worked: when lookups take about as long as they are allowed,
+     * some fail and some do not, and each change would otherwise be logged.
+     */
     private void noteLookup(@Nullable Throwable thrown) {
-        if (thrown == null) {
-            if (this.namesFailing.getAndSet(false)) {
-                this.logger.info("Names can be looked up again. Ticket alerts show them as usual.");
+        boolean recovered = false;
+        boolean newlyFailing = false;
+        synchronized (this.lookupHealth) {
+            if (thrown != null) {
+                newlyFailing = !this.namesFailing;
+                this.namesFailing = true;
+                this.workedInARow = 0;
+            } else if (this.namesFailing && ++this.workedInARow >= LOOKUPS_TO_RECOVER) {
+                this.namesFailing = false;
+                recovered = true;
             }
-        } else if (!this.namesFailing.getAndSet(true)) {
+        }
+        if (recovered) {
+            this.logger.info("Names can be looked up again. Ticket alerts show them as usual.");
+        } else if (newlyFailing) {
+            Throwable cause = LoggedTasks.cause(thrown);
+            // Logged where it happened, its cause is in the log already.
             this.logger.log(Level.WARNING, "Could not look up the names for a ticket event. Until it works"
-                    + " again, alerts show short ids in their place.", LoggedTasks.cause(thrown));
+                    + " again, alerts show short ids in their place.", cause instanceof LoggedFailure ? null : cause);
         }
     }
 
