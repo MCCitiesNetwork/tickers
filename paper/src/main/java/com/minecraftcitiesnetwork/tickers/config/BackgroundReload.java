@@ -12,20 +12,21 @@ import org.jetbrains.annotations.NotNull;
  * was read is put in force on it. A feature module's {@code reload} is called on the main thread,
  * so each module uses one of these.
  *
- * <p>When two reloads overlap, the one asked for last wins, whichever read finishes last.
+ * <p>Reloads asked for while one is under way wait their turn, and each reads the file only once
+ * the one before has finished with it. Reading can also write, when a missing file is put back
+ * from the defaults, and two at once could have one read what the other was half-way through
+ * writing. In turn, the one asked for last is also the one left in force.
  */
 public final class BackgroundReload {
 
     private final Executor background;
     private final Executor mainThread;
-    /** Counts reloads as they are asked for. Guarded by this. */
-    private long asked;
-    /** The number of the newest reload put in force. Main thread only. */
-    private long inForce;
+    /** The newest read asked for, which the next one waits for. Guarded by this. */
+    private CompletableFuture<?> lastRead = CompletableFuture.completedFuture(null);
 
     /**
      * @param background runs the read, which blocks on the disk
-     * @param mainThread runs what puts the result in force
+     * @param mainThread runs what puts the result in force, in the order it is given them
      */
     public BackgroundReload(@NotNull Executor background, @NotNull Executor mainThread) {
         this.background = background;
@@ -45,18 +46,16 @@ public final class BackgroundReload {
      *              another thread, so it must not ask a module for anything a shutdown takes away,
      *              such as its data folder: read that first and pass it in
      * @param apply puts the result in force; not called when the read fails, so what was in force stays
-     * @return done once the result is in force, or passed over for a newer one; failed when the read or apply fails
+     * @return done once the result is in force; failed when the read or apply fails
      */
     public <T> @NotNull CompletableFuture<Void> reload(@NotNull Supplier<T> read, @NotNull Consumer<T> apply) {
-        long number;
+        CompletableFuture<T> loaded;
         synchronized (this) {
-            number = ++this.asked;
+            // After the read before it, whether or not that one worked.
+            loaded = this.lastRead.handle((before, thrown) -> null)
+                    .thenApplyAsync(turn -> read.get(), this.background);
+            this.lastRead = loaded;
         }
-        return CompletableFuture.supplyAsync(read, this.background).thenAcceptAsync(loaded -> {
-            if (number > this.inForce) {
-                this.inForce = number;
-                apply.accept(loaded);
-            }
-        }, this.mainThread);
+        return loaded.thenAcceptAsync(apply, this.mainThread);
     }
 }

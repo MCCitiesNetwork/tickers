@@ -46,18 +46,37 @@ class BackgroundReloadTest {
     }
 
     @Test
-    void whenAnOlderReadFinishesLastTheNewerOneStaysInForce() {
+    void aSecondReloadDoesNotReadTheFileUntilTheFirstHasFinishedWithIt() {
+        // Reading can also write: a missing file is put back from the defaults. Two at once could
+        // have one read the file while the other was half-way through writing it.
         CompletableFuture<Void> older = this.reloads.reload(() -> "first edit", this.settings::set);
         CompletableFuture<Void> newer = this.reloads.reload(() -> "second edit", this.settings::set);
 
-        // The second reload's read finishes first.
-        this.background.get(1).run();
-        this.background.get(0).run();
+        Assertions.assertEquals(1, this.background.size());
+        this.background.removeFirst().run();
+        Assertions.assertEquals(1, this.background.size());
+        this.background.removeFirst().run();
         this.mainThread.forEach(Runnable::run);
 
+        // In the order asked for, so the last asked for is the one left in force.
         Assertions.assertEquals("second edit", this.settings.get());
         Assertions.assertTrue(older.isDone());
         Assertions.assertTrue(newer.isDone());
+    }
+
+    @Test
+    void aReadThatFailsDoesNotHoldUpTheNextReload() {
+        this.reloads.reload(() -> {
+            throw new IllegalStateException("config.yml: bad indentation");
+        }, this.settings::set);
+        CompletableFuture<Void> fixed = this.reloads.reload(() -> "fixed", this.settings::set);
+
+        this.background.removeFirst().run();
+        this.background.removeFirst().run();
+        this.mainThread.forEach(Runnable::run);
+
+        Assertions.assertEquals("fixed", this.settings.get());
+        Assertions.assertTrue(fixed.isDone());
     }
 
     @Test
