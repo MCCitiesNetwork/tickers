@@ -90,7 +90,7 @@ public final class ProfileListener implements Listener {
 
     @EventHandler
     public void onQuit(@NotNull PlayerQuitEvent event) {
-        left(event.getPlayer().getUniqueId());
+        left(event.getPlayer().getUniqueId(), new BukkitPlayerState(event.getPlayer()));
     }
 
     // Plain values in, so a test needs no event and no Player.
@@ -109,12 +109,9 @@ public final class ProfileListener implements Listener {
         // A staff member who changed server, or whose server restarted, mid-ticket.
         // A failed lookup is logged by the service that made it; what is done with the answer is logged here.
         this.leading.apply(player).thenAcceptAsync(ticket -> this.tasks.guard(
-                "restore a staff member's effects when they joined", () -> {
-            if (ticket.isPresent()) {
+                "restore a staff member's effects when they joined",
                 // Does nothing if they left while it was being looked up.
-                this.effects.startHandling(player, state);
-            }
-        }), this.mainThread);
+                () -> this.effects.joined(state, ticket.isPresent())), this.mainThread);
         if (this.settings.get().joinNotice()) {
             this.waitingCount.get().thenAcceptAsync(count -> this.tasks.guard(
                     "tell a staff member what is waiting when they joined", () -> {
@@ -125,8 +122,9 @@ public final class ProfileListener implements Listener {
         }
     }
 
-    void left(@NotNull UUID player) {
-        this.effects.forget(player);
+    void left(@NotNull UUID player, @NotNull PlayerState state) {
+        // Before the game saves them: see StaffEffects.leaving.
+        this.effects.leaving(state);
         this.presenceWriter.left(player);
     }
 

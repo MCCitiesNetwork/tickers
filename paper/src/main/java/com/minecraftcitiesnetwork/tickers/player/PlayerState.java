@@ -22,5 +22,10 @@ public interface PlayerState {
 
     void setFlying(boolean value);
 
+    /** Whether the mark is on this player. It is saved with them, so it outlasts a visit and a restart. */
+    boolean isMarked(@NotNull EffectMark mark);
+
+    void mark(@NotNull EffectMark mark, boolean on);
+
     void send(@NotNull Component message);
 }

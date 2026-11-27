@@ -50,7 +50,7 @@ public final class Handling {
 
     /** Called on the staff member's server once they have claimed a ticket. */
     public void started(@NotNull Player staff, @NotNull Ticket ticket) {
-        this.effects.startHandling(staff.getUniqueId(), currentState(staff));
+        this.effects.startHandling(currentState(staff));
         // A place saved for an earlier ticket is not where they will want to go back to after this one.
         this.returns.forget(staff.getUniqueId()).thenRunAsync(() -> {
             if (staff.isOnline() && this.settings.get().autoTeleport()) {
@@ -61,7 +61,7 @@ public final class Handling {
 
     /** Called on the staff member's server once they are handed a ticket or join one as a helper. */
     public void joined(@NotNull Player staff, @NotNull Ticket ticket) {
-        this.effects.startHandling(staff.getUniqueId(), currentState(staff));
+        this.effects.startHandling(currentState(staff));
         if (this.settings.get().autoTeleport()) {
             goToOwner(staff, ticket);
         }
@@ -69,7 +69,7 @@ public final class Handling {
 
     /** Called on the staff member's server once they stop handling a ticket. */
     public void stopped(@NotNull Player staff) {
-        this.effects.stopHandling(staff.getUniqueId(), currentState(staff));
+        this.effects.stopHandling(currentState(staff));
         // They are offered the way back, never moved: they may want to stay where the ticket took them.
         this.returns.hasReturnPoint(staff.getUniqueId()).thenAcceptAsync(has -> {
             if (has) {
@@ -79,7 +79,7 @@ public final class Handling {
     }
 
     public void toggleFlight(@NotNull Player staff) {
-        this.effects.toggleFlight(staff.getUniqueId(), currentState(staff));
+        this.effects.toggleFlight(currentState(staff));
     }
 
     /** Takes the staff member to the ticket's owner, on whichever server the owner is. */

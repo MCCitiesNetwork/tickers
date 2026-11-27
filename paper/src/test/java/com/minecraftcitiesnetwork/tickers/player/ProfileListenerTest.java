@@ -64,14 +64,14 @@ class ProfileListenerTest {
 
         listener.joined(this.player, "Steve", true, Optional.empty(), this.state);
         this.state.connected = false;
-        listener.left(this.player);
+        listener.left(this.player, this.state);
         backOnMain.forEach(Runnable::run);
 
         Assertions.assertFalse(this.state.isInvulnerable());
         Assertions.assertTrue(this.state.received.isEmpty());
-        // And nothing is remembered about them that a later visit would have to undo.
-        FakePlayerState later = new FakePlayerState();
-        this.effects.stopHandling(this.player, later);
+        // And nothing is noted on them that a later visit would have to undo.
+        FakePlayerState later = this.state.nextVisit();
+        this.effects.stopHandling(later);
         Assertions.assertTrue(later.received.isEmpty());
     }
 
@@ -85,7 +85,7 @@ class ProfileListenerTest {
 
         listener.joined(this.player, "Steve", true, Optional.empty(), this.state);
         this.state.connected = false;
-        listener.left(this.player);
+        listener.left(this.player, this.state);
         listener.joined(this.player, "Steve", true, Optional.empty(), rejoined);
         backOnMain.forEach(Runnable::run);
 
@@ -99,13 +99,30 @@ class ProfileListenerTest {
     }
 
     @Test
+    void aStaffMemberWhoLeavesMidTicketIsNotSavedInvulnerableAndGetsItBackOnlyWhileTheTicketIsTheirs() {
+        this.leading = Optional.of(TestEvents.waitingTicket(UUID.randomUUID()));
+        ProfileListener listener = listener();
+        listener.joined(this.player, "Steve", true, Optional.empty(), this.state);
+        Assertions.assertTrue(this.state.isInvulnerable());
+
+        this.state.connected = false;
+        listener.left(this.player, this.state);
+        // The game saves them now. The ticket is finished while they are away.
+        FakePlayerState back = this.state.nextVisit();
+        this.leading = Optional.empty();
+        listener.joined(this.player, "Steve", true, Optional.empty(), back);
+
+        Assertions.assertFalse(back.isInvulnerable());
+    }
+
+    @Test
     void leavingDoesNotRemoveThePresenceAnotherServerWrote() {
         ProfileListener listener = listener();
         listener.joined(this.player, "Steve", false, Optional.empty(), this.state);
         // The player switched server, and the other server's join was written first.
         this.presence.online(this.player, "survival");
 
-        listener.left(this.player);
+        listener.left(this.player, this.state);
 
         Assertions.assertEquals("survival", this.presence.of(this.player).orElseThrow().server());
     }
@@ -224,7 +241,7 @@ class ProfileListenerTest {
         ProfileListener listener = listener();
         listener.joined(this.player, "Steve", false, Optional.empty(), this.state);
 
-        listener.left(this.player);
+        listener.left(this.player, this.state);
 
         Assertions.assertEquals(Optional.empty(), this.presence.of(this.player));
     }
