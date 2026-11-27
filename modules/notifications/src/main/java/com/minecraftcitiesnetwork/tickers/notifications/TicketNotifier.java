@@ -104,6 +104,14 @@ public final class TicketNotifier implements Listener {
         this.beingSent.put(key, sending);
         // Kept until it really is stored, so that a clear after the wait ran out still knows of it.
         stored.whenComplete((sent, thrown) -> this.beingSent.remove(key, sending));
+        // Or until it would have expired, should it never be: there is nothing to clear after that.
+        CompletableFuture.delayedExecutor(this.texts.get().expirySeconds(), TimeUnit.SECONDS)
+                .execute(() -> this.beingSent.remove(key, sending));
+    }
+
+    /** How many new-ticket notifications are on their way. */
+    int beingSent() {
+        return this.beingSent.size();
     }
 
     /**

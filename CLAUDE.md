@@ -77,6 +77,19 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   acts: events from different servers can arrive in another order than the changes were made.
   A command ends its own staff member's effects through `EventEffects.ended` too, never
   `Handling.stopped` directly: someone can lead one ticket and help on another.
+- **A staff member joining goes through `EventEffects.joined`**, so that whether they are
+  handling a ticket is read in turn with their events, never beside them.
+- **What staff effects switched on is noted on the player, not in memory** (`EffectMark`, in the
+  player's persistent data). The game saves invulnerability with a player, and a server that
+  stops never gets to undo it: its plugins are disabled before its players are saved. Effects
+  are undone as a player quits (`StaffEffects.leaving`), and on join the note says what is still
+  the plugin's to remove (`StaffEffects.joined`), staff or not.
+- **A return point is forgotten by its place, not by its owner** (`ReturnPointStore.isStill`,
+  `clearIfStill`). A way back whose client never connected waits in Redis for a minute, and by
+  then a new ticket may have saved a newer point.
+- **A Redis write passes over only `JedisConnectionException`.** The subscription reports an
+  outage; nothing reports a refused password or command, so anything else is thrown and logged.
+  A pipeline does not throw what Redis refused: read each `Response`.
 - **Every server runs the sweeper** (every 5 seconds), so anything it does must be a conditional
   change: a stage change through `TicketTransitions`, `claimNotice` for a reminder,
   `deleteIfExpired` for duty. Never "read, decide, then write unconditionally".
@@ -88,6 +101,9 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   missing one waits for `settled()`. Until then: opening is not blocked for want of staff,
   `/ticket next` tries owners known to be online first, escalation lists only staff already
   reported, and nothing is put on hold.
+- **Ask `Presence.where` before telling anyone "offline".** It answers `Present`, `Absent` or
+  `Unknown`, and is the one place that combines `healthy()`, `settled()` and the entry. Do not
+  rebuild that at a call site.
 - **A ticket is handed only to someone presence says is staff.** Presence is the only thing that
   knows who is staff on another server, so with no entry for the target a transfer is refused
   (`TransferResult.Unavailable`), never let through on the duty check alone.
@@ -172,9 +188,9 @@ Rules for modules:
 - **Modules talk to the plugin through `TicketsApi`** (`plugin.api()`), never its internals,
   apart from `ConfigFiles`, `BackgroundReload` and `Permissions`.
 - **A module's `reload` is called on the main thread**, so it reads its file through
-  `BackgroundReload`: read off the main thread, put in force on it, newest reload wins.
+  `BackgroundReload`: read off the main thread, put in force on it, one reload at a time in the order asked.
 - **A module's tests see the plugin's test fixtures** (`paper/src/testFixtures`), such as
-  `RecordingLog`. Put a helper there, not in the plugin's main code, when modules need it too.
+  `RecordingLog` and `Await`. Put a helper there, not in the plugin's main code, when modules need it too.
 - **Every server sees every ticket event**, so a module that does something outside the game
   must pick one server to do it: the one the event happened on (`isLocalOrigin()`, used by
   webhooks), the one each recipient is on or was last on (`RecipientRouter`, notifications), or
@@ -241,6 +257,8 @@ it with the same jar.
 - Transcripts: `/ticket transcript <id> [page]`, and a button on finished tickets in the history.
 - The fixes for the first review (issues #1 to #16) are built. Live checks:
   `docs/verification/review-fixes.md`.
+- The fixes for the review of that work (pull request #17's review) are built too, with their
+  live checks in the same file.
 - Tuning holds: `hold.grace-seconds`, `hold.notice-seconds` and `away-debounce-seconds` in
   `settings.yml`. The sweep interval and the settle time are constants (`SWEEP_TICKS`,
   `RedisPresence.DEFAULT_SETTLE`).

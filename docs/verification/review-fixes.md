@@ -41,3 +41,37 @@ These need players, a second server, or the optional plugins.
       reload changes the timing.
 - [ ] **Module reloads with their plugins (#5):** notifications, placeholders and fireworks were
       only seen reloading while inactive. Webhooks was seen reloading for real.
+
+## The review of pull request #17, 2026-11-27
+
+The same server, with the fixes for that review. Console only again.
+
+| Check | Result |
+|---|---|
+| The server starts, the schema check runs on its own connection, and all six modules load | Passed |
+| 38 seconds of sweeps and heartbeats with nothing logged | Passed |
+| An ordinary stop disables Tickers and its modules with nothing logged, at once | Passed |
+| On a stop, the server disables Tickers *before* it saves its players, so a quit never reaches the plugin for players online at the time | Seen in the log: "Disabling Tickers" comes before "Saving players" |
+
+Checked against the Paper 26.3 server jar, not on a running server:
+
+- An entity's `Invulnerable` flag is saved and loaded with it (`Entity`, the `"Invulnerable"` key).
+- A quit fires `PlayerQuitEvent` before the player is saved (`PlayerList.remove`).
+- The scheduler runs tasks due on the same tick in the order they were created
+  (`CraftScheduler$1` compares the tick, then the creation time in nanoseconds). Two tasks made
+  within the same nanosecond reading would have no set order.
+
+### Not verified
+
+- [ ] **Invulnerability across a quit:** a staff member who quits while handling a ticket is not
+      invulnerable when they come back after the ticket has finished, and is when it has not.
+- [ ] **Invulnerability across a stop:** the same after the server is stopped with them online,
+      and after they have lost the staff permission meanwhile.
+- [ ] **A transfer just after a start:** `/ticket transfer` to a player who is not staff is
+      refused during the first minute after Redis restarts, and a server that restarts alone
+      refuses nothing it would not refuse later.
+- [ ] **A return whose client never connects:** claiming another ticket within the minute and
+      then switching to the old server does not teleport them or cost them the new return point.
+- [ ] **A join while Redis is unreachable:** the player reads as on this server within a
+      heartbeat of Redis coming back, even when the server they came from has crashed.
+

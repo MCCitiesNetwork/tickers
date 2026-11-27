@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.webhooks;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.minecraftcitiesnetwork.tickers.Await;
 import com.minecraftcitiesnetwork.tickers.ModuleManifests;
 import com.sun.net.httpserver.HttpServer;
 import java.io.BufferedReader;
@@ -187,9 +188,8 @@ class WebhooksTest {
         WebhookSender patient = new WebhookSender(this.executor, 60_000, Logger.getLogger("test"));
         this.answers.add(500);
         CompletableFuture<Boolean> posted = patient.send("log", this.url, "{}");
-        for (int attempt = 0; attempt < 100 && this.received.isEmpty(); attempt++) {
-            Thread.sleep(20);
-        }
+        Assertions.assertTrue(Await.until(() -> !this.received.isEmpty()));
+        // Long enough for the answer to be read and the retry to be put off.
         Thread.sleep(100);
         Assertions.assertFalse(posted.isDone());
 

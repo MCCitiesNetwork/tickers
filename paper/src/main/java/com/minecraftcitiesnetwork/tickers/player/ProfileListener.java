@@ -2,7 +2,6 @@ package com.minecraftcitiesnetwork.tickers.player;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.tickers.LoggedTasks;
-import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.config.Tier;
@@ -18,7 +17,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Logger;

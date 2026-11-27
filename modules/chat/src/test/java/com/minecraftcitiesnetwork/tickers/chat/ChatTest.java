@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.chat;
 
+import com.minecraftcitiesnetwork.tickers.Await;
 import com.minecraftcitiesnetwork.tickers.ModuleManifests;
 import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.api.ChatReturnApi;
@@ -417,13 +418,8 @@ class ChatTest {
             mainThread.submit(() -> listener.onClosed(closed())).get(5, TimeUnit.SECONDS);
 
             // Given up on, tried once more, and given up on again: nothing is left waiting or remembered.
-            boolean done = false;
-            for (int attempt = 0; attempt < 200 && !done; attempt++) {
-                Thread.sleep(25);
-                done = mainThread.submit(() -> this.lookups.size() == 2 && listener.waiting() == 0
-                        && listener.remembered() == 0).get(5, TimeUnit.SECONDS);
-            }
-            Assertions.assertTrue(done);
+            Assertions.assertTrue(Await.until(() -> CompletableFuture.supplyAsync(() -> this.lookups.size() == 2
+                    && listener.waiting() == 0 && listener.remembered() == 0, mainThread).join()));
             Assertions.assertFalse(this.listenerLog.records().isEmpty());
         } finally {
             mainThread.shutdownNow();

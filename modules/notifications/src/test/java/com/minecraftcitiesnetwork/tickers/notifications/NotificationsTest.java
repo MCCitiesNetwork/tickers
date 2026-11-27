@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.notifications;
 
+import com.minecraftcitiesnetwork.tickers.Await;
 import com.minecraftcitiesnetwork.tickers.ModuleManifests;
 import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.api.ProfileView;
@@ -246,8 +247,7 @@ class NotificationsTest {
     }
 
     @Test
-    void aNewTicketNotificationThatTakesTooLongIsLoggedAndClearedAgainOnceItIsStoredAfterAll()
-            throws InterruptedException {
+    void aNewTicketNotificationThatTakesTooLongIsLoggedAndClearedAgainOnceItIsStoredAfterAll() {
         RecordingLog log = new RecordingLog();
         TicketNotifier impatient = new TicketNotifier(this.lobby, this.port, this.texts,
                 Clock.fixed(NOW, ZoneOffset.UTC), log.logger(), Duration.ofMillis(50));
@@ -259,9 +259,7 @@ class NotificationsTest {
                 Optional.of(this.owner), true));
         impatient.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
                 Optional.of(claimer), true));
-        for (int attempt = 0; attempt < 200 && this.port.cleared.isEmpty(); attempt++) {
-            Thread.sleep(25);
-        }
+        Assertions.assertTrue(Await.until(() -> !this.port.cleared.isEmpty()));
 
         // Not waited for any longer, and said so.
         Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7"), this.port.asked);
@@ -274,7 +272,7 @@ class NotificationsTest {
     }
 
     @Test
-    void aClaimLongAfterASlowNotificationWasGivenUpOnStillWaitsForItToBeStored() throws InterruptedException {
+    void aClaimLongAfterASlowNotificationWasGivenUpOnStillWaitsForItToBeStored() {
         RecordingLog log = new RecordingLog();
         TicketNotifier impatient = new TicketNotifier(this.lobby, this.port, this.texts,
                 Clock.fixed(NOW, ZoneOffset.UTC), log.logger(), Duration.ofMillis(50));
@@ -284,15 +282,33 @@ class NotificationsTest {
 
         impatient.onOpened(new TicketOpenedEvent(ticket(TicketStage.WAITING, Optional.empty()),
                 Optional.of(this.owner), true));
-        for (int attempt = 0; attempt < 200 && log.records().isEmpty(); attempt++) {
-            Thread.sleep(25);
-        }
+        Assertions.assertTrue(Await.until(() -> !log.records().isEmpty()));
         impatient.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
                 Optional.of(claimer), true));
         this.port.stored.complete(null);
 
         Assertions.assertEquals("clear tickers:new:7", this.port.asked.getLast());
         Assertions.assertEquals("send tickers:new:7", this.port.asked.getFirst());
+    }
+
+    @Test
+    void aNotificationThatIsNeverStoredIsNotRememberedPastTheTimeItWouldHaveExpired() {
+        // One second, where the bundled config gives it hours.
+        AtomicReference<NoticeTexts> brief = new AtomicReference<>(new NoticeTexts(1, bundled().texts()));
+        TicketNotifier patient = new TicketNotifier(this.lobby, this.port, brief, Clock.fixed(NOW, ZoneOffset.UTC),
+                Logger.getLogger("test"));
+        this.lobby.staffHere.add(this.staff);
+        this.port.stored = new CompletableFuture<>();
+        UUID claimer = UUID.randomUUID();
+
+        patient.onOpened(new TicketOpenedEvent(ticket(TicketStage.WAITING, Optional.empty()),
+                Optional.of(this.owner), true));
+        Assertions.assertTrue(Await.until(() -> patient.beingSent() == 0));
+        patient.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
+                Optional.of(claimer), true));
+
+        // Nothing is waited for any more: stored now, the notification would be out of date at once.
+        Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7"), this.port.asked);
     }
 
     @Test
