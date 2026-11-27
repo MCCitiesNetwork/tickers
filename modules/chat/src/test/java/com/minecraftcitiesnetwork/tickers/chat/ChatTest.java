@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.chat;
 
 import com.minecraftcitiesnetwork.tickers.ModuleManifests;
+import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.api.ChatReturnApi;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketMembers;
@@ -13,6 +14,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -25,6 +27,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -47,6 +50,8 @@ class ChatTest {
         private final Set<UUID> here = new HashSet<>();
         private final Map<UUID, String> channels = new HashMap<>();
         private final Map<UUID, List<String>> told = new HashMap<>();
+        /** Thrown when a channel is switched, while it is there. */
+        private Optional<RuntimeException> broken = Optional.empty();
 
         @Override
         public boolean isOnlineHere(@NotNull UUID player) {
@@ -60,6 +65,9 @@ class ChatTest {
 
         @Override
         public void switchTo(@NotNull UUID player, @NotNull Optional<String> channel) {
+            if (this.broken.isPresent()) {
+                throw this.broken.get();
+            }
             channel.ifPresentOrElse(key -> this.channels.put(player, key), () -> this.channels.remove(player));
         }
 
@@ -241,7 +249,13 @@ class ChatTest {
     private Supplier<CompletableFuture<Map<UUID, Optional<String>>>> namesLookup =
             () -> CompletableFuture.completedFuture(this.names);
 
+    private final RecordingLog listenerLog = new RecordingLog();
+
     private @NotNull MembershipListener listener() {
+        return listener(Runnable::run, Duration.ofMinutes(1));
+    }
+
+    private @NotNull MembershipListener listener(@NotNull Executor mainThread, @NotNull Duration lookupTimeout) {
         return new MembershipListener(new MemberLookups() {
             @Override
             public @NotNull CompletableFuture<Optional<TicketMembers>> ofTicket(long ticketId) {
@@ -258,7 +272,7 @@ class ChatTest {
                 ChatTest.this.namesAskedFor.add(Set.copyOf(players));
                 return ChatTest.this.namesLookup.get();
             }
-        }, this.cache, this.switcher, Runnable::run, Logger.getLogger("test"));
+        }, this.cache, this.switcher, mainThread, this.listenerLog.logger(), lookupTimeout);
     }
 
     private @NotNull TicketClaimedEvent claimed() {
@@ -358,6 +372,62 @@ class ChatTest {
         this.lookups.get(0).complete(members());
 
         Assertions.assertFalse(this.cache.isMember(this.owner));
+    }
+
+    @Test
+    void anAnswerThatCannotBeAppliedIsLoggedAndCountedAsBackLikeAnyOther() {
+        this.chat.here.add(this.owner);
+        IllegalStateException broken = new IllegalStateException("the chat plugin threw");
+        this.chat.broken = Optional.of(broken);
+        MembershipListener listener = listener();
+
+        listener.onClaimed(claimed());
+        this.lookups.get(0).complete(members());
+
+        Assertions.assertSame(broken, this.listenerLog.records().getFirst().getThrown());
+        // Still counted as in the air, it would keep a number for every ticket until the server stopped.
+        Assertions.assertEquals(0, listener.remembered());
+        this.chat.broken = Optional.empty();
+        listener.onClosed(closed());
+        listener.onClaimed(claimed());
+        this.lookups.get(2).complete(members());
+        this.lookups.get(1).complete(Optional.empty());
+        Assertions.assertEquals(0, listener.remembered());
+    }
+
+    @Test
+    void aJoiningPlayersAnswerThatCannotBeAppliedIsLoggedToo() {
+        this.chat.here.add(this.owner);
+        IllegalStateException broken = new IllegalStateException("the chat plugin threw");
+        this.chat.broken = Optional.of(broken);
+        MembershipListener listener = listener();
+
+        listener.seed(this.owner);
+        this.lookups.get(0).complete(members());
+
+        Assertions.assertSame(broken, this.listenerLog.records().getFirst().getThrown());
+        Assertions.assertEquals(0, listener.remembered());
+    }
+
+    @Test
+    void aLookupThatNeverAnswersIsGivenUpOn() throws Exception {
+        ExecutorService mainThread = Executors.newSingleThreadExecutor();
+        try {
+            MembershipListener listener = listener(mainThread, Duration.ofMillis(50));
+            mainThread.submit(() -> listener.onClosed(closed())).get(5, TimeUnit.SECONDS);
+
+            // Given up on, tried once more, and given up on again: nothing is left waiting or remembered.
+            boolean done = false;
+            for (int attempt = 0; attempt < 200 && !done; attempt++) {
+                Thread.sleep(25);
+                done = mainThread.submit(() -> this.lookups.size() == 2 && listener.waiting() == 0
+                        && listener.remembered() == 0).get(5, TimeUnit.SECONDS);
+            }
+            Assertions.assertTrue(done);
+            Assertions.assertFalse(this.listenerLog.records().isEmpty());
+        } finally {
+            mainThread.shutdownNow();
+        }
     }
 
     @Test

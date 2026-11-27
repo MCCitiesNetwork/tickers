@@ -11,6 +11,7 @@ import com.minecraftcitiesnetwork.tickers.api.event.TicketHelperLeftEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRemovedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketRequeuedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketTransferredEvent;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -19,6 +20,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.bukkit.event.EventHandler;
@@ -33,6 +36,10 @@ import org.jetbrains.annotations.NotNull;
  */
 public final class MembershipListener implements Listener {
 
+    /** Far longer than a lookup takes: only one that will never answer runs into it. */
+    private static final Duration DEFAULT_LOOKUP_TIMEOUT = Duration.ofSeconds(30);
+
+    private final Duration lookupTimeout;
     private final MemberLookups lookups;
     private final MembershipCache cache;
     private final ChatSwitcher switcher;
@@ -47,6 +54,14 @@ public final class MembershipListener implements Listener {
 
     public MembershipListener(@NotNull MemberLookups lookups, @NotNull MembershipCache cache,
                               @NotNull ChatSwitcher switcher, @NotNull Executor mainThread, @NotNull Logger logger) {
+        this(lookups, cache, switcher, mainThread, logger, DEFAULT_LOOKUP_TIMEOUT);
+    }
+
+    /** @param lookupTimeout how long a lookup may take before it counts as failed */
+    MembershipListener(@NotNull MemberLookups lookups, @NotNull MembershipCache cache,
+                       @NotNull ChatSwitcher switcher, @NotNull Executor mainThread, @NotNull Logger logger,
+                       @NotNull Duration lookupTimeout) {
+        this.lookupTimeout = lookupTimeout;
         this.lookups = lookups;
         this.cache = cache;
         this.switcher = switcher;
@@ -108,14 +123,9 @@ public final class MembershipListener implements Listener {
     /** Learns the ticket a player on this server is part of, if any. */
     public void seed(@NotNull UUID player) {
         long number = begin();
-        this.lookups.ofPlayer(player).thenCompose(this::named).whenCompleteAsync((answer, thrown) -> {
-            if (thrown != null) {
-                failed(thrown);
-            } else {
-                answer.members().ifPresent(found -> applyIfNewest(found.ticketId(), number, answer));
-            }
-            end();
-        }, this.mainThread);
+        whenBack(this.lookups.ofPlayer(player),
+                answer -> answer.members().ifPresent(found -> applyIfNewest(found.ticketId(), number, answer)),
+                () -> { });
     }
 
     private void sync(@NotNull TicketEvent event) {
@@ -125,20 +135,42 @@ public final class MembershipListener implements Listener {
     /** @param again whether to look once more if this lookup fails */
     private void lookUp(long ticketId, boolean again) {
         long number = begin();
-        this.lookups.ofTicket(ticketId).thenCompose(this::named).whenCompleteAsync((answer, thrown) -> {
-            if (thrown == null) {
-                applyIfNewest(ticketId, number, answer);
-            } else {
-                failed(thrown);
-                // An older answer still on its way is older than the change this lookup was for.
-                this.newestBack.merge(ticketId, number, Math::max);
-                if (again) {
-                    // What is in force may be out of date, and no other event may come to correct it.
-                    lookUp(ticketId, false);
-                }
+        whenBack(this.lookups.ofTicket(ticketId), answer -> applyIfNewest(ticketId, number, answer), () -> {
+            // An older answer still on its way is older than the change this lookup was for.
+            this.newestBack.merge(ticketId, number, Math::max);
+            if (again) {
+                // What is in force may be out of date, and no other event may come to correct it.
+                lookUp(ticketId, false);
             }
-            end();
-        }, this.mainThread);
+        });
+    }
+
+    /**
+     * Acts on a lookup begun with {@link #begin}, on the main thread, and counts it as back
+     * whatever happens: an answer that cannot be applied, and a lookup that never answers at all,
+     * must not leave it counted as in the air for ever.
+     *
+     * @param ifFailed what to do when the lookup failed or did not answer in time
+     */
+    private void whenBack(@NotNull CompletableFuture<Optional<TicketMembers>> lookup,
+                          @NotNull Consumer<Answer> apply, @NotNull Runnable ifFailed) {
+        lookup.thenCompose(this::named)
+                .orTimeout(this.lookupTimeout.toMillis(), TimeUnit.MILLISECONDS)
+                .whenCompleteAsync((answer, thrown) -> {
+                    try {
+                        if (thrown == null) {
+                            apply.accept(answer);
+                        } else {
+                            failed(thrown);
+                            ifFailed.run();
+                        }
+                    } catch (RuntimeException ex) {
+                        // Nothing looks at the future this runs in, so it is logged here or nowhere.
+                        failed(ex);
+                    } finally {
+                        end();
+                    }
+                }, this.mainThread);
     }
 
     private long begin() {
@@ -201,6 +233,11 @@ public final class MembershipListener implements Listener {
                     return Map.of();
                 })
                 .thenApply(names -> new Answer(members, names));
+    }
+
+    /** How many lookups have not answered yet. */
+    int waiting() {
+        return this.inTheAir;
     }
 
     /** How many tickets it is keeping a number for. */
