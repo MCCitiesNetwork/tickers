@@ -174,75 +174,64 @@ public final class TicketService {
     /**
      * Claims the oldest waiting ticket this staff member can take: not their own, and with its
      * owner online. While presence has not settled, an owner it does not list may only not have
-     * been reported yet, so tickets whose owners are known to be online are tried first and then
-     * every other one.
+     * been reported yet, so tickets whose owners are known to be online are tried first and the
+     * others after them. When presence cannot be read at all, every owner counts as online.
      */
     public @NotNull CompletableFuture<NextResult> next(@NotNull UUID staff, @NotNull String staffName,
                                                        @NotNull Optional<String> category) {
         return async("take the next ticket", () -> {
+            boolean readable = this.presence.healthy();
             boolean absenceIsKnown = this.presence.settled();
-            Search known = this.presence.healthy() ? claimOldest(staff, staffName, category, true)
-                    : new Search(Optional.empty(), false);
-            if (known.ended().isPresent()) {
-                return known.ended().get();
+            boolean sawWaiting = false;
+            List<Long> ownerNotReported = new ArrayList<>();
+            for (int offset = 0; ; offset += NEXT_BATCH) {
+                List<Ticket> batch = this.repository.queue(offset, NEXT_BATCH, category, Optional.empty());
+                if (batch.isEmpty()) {
+                    break;
+                }
+                Map<UUID, PresenceEntry> present = readable
+                        ? this.presence.ofAll(batch.stream().map(Ticket::owner).toList()) : Map.of();
+                for (Ticket ticket : batch) {
+                    if (ticket.stage() != TicketStage.WAITING) {
+                        continue;
+                    }
+                    sawWaiting = true;
+                    if (ticket.owner().equals(staff)) {
+                        continue;
+                    }
+                    if (readable && !present.containsKey(ticket.owner())) {
+                        if (!absenceIsKnown) {
+                            ownerNotReported.add(ticket.id());
+                        }
+                        continue;
+                    }
+                    Optional<NextResult> ended = claimForNext(ticket.id(), staff, staffName);
+                    if (ended.isPresent()) {
+                        return ended.get();
+                    }
+                }
             }
-            if (absenceIsKnown) {
-                return known.sawWaiting() ? new NextResult.NoneOnline() : new NextResult.NoneWaiting();
+            for (long ticketId : ownerNotReported) {
+                Optional<NextResult> ended = claimForNext(ticketId, staff, staffName);
+                if (ended.isPresent()) {
+                    return ended.get();
+                }
             }
-            Search any = claimOldest(staff, staffName, category, false);
-            // Every owner counted as online, so one that is left over could not be taken at all.
-            return any.ended().orElseGet(NextResult.NoneWaiting::new);
+            return sawWaiting ? new NextResult.NoneOnline() : new NextResult.NoneWaiting();
         });
     }
 
-    /**
-     * Goes through the queue, oldest first, until a claim succeeds or is refused for good.
-     *
-     * @param onlyOwnersPresent whether to pass over tickets whose owners presence does not list
-     */
-    private @NotNull Search claimOldest(@NotNull UUID staff, @NotNull String staffName,
-                                        @NotNull Optional<String> category, boolean onlyOwnersPresent) {
-        boolean sawWaiting = false;
-        for (int offset = 0; ; offset += NEXT_BATCH) {
-            List<Ticket> batch = this.repository.queue(offset, NEXT_BATCH, category, Optional.empty());
-            if (batch.isEmpty()) {
-                return new Search(Optional.empty(), sawWaiting);
-            }
-            Map<UUID, PresenceEntry> present = onlyOwnersPresent
-                    ? this.presence.ofAll(batch.stream().map(Ticket::owner).toList()) : Map.of();
-            for (Ticket ticket : batch) {
-                if (ticket.stage() != TicketStage.WAITING) {
-                    continue;
-                }
-                sawWaiting = true;
-                if (ticket.owner().equals(staff) || (onlyOwnersPresent && !present.containsKey(ticket.owner()))) {
-                    continue;
-                }
-                ClaimResult result = claimAndPublish(ticket.id(), staff, staffName);
-                switch (result) {
-                    case ClaimResult.Claimed claimed -> {
-                        return new Search(Optional.of(new NextResult.Claimed(claimed.ticket())), true);
-                    }
-                    // Someone else took it, or it left the queue: try the one after.
-                    case ClaimResult.AlreadyClaimed ignored -> { }
-                    case ClaimResult.NotWaiting ignored -> { }
-                    case ClaimResult.OwnTicket ignored -> { }
-                    case ClaimResult.AlreadyLeading refused -> {
-                        return new Search(Optional.of(new NextResult.Refused(refused)), true);
-                    }
-                    case ClaimResult.OwnTicketHandled refused -> {
-                        return new Search(Optional.of(new NextResult.Refused(refused)), true);
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * @param ended      the claim that ended the search, or the refusal that did
-     * @param sawWaiting whether any ticket was waiting, taken or not
-     */
-    private record Search(@NotNull Optional<NextResult> ended, boolean sawWaiting) {
+    /** @return how the search ends, or nothing when the ticket after this one should be tried */
+    private @NotNull Optional<NextResult> claimForNext(long ticketId, @NotNull UUID staff, @NotNull String staffName) {
+        return switch (claimAndPublish(ticketId, staff, staffName)) {
+            case ClaimResult.Claimed claimed -> Optional.of(new NextResult.Claimed(claimed.ticket()));
+            // Someone else took it, or it left the queue.
+            case ClaimResult.AlreadyClaimed ignored -> Optional.empty();
+            case ClaimResult.NotWaiting ignored -> Optional.empty();
+            case ClaimResult.OwnTicket ignored -> Optional.empty();
+            case ClaimResult.AlreadyLeading refused -> Optional.of(new NextResult.Refused(refused));
+            case ClaimResult.OwnTicketHandled refused -> Optional.of(new NextResult.Refused(refused));
+        };
     }
 
     /** Claims the waiting ticket of the player with this name. */

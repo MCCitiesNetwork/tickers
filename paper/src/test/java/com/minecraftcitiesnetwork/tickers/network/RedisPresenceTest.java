@@ -15,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import redis.clients.jedis.exceptions.JedisDataException;
 
 class RedisPresenceTest extends AbstractRedisTest {
 
@@ -94,6 +95,21 @@ class RedisPresenceTest extends AbstractRedisTest {
         }
         Assertions.assertTrue(new RedisPresence(this.connection, 60).touchAll(Map.of(UUID.randomUUID(),
                 new PresenceEntry("lobby", false, Optional.empty(), true))));
+    }
+
+    @Test
+    void aJoinRedisRefusesIsThrownNotReportedAsWritten() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+        Map<UUID, PresenceEntry> joining = Map.of(UUID.randomUUID(),
+                new PresenceEntry("lobby", false, Optional.empty(), true));
+        // Redis answers, and refuses every write: it is out of the memory it is allowed.
+        this.connection.client().configSet("maxmemory", "1");
+        try {
+            Assertions.assertThrows(JedisDataException.class, () -> presence.touchAll(joining));
+        } finally {
+            this.connection.client().configSet("maxmemory", "0");
+        }
+        Assertions.assertTrue(presence.touchAll(joining));
     }
 
     @Test

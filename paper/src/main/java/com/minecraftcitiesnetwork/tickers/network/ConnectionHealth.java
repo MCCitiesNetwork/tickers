@@ -3,6 +3,7 @@ package com.minecraftcitiesnetwork.tickers.network;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -18,8 +19,8 @@ final class ConnectionHealth {
     private volatile @Nullable Long steadySinceNanos;
     /** Guarded by this. */
     private boolean closed;
-    /** Guarded by this. */
-    private boolean connectedBefore;
+    /** Whether it has ever been down or failed to come up. Guarded by this. */
+    private boolean disturbed;
 
     /** @param nanoTime a clock that only moves forward; {@code System::nanoTime} in production */
     ConnectionHealth(@NotNull LongSupplier nanoTime) {
@@ -27,24 +28,35 @@ final class ConnectionHealth {
     }
 
     /**
-     * The writers are synchronized so that a connection reported late cannot undo a close.
+     * The writers are synchronized so that a connection reported late cannot undo a close. Called
+     * by one thread, the one that keeps the connection.
      *
-     * @param otherEndUp how long the other end had been running when this connection was made. It
-     *                   counts the first time only: nothing has gone wrong that this end knows of,
-     *                   so the other end has been steady for as long as it has been up. After a
-     *                   break it does not count, since whatever broke this connection may have
-     *                   broken everyone else's.
+     * @param otherEndUp how long the other end has been running. It is asked, and counts, only
+     *                   when this is the first attempt and it worked: nothing has gone wrong that
+     *                   this end knows of, so the other end has been steady for as long as it has
+     *                   been up. After a break or a failed attempt it does not count, since
+     *                   whatever kept this end away may have kept everyone else away too.
      */
-    synchronized void connected(@NotNull Duration otherEndUp) {
-        if (this.closed) {
-            return;
+    void connected(@NotNull Supplier<Duration> otherEndUp) {
+        boolean undisturbed;
+        synchronized (this) {
+            if (this.closed) {
+                return;
+            }
+            undisturbed = !this.disturbed;
         }
-        long credit = this.connectedBefore ? 0 : otherEndUp.toNanos();
-        this.connectedBefore = true;
-        this.steadySinceNanos = this.nanoTime.getAsLong() - credit;
+        // Not under the lock: asking can take as long as a network timeout.
+        long credit = undisturbed ? otherEndUp.get().toNanos() : 0;
+        synchronized (this) {
+            if (!this.closed) {
+                this.steadySinceNanos = this.nanoTime.getAsLong() - credit;
+            }
+        }
     }
 
+    /** The connection dropped, or an attempt to make it failed. */
     synchronized void disconnected() {
+        this.disturbed = true;
         this.steadySinceNanos = null;
     }
 

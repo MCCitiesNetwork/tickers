@@ -13,6 +13,7 @@ import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import redis.clients.jedis.AbstractPipeline;
+import redis.clients.jedis.Response;
 import redis.clients.jedis.exceptions.JedisConnectionException;
 import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.params.ScanParams;
@@ -154,8 +155,11 @@ public final class RedisPresence implements Presence {
         // One round trip, so an unreachable Redis costs one timeout, not one for each player.
         try (AbstractPipeline pipeline = this.redis.client().pipelined()) {
             SetParams expiring = SetParams.setParams().ex(this.ttlSeconds);
-            present.forEach((player, entry) -> pipeline.set(PREFIX + player, toJson(entry), expiring));
+            List<Response<String>> answers = new ArrayList<>();
+            present.forEach((player, entry) -> answers.add(pipeline.set(PREFIX + player, toJson(entry), expiring)));
             pipeline.sync();
+            // A pipeline does not throw what Redis refused: each refusal waits in its own answer.
+            answers.forEach(Response::get);
             return true;
         } catch (JedisConnectionException ex) {
             // The subscription loop already reports the outage.

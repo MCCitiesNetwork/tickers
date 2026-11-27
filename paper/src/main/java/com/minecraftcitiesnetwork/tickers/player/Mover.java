@@ -6,7 +6,7 @@ import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import com.minecraftcitiesnetwork.tickers.network.Arrival;
 import com.minecraftcitiesnetwork.tickers.network.Arrivals;
 import com.minecraftcitiesnetwork.tickers.network.Presence;
-import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
+import com.minecraftcitiesnetwork.tickers.network.Whereabouts;
 import com.minecraftcitiesnetwork.tickers.storage.ReturnPointStore;
 import java.time.Clock;
 import java.util.Optional;
@@ -69,16 +69,16 @@ public final class Mover {
 
     private @NotNull Prepared prepareTransfer(@NotNull UUID mover, @NotNull UUID owner, long ticketId,
                                               @NotNull Optional<Place> from) {
-        if (!this.presence.healthy()) {
-            return new Prepared(new MoveResult.Unavailable(), Optional.empty());
+        String server;
+        switch (this.presence.where(owner)) {
+            case Whereabouts.Present present -> server = present.entry().server();
+            case Whereabouts.Absent ignored -> {
+                return new Prepared(new MoveResult.OwnerOffline(), Optional.empty());
+            }
+            case Whereabouts.Unknown ignored -> {
+                return new Prepared(new MoveResult.Unavailable(), Optional.empty());
+            }
         }
-        Optional<PresenceEntry> where = this.presence.of(owner);
-        if (where.isEmpty()) {
-            // Just after Redis comes back, an owner who cannot be found may simply not be reported yet.
-            return new Prepared(this.presence.settled() ? new MoveResult.OwnerOffline()
-                    : new MoveResult.Unavailable(), Optional.empty());
-        }
-        String server = where.get().server();
         ServerAddress address = this.network.servers().get(server);
         if (address == null) {
             return new Prepared(new MoveResult.UnknownServer(server), Optional.empty());

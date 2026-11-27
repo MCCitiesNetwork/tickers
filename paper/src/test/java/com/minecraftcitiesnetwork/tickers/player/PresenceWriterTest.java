@@ -106,6 +106,39 @@ class PresenceWriterTest {
     }
 
     @Test
+    void aQuitThatCameInWhileAJoinWasFailingIsWrittenWithoutWaitingForAHeartbeat() {
+        UUID leaving = UUID.randomUUID();
+        this.presence.online(leaving, "lobby");
+        this.presence.reachable = false;
+        this.writer.joined(this.player, on("lobby"));
+        // The last player quits while the join is going out and failing. Redis is back for the next write.
+        this.presence.beforeWrite = () -> {
+            this.presence.beforeWrite = () -> { };
+            this.writer.left(leaving);
+            this.writer.left(this.player);
+            this.presence.reachable = true;
+        };
+
+        runThePool();
+
+        // The server is empty now, so no heartbeat would ever have started it.
+        Assertions.assertTrue(this.presence.of(leaving).isEmpty());
+    }
+
+    @Test
+    void closingWhenRedisRefusesTheRemovalIsLoggedNotThrown() {
+        IllegalStateException refused = new IllegalStateException("NOPERM");
+        this.presence.beforeWrite = () -> {
+            throw refused;
+        };
+
+        // Thrown, it would leave the rest of the plugin's shutdown undone.
+        this.writer.close(List.of(this.player));
+
+        Assertions.assertSame(refused, this.log.records().getFirst().getThrown());
+    }
+
+    @Test
     void aJoinTakesThePlayerFromTheServerTheyWereOn() {
         this.presence.online(this.player, "survival");
 

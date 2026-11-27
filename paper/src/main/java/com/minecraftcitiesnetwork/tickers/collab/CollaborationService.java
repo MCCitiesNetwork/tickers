@@ -8,6 +8,7 @@ import com.minecraftcitiesnetwork.tickers.config.TierSettings;
 import com.minecraftcitiesnetwork.tickers.network.EventBus;
 import com.minecraftcitiesnetwork.tickers.network.Presence;
 import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
+import com.minecraftcitiesnetwork.tickers.network.Whereabouts;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventMessage;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventType;
 import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
@@ -85,18 +86,13 @@ public final class CollaborationService {
      * settled; only a missing one may mean "not reported yet" and not "offline".
      */
     private @NotNull Optional<TransferResult> whyNotAvailable(@NotNull UUID target) {
-        if (!this.presence.healthy()) {
-            return Optional.of(new TransferResult.Unavailable());
-        }
-        Optional<PresenceEntry> entry = this.presence.of(target);
-        if (entry.isEmpty()) {
-            return Optional.of(this.presence.settled() ? new TransferResult.TargetOffline()
-                    : new TransferResult.Unavailable());
-        }
-        if (!entry.get().staff()) {
-            return Optional.of(new TransferResult.NotStaff());
-        }
-        return this.onDuty.test(target) ? Optional.empty() : Optional.of(new TransferResult.TargetOffDuty());
+        return switch (this.presence.where(target)) {
+            case Whereabouts.Unknown ignored -> Optional.of(new TransferResult.Unavailable());
+            case Whereabouts.Absent ignored -> Optional.of(new TransferResult.TargetOffline());
+            case Whereabouts.Present present when !present.entry().staff() -> Optional.of(new TransferResult.NotStaff());
+            case Whereabouts.Present ignored -> this.onDuty.test(target) ? Optional.empty()
+                    : Optional.of(new TransferResult.TargetOffDuty());
+        };
     }
 
     private void publishHandover(@NotNull TicketEventType type, @NotNull TransferResult.Transferred transferred,

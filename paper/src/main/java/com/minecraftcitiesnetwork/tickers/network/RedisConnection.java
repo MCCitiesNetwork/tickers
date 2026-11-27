@@ -86,7 +86,7 @@ public final class RedisConnection implements Closeable {
             JedisPubSub pubSub = new JedisPubSub() {
                 @Override
                 public void onSubscribe(String subscribedChannel, int subscribedChannels) {
-                    RedisConnection.this.health.connected(redisUptime());
+                    RedisConnection.this.health.connected(RedisConnection.this::redisUptime);
                     if (warned.getAndSet(false)) {
                         RedisConnection.this.logger.info("Reconnected to Redis. Alerts reach every server again.");
                     }

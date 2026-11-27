@@ -16,6 +16,22 @@ public interface Presence {
 
     @NotNull Optional<PresenceEntry> of(@NotNull UUID player);
 
+    /**
+     * Where one player is. Anything that tells a person "offline", or refuses them something
+     * because someone is, asks this and not {@link #of}: it is the one place that knows a missing
+     * entry from an unknown one.
+     */
+    default @NotNull Whereabouts where(@NotNull UUID player) {
+        if (!healthy()) {
+            return new Whereabouts.Unknown();
+        }
+        Optional<PresenceEntry> entry = of(player);
+        if (entry.isPresent()) {
+            return new Whereabouts.Present(entry.get());
+        }
+        return settled() ? new Whereabouts.Absent() : new Whereabouts.Unknown();
+    }
+
     /** The entries of the players who are present; absent players are simply missing. */
     @NotNull Map<UUID, PresenceEntry> ofAll(@NotNull Collection<UUID> players);
 

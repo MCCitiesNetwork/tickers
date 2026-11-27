@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.function.BooleanSupplier;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -51,6 +50,8 @@ public final class PresenceWriter {
     private Map<UUID, Change> pending = new HashMap<>();
     private boolean writing;
     private boolean closed;
+    /** Whether the batch being written got its joins out. Only the thread that is writing uses it. */
+    private boolean joinsWritten;
 
     /** What is waiting to be written for one player. */
     private sealed interface Change {
@@ -106,7 +107,9 @@ public final class PresenceWriter {
             return;
         }
         synchronized (this.writeLock) {
-            this.presence.removeFrom(this.serverId, players);
+            // Guarded: thrown from here, it would cut the plugin's shutdown short.
+            this.tasks.guard("remove this server's players from the network as it stops",
+                    () -> this.presence.removeFrom(this.serverId, players));
         }
     }
 
@@ -159,30 +162,35 @@ public final class PresenceWriter {
                 changes = this.pending;
                 this.pending = new HashMap<>();
             }
-            Map<UUID, Change> unwritten = new HashMap<>();
+            this.joinsWritten = false;
             // Redis being unreachable is not thrown, so not logged here: the connection reports that itself.
-            this.tasks.guard("write who is on this server", () -> write(changes, unwritten));
-            if (!unwritten.isEmpty()) {
-                synchronized (this.stateLock) {
-                    // Under anything that has come in since, which is newer.
-                    unwritten.forEach((player, change) -> this.pending.merge(player, change,
-                            (newer, failed) -> latest(failed, newer)));
+            this.tasks.guard("write who is on this server", () -> write(changes));
+            if (this.joinsWritten) {
+                continue;
+            }
+            synchronized (this.stateLock) {
+                boolean moreCameIn = !this.pending.isEmpty();
+                // Only joins are kept: a join is the one write that takes a player from another
+                // server, so nothing else makes up for a lost one. A lost refresh is repeated by
+                // the next heartbeat, and a lost quit by the entry running out. They go back under
+                // anything that has come in since, which is newer.
+                changes.forEach((player, change) -> {
+                    if (change instanceof Change.Joined) {
+                        this.pending.merge(player, change, (newer, failed) -> latest(failed, newer));
+                    }
+                });
+                if (!moreCameIn) {
                     // Not straight away, which could mean one timeout after another. The next change
                     // starts the next try, and the heartbeat is one.
                     this.writing = false;
+                    return;
                 }
-                return;
+                // What came in meanwhile is written now: on an empty server no heartbeat would start it.
             }
         }
     }
 
-    /**
-     * @param unwritten filled with the changes that must be tried again. Only joins: a join is the
-     *                  one write that takes a player from another server, so nothing else makes up
-     *                  for a lost one. A lost refresh is repeated by the next heartbeat, and a lost
-     *                  quit by the entry running out.
-     */
-    private void write(@NotNull Map<UUID, Change> changes, @NotNull Map<UUID, Change> unwritten) {
+    private void write(@NotNull Map<UUID, Change> changes) {
         Map<UUID, PresenceEntry> joined = new HashMap<>();
         Map<UUID, PresenceEntry> refreshed = new HashMap<>();
         List<UUID> left = new ArrayList<>();
@@ -194,40 +202,27 @@ public final class PresenceWriter {
             }
         });
         // Three steps at most, however many players: each can wait for a timeout.
+        this.joinsWritten = joined.isEmpty();
         if (!joined.isEmpty()) {
-            // Unwritten until it is known to be written: the write may also throw.
-            joined.forEach((player, entry) -> unwritten.put(player, new Change.Joined(entry)));
-            if (step(() -> this.presence.touchAll(joined))) {
-                unwritten.clear();
-            }
+            step(() -> this.joinsWritten = this.presence.touchAll(joined));
         }
         if (!refreshed.isEmpty()) {
-            step(() -> {
-                this.presence.refreshAll(this.serverId, refreshed);
-                return true;
-            });
+            step(() -> this.presence.refreshAll(this.serverId, refreshed));
         }
         if (!left.isEmpty()) {
-            step(() -> {
-                this.presence.removeFrom(this.serverId, left);
-                return true;
-            });
+            step(() -> this.presence.removeFrom(this.serverId, left));
         }
     }
 
-    /**
-     * One write, unless the writer has been closed. Closing waits for a step, never for a whole batch.
-     *
-     * @return whether there is nothing to try again: it was written, or the writer has been closed
-     */
-    private boolean step(@NotNull BooleanSupplier write) {
+    /** One write, unless the writer has been closed. Closing waits for a step, never for a whole batch. */
+    private void step(@NotNull Runnable write) {
         synchronized (this.writeLock) {
             synchronized (this.stateLock) {
                 if (this.closed) {
-                    return true;
+                    return;
                 }
             }
-            return write.getAsBoolean();
+            write.run();
         }
     }
 }
