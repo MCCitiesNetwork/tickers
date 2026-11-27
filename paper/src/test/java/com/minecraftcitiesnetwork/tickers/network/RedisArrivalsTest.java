@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import redis.clients.jedis.exceptions.JedisDataException;
 
 class RedisArrivalsTest extends AbstractRedisTest {
 
@@ -63,6 +64,15 @@ class RedisArrivalsTest extends AbstractRedisTest {
         Thread.sleep(1500);
 
         Assertions.assertEquals(Optional.empty(), arrivals.take(mover));
+    }
+
+    @Test
+    void anErrorThatIsNotAnOutageIsThrownSoThatItGetsLogged() {
+        // Redis answers, but refuses the command: as it would a wrong password, or a command it is too old for.
+        UUID mover = UUID.randomUUID();
+        this.connection.client().lpush("tickers:arrival:" + mover, "not an arrival");
+
+        Assertions.assertThrows(JedisDataException.class, () -> new RedisArrivals(this.connection, 60).take(mover));
     }
 
     @Test

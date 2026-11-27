@@ -23,7 +23,6 @@ public final class ReturnService {
     private final ReturnPointStore returnPoints;
     private final NetworkSettings network;
     private final MoveTarget target;
-    private final Executor ioExecutor;
     private final Executor mainThread;
     private final LoggedTasks tasks;
 
@@ -34,14 +33,13 @@ public final class ReturnService {
         this.returnPoints = returnPoints;
         this.network = network;
         this.target = target;
-        this.ioExecutor = ioExecutor;
         this.mainThread = mainThread;
         this.tasks = new LoggedTasks(ioExecutor, logger);
     }
 
     /** Whether there is somewhere to go back to, which decides whether the offer is shown. */
     public @NotNull CompletableFuture<Boolean> hasReturnPoint(@NotNull UUID staff) {
-        return CompletableFuture.supplyAsync(() -> this.returnPoints.find(staff).isPresent(), this.ioExecutor);
+        return this.tasks.supply("look for a return point", () -> this.returnPoints.find(staff).isPresent());
     }
 
     /**
@@ -50,15 +48,15 @@ public final class ReturnService {
      * take them to the old place if they reached that server within the minute.
      */
     public @NotNull CompletableFuture<Void> forget(@NotNull UUID staff) {
-        return CompletableFuture.runAsync(() -> {
+        return this.tasks.run("forget an old return point", () -> {
             this.returnPoints.clear(staff);
             this.arrivals.remove(staff);
-        }, this.ioExecutor);
+        });
     }
 
     /** The future completes on the main thread. */
     public @NotNull CompletableFuture<ReturnResult> returnBack(@NotNull UUID staff) {
-        return CompletableFuture.supplyAsync(() -> prepare(staff), this.ioExecutor)
+        return this.tasks.supply("take a staff member back", () -> prepare(staff))
                 .thenApplyAsync(prepared -> finish(staff, prepared), this.mainThread);
     }
 

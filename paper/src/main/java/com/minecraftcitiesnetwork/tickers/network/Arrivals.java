@@ -5,8 +5,8 @@ import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Hands a moving player's destination from the server they leave to the server they join. Both
- * methods do network IO. Neither throws when Redis cannot be reached.
+ * Hands a moving player's destination from the server they leave to the server they join. Every
+ * method does network IO. None throws when Redis cannot be reached; any other failure is thrown.
  */
 public interface Arrivals {
 

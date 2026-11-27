@@ -13,9 +13,12 @@ public final class FakeArrivals implements Arrivals {
 
     /** False while Redis cannot be reached. */
     public boolean reachable = true;
+    /** Runs before each use, for a test to make Redis refuse a command. */
+    public Runnable beforeUse = () -> { };
 
     @Override
     public boolean put(@NotNull UUID mover, @NotNull Arrival arrival) {
+        this.beforeUse.run();
         if (this.reachable) {
             this.waiting.put(mover, arrival);
         }
@@ -24,6 +27,7 @@ public final class FakeArrivals implements Arrivals {
 
     @Override
     public @NotNull Optional<Arrival> take(@NotNull UUID mover) {
+        this.beforeUse.run();
         return Optional.ofNullable(this.waiting.remove(mover));
     }
 

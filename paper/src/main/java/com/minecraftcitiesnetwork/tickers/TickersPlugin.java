@@ -204,7 +204,8 @@ public final class TickersPlugin extends JavaPlugin {
         BukkitMoveTarget moveTarget = new BukkitMoveTarget(getServer(), network.serverId());
         RedisArrivals arrivals = new RedisArrivals(redisConnection, RedisArrivals.DEFAULT_TTL_SECONDS);
         ReturnPointStore returnPoints = new ReturnPointStore(mariaDatabase);
-        Mover mover = new Mover(redisPresence, arrivals, returnPoints, network, moveTarget, clock, dbExec, mainThread);
+        Mover mover = new Mover(redisPresence, arrivals, returnPoints, network, moveTarget, clock, dbExec, mainThread,
+                getLogger());
         ReturnService returns = new ReturnService(arrivals, returnPoints, network, moveTarget, dbExec, mainThread,
                 getLogger());
         Handling handling = new Handling(effects, mover, returns, names, replies, this.settings, mainThread,

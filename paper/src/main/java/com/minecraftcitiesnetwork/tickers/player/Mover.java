@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
 import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import com.minecraftcitiesnetwork.tickers.network.Arrival;
@@ -12,6 +13,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -29,32 +31,33 @@ public final class Mover {
     private final NetworkSettings network;
     private final MoveTarget target;
     private final Clock clock;
-    private final Executor ioExecutor;
     private final Executor mainThread;
+    private final LoggedTasks tasks;
 
     public Mover(@NotNull Presence presence, @NotNull Arrivals arrivals, @NotNull ReturnPointStore returnPoints,
                  @NotNull NetworkSettings network, @NotNull MoveTarget target, @NotNull Clock clock,
-                 @NotNull Executor ioExecutor, @NotNull Executor mainThread) {
+                 @NotNull Executor ioExecutor, @NotNull Executor mainThread, @NotNull Logger logger) {
         this.presence = presence;
         this.arrivals = arrivals;
         this.returnPoints = returnPoints;
         this.network = network;
         this.target = target;
         this.clock = clock;
-        this.ioExecutor = ioExecutor;
         this.mainThread = mainThread;
+        this.tasks = new LoggedTasks(ioExecutor, logger);
     }
 
     /** Call on the main thread. The future completes on the main thread. */
     public @NotNull CompletableFuture<MoveResult> moveTo(@NotNull UUID mover, @NotNull UUID owner, long ticketId) {
         Optional<Place> from = this.target.placeOf(mover);
         if (this.target.isLocal(owner)) {
-            return CompletableFuture.runAsync(() -> remember(mover, from), this.ioExecutor).thenApplyAsync(done -> {
+            return this.tasks.run("save where a staff member was", () -> remember(mover, from)).thenApplyAsync(done -> {
                 this.target.teleportToPlayer(mover, owner);
                 return (MoveResult) new MoveResult.Teleported();
             }, this.mainThread);
         }
-        return CompletableFuture.supplyAsync(() -> prepareTransfer(mover, owner, ticketId, from), this.ioExecutor)
+        return this.tasks.supply("send a staff member to another server",
+                        () -> prepareTransfer(mover, owner, ticketId, from))
                 .thenApplyAsync(prepared -> {
                     // If they left while this was being prepared, their destination waits a minute at
                     // most, and is only used while the ticket is still theirs.
