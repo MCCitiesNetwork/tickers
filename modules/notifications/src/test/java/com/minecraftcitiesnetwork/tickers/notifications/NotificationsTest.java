@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -34,6 +35,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -58,10 +60,10 @@ class NotificationsTest {
 
     private static final class FakePort implements NotificationPort {
 
-        private final List<Sent> sent = new ArrayList<>();
-        private final List<String> cleared = new ArrayList<>();
+        private final List<Sent> sent = new CopyOnWriteArrayList<>();
+        private final List<String> cleared = new CopyOnWriteArrayList<>();
         /** Sends and clears in the order they were asked for. */
-        private final List<String> asked = new ArrayList<>();
+        private final List<String> asked = new CopyOnWriteArrayList<>();
         /** Done when a notification has been stored; a test replaces it to keep one in the air. */
         private CompletableFuture<Void> stored = CompletableFuture.completedFuture(null);
 
@@ -241,6 +243,56 @@ class NotificationsTest {
         this.port.stored.complete(null);
 
         Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7"), this.port.asked);
+    }
+
+    @Test
+    void aNewTicketNotificationThatTakesTooLongIsLoggedAndClearedAgainOnceItIsStoredAfterAll()
+            throws InterruptedException {
+        RecordingLog log = new RecordingLog();
+        TicketNotifier impatient = new TicketNotifier(this.lobby, this.port, this.texts,
+                Clock.fixed(NOW, ZoneOffset.UTC), log.logger(), Duration.ofMillis(50));
+        this.lobby.staffHere.add(this.staff);
+        this.port.stored = new CompletableFuture<>();
+        UUID claimer = UUID.randomUUID();
+
+        impatient.onOpened(new TicketOpenedEvent(ticket(TicketStage.WAITING, Optional.empty()),
+                Optional.of(this.owner), true));
+        impatient.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
+                Optional.of(claimer), true));
+        for (int attempt = 0; attempt < 200 && this.port.cleared.isEmpty(); attempt++) {
+            Thread.sleep(25);
+        }
+
+        // Not waited for any longer, and said so.
+        Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7"), this.port.asked);
+        Assertions.assertEquals(List.of(Level.WARNING), log.levels());
+
+        // Stored late, after the clear, it would stay in every inbox until it expired.
+        this.port.stored.complete(null);
+        Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7", "clear tickers:new:7"),
+                this.port.asked);
+    }
+
+    @Test
+    void aClaimLongAfterASlowNotificationWasGivenUpOnStillWaitsForItToBeStored() throws InterruptedException {
+        RecordingLog log = new RecordingLog();
+        TicketNotifier impatient = new TicketNotifier(this.lobby, this.port, this.texts,
+                Clock.fixed(NOW, ZoneOffset.UTC), log.logger(), Duration.ofMillis(50));
+        this.lobby.staffHere.add(this.staff);
+        this.port.stored = new CompletableFuture<>();
+        UUID claimer = UUID.randomUUID();
+
+        impatient.onOpened(new TicketOpenedEvent(ticket(TicketStage.WAITING, Optional.empty()),
+                Optional.of(this.owner), true));
+        for (int attempt = 0; attempt < 200 && log.records().isEmpty(); attempt++) {
+            Thread.sleep(25);
+        }
+        impatient.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
+                Optional.of(claimer), true));
+        this.port.stored.complete(null);
+
+        Assertions.assertEquals("clear tickers:new:7", this.port.asked.getLast());
+        Assertions.assertEquals("send tickers:new:7", this.port.asked.getFirst());
     }
 
     @Test

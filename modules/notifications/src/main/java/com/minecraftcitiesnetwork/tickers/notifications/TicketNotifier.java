@@ -43,18 +43,34 @@ import org.jetbrains.annotations.NotNull;
 public final class TicketNotifier implements Listener {
 
     private static final String CONSOLE = "Console";
-    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration DEFAULT_SEND_TIMEOUT = Duration.ofSeconds(30);
 
     private final Directory directory;
     private final NotificationPort port;
     private final AtomicReference<NoticeTexts> texts;
     private final Clock clock;
     private final Logger logger;
+    private final Duration sendTimeout;
     /** New-ticket notifications on their way, from the event until they are stored, by key. */
-    private final Map<String, CompletableFuture<Void>> beingSent = new ConcurrentHashMap<>();
+    private final Map<String, Sending> beingSent = new ConcurrentHashMap<>();
+
+    /**
+     * @param stored done once the notification is stored, however long that takes
+     * @param waited done once it is stored or has taken too long to wait for
+     */
+    private record Sending(@NotNull CompletableFuture<Void> stored, @NotNull CompletableFuture<Void> waited) {
+    }
 
     public TicketNotifier(@NotNull Directory directory, @NotNull NotificationPort port,
                           @NotNull AtomicReference<NoticeTexts> texts, @NotNull Clock clock, @NotNull Logger logger) {
+        this(directory, port, texts, clock, logger, DEFAULT_SEND_TIMEOUT);
+    }
+
+    /** @param sendTimeout how long a clear waits for a new-ticket notification that is on its way */
+    TicketNotifier(@NotNull Directory directory, @NotNull NotificationPort port,
+                   @NotNull AtomicReference<NoticeTexts> texts, @NotNull Clock clock, @NotNull Logger logger,
+                   @NotNull Duration sendTimeout) {
+        this.sendTimeout = sendTimeout;
         this.directory = directory;
         this.port = port;
         this.texts = texts;
@@ -72,27 +88,43 @@ public final class TicketNotifier implements Listener {
         Ticket ticket = event.ticket();
         Instant expiry = this.clock.instant().plusSeconds(this.texts.get().expirySeconds());
         String key = newTicketKey(ticket.id());
-        CompletableFuture<Void> sending = toStaff(event, NoticeKind.NEW, "opened", Optional.empty(), key,
-                Optional.of(expiry), Map.of())
-                // So a lookup that never answers cannot hold a clear back for ever.
-                .orTimeout(SEND_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+        CompletableFuture<Void> stored = toStaff(event, NoticeKind.NEW, "opened", Optional.empty(), key,
+                Optional.of(expiry), Map.of());
+        // On a copy: the notification itself goes on being sent, and may yet be stored.
+        CompletableFuture<Void> waited = stored.copy()
+                .orTimeout(this.sendTimeout.toMillis(), TimeUnit.MILLISECONDS)
+                .exceptionally(thrown -> {
+                    // So a lookup that never answers cannot hold a clear back for ever.
+                    this.logger.warning("The new-ticket notification for ticket #" + ticket.id() + " is taking"
+                            + " longer than " + this.sendTimeout.toSeconds() + " seconds to send. If the ticket"
+                            + " is taken before it arrives, it is removed once it does.");
+                    return null;
+                });
+        Sending sending = new Sending(stored, waited);
         this.beingSent.put(key, sending);
-        sending.whenComplete((sent, thrown) -> this.beingSent.remove(key, sending));
+        // Kept until it really is stored, so that a clear after the wait ran out still knows of it.
+        stored.whenComplete((sent, thrown) -> this.beingSent.remove(key, sending));
     }
 
     /**
      * Removes a ticket's new-ticket notification, once it is there to remove. A ticket can be
      * claimed while its notification is still being prepared or stored; cleared straight away, it
-     * would be stored afterwards and stay in every inbox until it expired.
+     * would be stored afterwards and stay in every inbox until it expired. If it takes too long
+     * to wait for, it is cleared now, and again when it is stored after all.
      */
     private void clearNewTicket(long ticketId) {
         String key = newTicketKey(ticketId);
-        CompletableFuture<Void> sending = this.beingSent.get(key);
+        Sending sending = this.beingSent.get(key);
         if (sending == null) {
             this.port.clear(key);
-        } else {
-            sending.whenComplete((sent, thrown) -> this.port.clear(key));
+            return;
         }
+        sending.waited().thenRun(() -> {
+            this.port.clear(key);
+            if (!sending.stored().isDone()) {
+                sending.stored().whenComplete((sent, thrown) -> this.port.clear(key));
+            }
+        });
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
