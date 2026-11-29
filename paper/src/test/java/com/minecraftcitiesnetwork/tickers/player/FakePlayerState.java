@@ -17,8 +17,6 @@ public final class FakePlayerState implements PlayerState {
     private final Set<EffectMark> marks = EnumSet.noneOf(EffectMark.class);
     /** False once this visit has ended: the player left, whether or not they have come back since. */
     public boolean connected = true;
-    /** Runs as a message is sent, for a test to make sending fail. */
-    public Runnable onSend = () -> { };
     /** Runs as invulnerability is set, for a test to make that fail. */
     public Runnable onSetInvulnerable = () -> { };
 
@@ -81,7 +79,6 @@ public final class FakePlayerState implements PlayerState {
 
     @Override
     public void send(@NotNull Component message) {
-        this.onSend.run();
         this.received.add(message);
     }
 }

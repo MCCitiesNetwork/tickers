@@ -3,7 +3,10 @@ package com.minecraftcitiesnetwork.tickers.player;
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
+import java.util.Collection;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -59,9 +62,25 @@ public final class StaffEffects {
     }
 
     /**
+     * {@link #leaving} for everyone online, as the plugin is disabled. One player whose effects
+     * cannot be undone does not keep the others': theirs are undone when they next join.
+     */
+    public void leavingAll(@NotNull Collection<? extends PlayerState> players, @NotNull Logger logger) {
+        for (PlayerState player : players) {
+            try {
+                leaving(player);
+            } catch (RuntimeException thrown) {
+                logger.log(Level.SEVERE, "Could not undo a player's staff effects as the plugin was disabled.",
+                        thrown);
+            }
+        }
+    }
+
+    /**
      * Called when a player has joined, with whether they are handling a ticket. When that could
-     * not be read, they count as handling nothing ({@link EventEffects#joined}). Anything still noted on them is from a visit the server never saw end. Flight is taken away,
-     * since it is only ever given on request. Invulnerability is kept while they handle a ticket
+     * not be read, they count as handling nothing ({@link EventEffects#joined}). Anything still noted
+     * on them is from a visit the server never saw end. Flight is taken away, since it is only
+     * ever given on request. Invulnerability is kept while they handle a ticket
      * and taken away otherwise.
      *
      * <p>Someone handling a ticket gets back the invulnerability that {@link #leaving} undid, and

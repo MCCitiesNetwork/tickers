@@ -147,8 +147,8 @@ class EventEffectsTest {
         this.handlingNow = CompletableFuture.failedFuture(new IllegalStateException("database down"));
 
         // Left as they are, someone saved invulnerable by a server that crashed would stay so for
-        // the whole visit, though their ticket may have finished. As when ending, a claim gives back
-        // what is taken away on a guess.
+        // the whole visit, though their ticket may have finished. As when ending, their next ticket
+        // gives back what is taken away on a guess.
         this.effects.joined(this.staff, handling -> this.done.add("joined, handling: " + handling));
 
         Assertions.assertEquals(List.of("joined, handling: false"), this.done);

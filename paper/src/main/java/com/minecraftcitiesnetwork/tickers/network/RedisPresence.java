@@ -22,10 +22,10 @@ import redis.clients.jedis.resps.ScanResult;
 
 /**
  * Presence kept in Redis: one key per online player, refreshed by the server they are on and
- * left to expire if that server dies. A read that fails says so ({@link #read}), which
- * {@link #ofAll} and {@link #all} hand on as "nobody is present". A write passes over Redis being
- * unreachable, which the subscription reports; anything else that goes wrong with one is thrown
- * for the writer to log.
+ * left to expire if that server dies. A read that fails says so ({@link #read} and
+ * {@link #readAll}), which {@link #ofAll} and {@link #all} hand on as "nobody is present". A
+ * write passes over Redis being unreachable, which the subscription reports; anything else that
+ * goes wrong with one is thrown for the writer to log.
  */
 public final class RedisPresence implements Presence {
 
@@ -117,9 +117,9 @@ public final class RedisPresence implements Presence {
     }
 
     @Override
-    public @NotNull Map<UUID, PresenceEntry> all() {
+    public @NotNull Optional<Map<UUID, PresenceEntry>> readAll() {
+        List<String> keys = new ArrayList<>();
         try {
-            List<String> keys = new ArrayList<>();
             ScanParams params = new ScanParams().match(PREFIX + "*").count(SCAN_COUNT);
             String cursor = ScanParams.SCAN_POINTER_START;
             do {
@@ -127,16 +127,11 @@ public final class RedisPresence implements Presence {
                 keys.addAll(page.getResult());
                 cursor = page.getCursor();
             } while (!ScanParams.SCAN_POINTER_START.equals(cursor));
-            List<UUID> players = keys.stream().map(key -> UUID.fromString(key.substring(PREFIX.length()))).toList();
-            return ofAll(players);
         } catch (JedisException ex) {
-            return Map.of();
+            return Optional.empty();
         }
-    }
-
-    @Override
-    public boolean anyStaffOnDuty() {
-        return all().values().stream().anyMatch(entry -> entry.staff() && entry.onDuty());
+        // The entries are read through read, so that a failure there is handed on, not flattened.
+        return read(keys.stream().map(key -> UUID.fromString(key.substring(PREFIX.length()))).toList());
     }
 
     @Override

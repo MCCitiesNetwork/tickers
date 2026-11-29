@@ -164,8 +164,7 @@ class RedisPresenceTest extends AbstractRedisTest {
         this.connection.subscribe("tickers:test", message -> { });
         Assertions.assertTrue(Await.until(presence::settled));
         // Redis answers, and refuses the read: this user may not run it.
-        this.connection.client().sendCommand(Protocol.Command.ACL, "SETUSER", "default", "-mget");
-        try {
+        whileRedisRefuses("mget", () -> {
             Assertions.assertTrue(presence.settled());
             Assertions.assertEquals(Optional.empty(), presence.read(List.of(present, missing)));
             Assertions.assertEquals(new Whereabouts.Unknown(), presence.where(missing));
@@ -174,9 +173,7 @@ class RedisPresenceTest extends AbstractRedisTest {
             // For "who is here", a read that failed still lists nobody.
             Assertions.assertEquals(Map.of(), presence.ofAll(List.of(present)));
             Assertions.assertEquals(Optional.empty(), presence.of(present));
-        } finally {
-            this.connection.client().sendCommand(Protocol.Command.ACL, "SETUSER", "default", "+mget");
-        }
+        });
         Assertions.assertEquals(new Whereabouts.Absent(), presence.where(missing));
     }
 
@@ -192,11 +189,14 @@ class RedisPresenceTest extends AbstractRedisTest {
             Assertions.assertEquals(Optional.empty(), presence.read(List.of(player)));
             Assertions.assertEquals(Map.of(), presence.ofAll(List.of(player)));
             Assertions.assertEquals(new Whereabouts.Unknown(), presence.where(player));
+            Assertions.assertEquals(Optional.empty(), presence.readAll());
+            Assertions.assertEquals(Map.of(), presence.all());
+            Assertions.assertFalse(presence.knownUnstaffed());
         }
     }
 
     @Test
-    void anEntryExpiresAfterItsTimeToLive()throws InterruptedException {
+    void anEntryExpiresAfterItsTimeToLive() throws InterruptedException {
         RedisPresence presence = new RedisPresence(this.connection, 1);
         UUID player = UUID.randomUUID();
         touch(presence, player, FakePresence.entryOn("lobby"));
@@ -207,14 +207,56 @@ class RedisPresenceTest extends AbstractRedisTest {
     }
 
     @Test
-    void anyStaffOnDutyIgnoresPlayersAndOffDutyStaff() {
-        RedisPresence presence = new RedisPresence(this.connection, 60);
+    void theNetworkIsKnownToBeUnstaffedOnlyOncePresenceHasSettledAndNobodyOnItIsStaffOnDuty() {
+        RedisPresence presence = new RedisPresence(this.connection, 60, Duration.ZERO);
+        RedisPresence settling = new RedisPresence(this.connection, 60, Duration.ofHours(1));
+        // Not connected yet: nothing is known.
+        Assertions.assertFalse(presence.knownUnstaffed());
+        this.connection.subscribe("tickers:test", message -> { });
+        Assertions.assertTrue(Await.until(presence::settled));
+        Assertions.assertTrue(presence.knownUnstaffed());
+
+        // Players and staff who are off duty do not count.
         touch(presence, UUID.randomUUID(), FakePresence.entryOn("lobby"));
         touch(presence, UUID.randomUUID(), new PresenceEntry("lobby", true, Optional.empty(), false));
-        Assertions.assertFalse(presence.anyStaffOnDuty());
+        Assertions.assertTrue(presence.knownUnstaffed());
+        // Just reconnected: the staff on other servers may not have been reported again yet.
+        Assertions.assertFalse(settling.knownUnstaffed());
 
         touch(presence, UUID.randomUUID(), new PresenceEntry("survival", true, Optional.empty(), true));
-        Assertions.assertTrue(presence.anyStaffOnDuty());
+        Assertions.assertFalse(presence.knownUnstaffed());
+    }
+
+    @Test
+    void readingEveryoneSaysSoWhenRedisRefusesEitherStepAndThatIsNotAnUnstaffedNetwork() {
+        RedisPresence presence = new RedisPresence(this.connection, 60, Duration.ZERO);
+        UUID player = UUID.randomUUID();
+        PresenceEntry entry = FakePresence.entryOn("survival");
+        touch(presence, player, entry);
+        this.connection.subscribe("tickers:test", message -> { });
+        Assertions.assertTrue(Await.until(presence::settled));
+        Assertions.assertEquals(Optional.of(Map.of(player, entry)), presence.readAll());
+        Assertions.assertTrue(presence.knownUnstaffed());
+
+        // Redis answers, and refuses a step of the read: this user may not run it.
+        for (String command : List.of("scan", "mget")) {
+            whileRedisRefuses(command, () -> {
+                Assertions.assertTrue(presence.settled(), command);
+                Assertions.assertEquals(Optional.empty(), presence.readAll(), command);
+                // For "who is here", a read that failed still lists nobody.
+                Assertions.assertEquals(Map.of(), presence.all(), command);
+                Assertions.assertFalse(presence.knownUnstaffed(), command);
+            });
+        }
+        Assertions.assertEquals(Optional.of(Map.of(player, entry)), presence.readAll());
+        Assertions.assertTrue(presence.knownUnstaffed());
+    }
+
+    @Test
+    void readingEveryoneOnAnEmptyNetworkIsAnAnswerNotAFailure() {
+        RedisPresence presence = new RedisPresence(this.connection, 60);
+
+        Assertions.assertEquals(Optional.of(Map.of()), presence.readAll());
     }
 
     @Test
@@ -351,5 +393,16 @@ class RedisPresenceTest extends AbstractRedisTest {
 
     private static void touch(@NotNull Presence presence, @NotNull UUID player, @NotNull PresenceEntry entry) {
         presence.touchAll(Map.of(player, entry));
+    }
+
+    /** Redis answers, and refuses one command for as long as the checks run: this user may not run it. */
+    @SuppressWarnings("deprecation")
+    private void whileRedisRefuses(@NotNull String command, @NotNull Runnable checks) {
+        this.connection.client().sendCommand(Protocol.Command.ACL, "SETUSER", "default", "-" + command);
+        try {
+            checks.run();
+        } finally {
+            this.connection.client().sendCommand(Protocol.Command.ACL, "SETUSER", "default", "+" + command);
+        }
     }
 }

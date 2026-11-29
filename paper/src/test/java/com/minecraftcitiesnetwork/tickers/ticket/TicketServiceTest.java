@@ -96,6 +96,20 @@ class TicketServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void openingIsNotRefusedForWantOfStaffWhenPresenceCouldNotBeRead() {
+        this.settings.set(TestSettings.with("block-without-staff", true));
+        // Settled and healthy, but Redis refuses the read or it times out: that is not "nobody".
+        this.presence.readable = false;
+
+        Assertions.assertTrue(this.service.mayOpenWithoutStaff());
+        Assertions.assertInstanceOf(OpenResult.Opened.class, open(UUID.randomUUID()));
+
+        this.presence.readable = true;
+        Assertions.assertFalse(this.service.mayOpenWithoutStaff());
+        Assertions.assertInstanceOf(OpenResult.NoStaff.class, open(UUID.randomUUID()));
+    }
+
+    @Test
     void nextSkipsTicketsWhoseOwnerIsOffline() {
         UUID offlineOwner = UUID.randomUUID();
         UUID onlineOwner = UUID.randomUUID();
@@ -304,6 +318,35 @@ class TicketServiceTest extends AbstractDatabaseTest {
 
         Assertions.assertEquals(oldest, claimed.ticket().id());
         Assertions.assertEquals(newer, whileDown.ticket().id());
+    }
+
+    @Test
+    void nextAsksAboutOnlyTheFirstBatchWhenPresenceCannotAnswerForAnyone() {
+        // More waiting tickets than "next" looks at in one go.
+        long oldest = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        for (int opened = 1; opened < 45; opened++) {
+            this.clock.advanceSeconds(1);
+            open(UUID.randomUUID());
+        }
+        this.presence.readable = false;
+        int before = this.presence.reads.get();
+
+        NextResult.Claimed claimed = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+
+        // Each read may wait on a Redis timeout: the claim does not wait for the whole queue.
+        Assertions.assertEquals(1, this.presence.reads.get() - before);
+        Assertions.assertEquals(oldest, claimed.ticket().id());
+    }
+
+    @Test
+    void nextStillNeverOffersAStaffMemberTheirOwnTicketWhenPresenceCannotBeRead() {
+        UUID staff = UUID.randomUUID();
+        open(staff);
+        this.presence.readable = false;
+
+        Assertions.assertInstanceOf(NextResult.NoneOnline.class,
+                this.service.next(staff, "Mod", Optional.empty()).join());
     }
 
     @Test

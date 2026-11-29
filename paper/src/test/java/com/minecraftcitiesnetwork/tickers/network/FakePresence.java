@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jetbrains.annotations.NotNull;
 
 /** Presence held in memory, for tests. */
@@ -16,6 +17,8 @@ public final class FakePresence implements Presence {
     public volatile boolean settled = true;
     /** False while a read fails although presence looks healthy: Redis refused it, or it timed out. */
     public volatile boolean readable = true;
+    /** How many times {@link #read} was asked, whether or not it could answer. */
+    public final AtomicInteger reads = new AtomicInteger();
     /** False while a write cannot reach Redis: it is not made, and says so. */
     public volatile boolean reachable = true;
     /** Runs as each write starts, for a test to act while a write is going out, or to make it fail. */
@@ -38,6 +41,7 @@ public final class FakePresence implements Presence {
 
     @Override
     public @NotNull Optional<Map<UUID, PresenceEntry>> read(@NotNull Collection<UUID> players) {
+        this.reads.incrementAndGet();
         if (!this.readable) {
             return Optional.empty();
         }
@@ -52,13 +56,8 @@ public final class FakePresence implements Presence {
     }
 
     @Override
-    public @NotNull Map<UUID, PresenceEntry> all() {
-        return Map.copyOf(this.entries);
-    }
-
-    @Override
-    public boolean anyStaffOnDuty() {
-        return this.entries.values().stream().anyMatch(entry -> entry.staff() && entry.onDuty());
+    public @NotNull Optional<Map<UUID, PresenceEntry>> readAll() {
+        return this.readable ? Optional.of(Map.copyOf(this.entries)) : Optional.empty();
     }
 
     @Override

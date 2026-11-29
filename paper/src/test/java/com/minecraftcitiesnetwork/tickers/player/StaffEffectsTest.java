@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
 import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
@@ -188,5 +189,21 @@ class StaffEffectsTest {
         this.effects.stopHandling(nextVisit);
         Assertions.assertTrue(nextVisit.received.isEmpty());
         Assertions.assertFalse(nextVisit.isInvulnerable());
+    }
+
+    @Test
+    void onePlayerWhoseEffectsCannotBeUndoneAsThePluginIsDisabledDoesNotKeepTheOthers() {
+        FakePlayerState broken = new FakePlayerState();
+        this.effects.startHandling(broken);
+        this.effects.startHandling(this.player);
+        broken.onSetInvulnerable = () -> {
+            throw new IllegalStateException("gone");
+        };
+        RecordingLog log = new RecordingLog();
+
+        this.effects.leavingAll(List.of(broken, this.player), log.logger());
+
+        Assertions.assertFalse(this.player.isInvulnerable());
+        Assertions.assertEquals(1, log.records().size());
     }
 }

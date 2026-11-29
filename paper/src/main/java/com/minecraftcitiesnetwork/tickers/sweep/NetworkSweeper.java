@@ -7,6 +7,7 @@ import com.minecraftcitiesnetwork.tickers.network.AwayTracker;
 import com.minecraftcitiesnetwork.tickers.network.DutyMessage;
 import com.minecraftcitiesnetwork.tickers.network.EventBus;
 import com.minecraftcitiesnetwork.tickers.network.Presence;
+import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventMessage;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventType;
 import com.minecraftcitiesnetwork.tickers.storage.DutyStore;
@@ -114,8 +115,8 @@ public final class NetworkSweeper {
     }
 
     private void sweepHandled(@NotNull Instant now) {
-        // Without Redis, or just after it comes back, everyone reads as absent, which would put
-        // every ticket on hold.
+        // Without Redis, or just after it comes back, nobody has an entry, which would put every
+        // ticket on hold. A read that fails says so itself, below.
         if (!this.presence.settled()) {
             return;
         }
@@ -128,7 +129,12 @@ public final class NetworkSweeper {
             parties.add(ticket.ticket().owner());
             ticket.ticket().lead().ifPresent(parties::add);
         }
-        Set<UUID> present = this.presence.ofAll(parties).keySet();
+        Optional<Map<UUID, PresenceEntry>> read = this.presence.read(parties);
+        if (read.isEmpty()) {
+            // Not read, so nobody is known to be away: no absence is counted from this sweep.
+            return;
+        }
+        Set<UUID> present = read.get().keySet();
         Map<UUID, Instant> awaySince = new HashMap<>();
         for (UUID party : parties) {
             if (present.contains(party)) {

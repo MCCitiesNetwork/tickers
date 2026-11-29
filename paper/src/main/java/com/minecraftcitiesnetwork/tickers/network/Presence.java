@@ -12,7 +12,8 @@ import org.jetbrains.annotations.NotNull;
  * Who is online, and on which server, across the network. Every method does network IO.
  *
  * <p>When Redis is unreachable nobody has an entry, so callers that would act on absence ask
- * {@link #where} or {@link #whereAll}, or check {@link #settled()} first.
+ * {@link #where}, {@link #whereAll} or {@link #knownUnstaffed}, or check {@link #settled()} and
+ * use a read that says when it failed: {@link #read} or {@link #readAll}.
  */
 public interface Presence {
 
@@ -64,10 +65,36 @@ public interface Presence {
         return Map.copyOf(answers);
     }
 
-    /** Everyone present on the network. */
-    @NotNull Map<UUID, PresenceEntry> all();
+    /**
+     * Reads the entries of everyone present on the network.
+     *
+     * @return their entries, or nothing when presence could not be read. Only this knows a network
+     *         with nobody on it from a read that failed
+     */
+    @NotNull Optional<Map<UUID, PresenceEntry>> readAll();
 
-    boolean anyStaffOnDuty();
+    /**
+     * Everyone present on the network, and nobody when the read failed. For "who is here";
+     * anything that acts on nobody being there asks {@link #readAll} or {@link #knownUnstaffed}.
+     */
+    default @NotNull Map<UUID, PresenceEntry> all() {
+        return readAll().orElse(Map.of());
+    }
+
+    /**
+     * Whether presence really says that no staff member is on duty anywhere: it has settled, the
+     * read succeeded, and nobody in it is staff and on duty. Anything that refuses a player
+     * something for want of staff asks this: a read that failed, or a presence that is still
+     * filling up again, is not "nobody".
+     */
+    default boolean knownUnstaffed() {
+        if (!healthy() || !settled()) {
+            return false;
+        }
+        Optional<Map<UUID, PresenceEntry>> everyone = readAll();
+        return everyone.isPresent()
+                && everyone.get().values().stream().noneMatch(entry -> entry.staff() && entry.onDuty());
+    }
 
     /**
      * Records players as present, until their entries' time-to-live runs out, whatever was

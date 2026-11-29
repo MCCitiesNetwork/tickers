@@ -220,7 +220,7 @@ class ProfileListenerTest {
 
         Assertions.assertEquals(Optional.of(new PresenceEntry("lobby", true, Optional.empty(), false)),
                 this.presence.of(this.player));
-        Assertions.assertFalse(this.presence.anyStaffOnDuty());
+        Assertions.assertTrue(this.presence.knownUnstaffed());
     }
 
     @Test

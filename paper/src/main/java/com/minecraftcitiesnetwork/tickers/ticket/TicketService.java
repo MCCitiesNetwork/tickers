@@ -87,13 +87,10 @@ public final class TicketService {
 
     /**
      * Whether a ticket may be opened given who is on duty. True when the rule is off, or presence
-     * cannot be trusted to say that nobody is.
+     * cannot be trusted to say that nobody is: it has not settled, or could not be read.
      */
     public boolean mayOpenWithoutStaff() {
-        if (!this.settings.get().blockWithoutStaff() || !this.presence.settled()) {
-            return true;
-        }
-        return this.presence.anyStaffOnDuty();
+        return !this.settings.get().blockWithoutStaff() || !this.presence.knownUnstaffed();
     }
 
     public @NotNull CompletableFuture<CancelResult> cancel(@NotNull UUID owner, @NotNull String ownerName) {
@@ -171,10 +168,15 @@ public final class TicketService {
 
     /**
      * Claims the oldest waiting ticket this staff member can take: not their own, and with its
-     * owner online. Tickets whose owners are known to be online are tried first. Those whose owners
-     * presence cannot answer for are tried after them, oldest first: before presence has settled an
+     * owner online. Among the tickets read so far, those whose owners are known to be online are
+     * tried first. Those whose owners presence cannot answer for are tried after them, oldest first: before presence has settled an
      * owner it does not list may only not have been reported yet, and when it cannot be read
      * nothing is known about anyone. Only an owner who really is absent is passed over.
+     *
+     * <p>The queue is read a batch at a time. When presence answers for nobody in a batch, there is
+     * no known owner to wait for: the tickets passed so far are tried straight away, oldest first,
+     * and the next batch is read only if none of them could be taken. Otherwise a presence that
+     * cannot be read would be asked about the whole queue before anything was claimed.
      */
     public @NotNull CompletableFuture<NextResult> next(@NotNull UUID staff, @NotNull String staffName,
                                                        @NotNull Optional<String> category) {
@@ -187,6 +189,7 @@ public final class TicketService {
                     break;
                 }
                 Map<UUID, Whereabouts> owners = this.presence.whereAll(batch.stream().map(Ticket::owner).toList());
+                boolean answered = owners.values().stream().anyMatch(where -> !(where instanceof Whereabouts.Unknown));
                 for (Ticket ticket : batch) {
                     if (ticket.stage() != TicketStage.WAITING) {
                         continue;
@@ -208,15 +211,29 @@ public final class TicketService {
                         }
                     }
                 }
-            }
-            for (long ticketId : ownerUnknown) {
-                Optional<NextResult> ended = claimForNext(ticketId, staff, staffName);
-                if (ended.isPresent()) {
-                    return ended.get();
+                if (!answered) {
+                    Optional<NextResult> ended = claimFirstForNext(ownerUnknown, staff, staffName);
+                    if (ended.isPresent()) {
+                        return ended.get();
+                    }
+                    ownerUnknown.clear();
                 }
             }
-            return sawWaiting ? new NextResult.NoneOnline() : new NextResult.NoneWaiting();
+            return claimFirstForNext(ownerUnknown, staff, staffName)
+                    .orElse(sawWaiting ? new NextResult.NoneOnline() : new NextResult.NoneWaiting());
         });
+    }
+
+    /** @return how the search ends, or nothing when none of these tickets could be taken */
+    private @NotNull Optional<NextResult> claimFirstForNext(@NotNull List<Long> ticketIds, @NotNull UUID staff,
+                                                            @NotNull String staffName) {
+        for (long ticketId : ticketIds) {
+            Optional<NextResult> ended = claimForNext(ticketId, staff, staffName);
+            if (ended.isPresent()) {
+                return ended;
+            }
+        }
+        return Optional.empty();
     }
 
     /** @return how the search ends, or nothing when the ticket after this one should be tried */

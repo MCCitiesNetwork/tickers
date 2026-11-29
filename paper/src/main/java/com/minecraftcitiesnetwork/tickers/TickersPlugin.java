@@ -329,12 +329,8 @@ public final class TickersPlugin extends JavaPlugin {
         if (effects != null) {
             // First, and with no IO. A server that stops kicks its players after its plugins are
             // disabled, so no quit event reaches the plugin: this is what a quit would have done.
-            try {
-                getServer().getOnlinePlayers().forEach(player -> effects.leaving(new BukkitPlayerState(player)));
-            } catch (RuntimeException thrown) {
-                // The rest of the shutdown must still happen. What is left on is undone when they next join.
-                getLogger().log(Level.SEVERE, "Could not undo staff effects as the plugin was disabled.", thrown);
-            }
+            effects.leavingAll(getServer().getOnlinePlayers().stream().map(BukkitPlayerState::new).toList(),
+                    getLogger());
         }
         if (this.modules != null) {
             // First: modules may still use everything below.

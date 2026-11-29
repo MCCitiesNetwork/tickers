@@ -75,3 +75,29 @@ Checked against the Paper 26.3 server jar, not on a running server:
 - [ ] **A join while Redis is unreachable:** the player reads as on this server within a
       heartbeat of Redis coming back, even when the server they came from has crashed.
 
+
+## The second review of pull request #17, 2026-11-29
+
+Nothing here was run on a server. The build passes with every test, Docker tests included.
+
+**For the release notes:** staff whom an older version saved as invulnerable carry no note of it,
+so the plugin never clears them. They need doing once by hand.
+
+### Not verified
+
+- [ ] **Invulnerability across an ordinary stop:** a staff member online and handling a ticket
+      when the server stops loads without invulnerability and without the note, because effects
+      are now undone at the start of `onDisable`, before the server saves its players.
+- [ ] **A join the database cannot read:** a staff member who joins while the database is down
+      loses what the note says the plugin gave them, and gets it back with their next join or
+      their next ticket.
+- [ ] **A switch of server mid-ticket** gives invulnerability back without saying so again.
+- [ ] **A Redis user without `+info`:** one INFO line at the start, and absence is trusted only
+      after the first minute.
+- [ ] **A quit in a batch Redis refuses part of** is still removed from presence.
+- [ ] **The queue page while Redis is down or has just come back** marks owners as unknown, not
+      offline.
+- [ ] **Ticket chat after a database stall of more than a minute:** the members of a ticket that
+      finished during it leave its chat once the database answers, and a player who joined
+      during it is put back in theirs.
+- [ ] **A webhook post that fails after the module stopped** logs nothing.

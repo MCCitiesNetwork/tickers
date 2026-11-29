@@ -5,6 +5,7 @@ import com.minecraftcitiesnetwork.tickers.TickersPlugin;
 import com.minecraftcitiesnetwork.tickers.api.TicketMembers;
 import com.minecraftcitiesnetwork.tickers.api.TicketsApi;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
+import io.papermc.paper.util.Tick;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -70,7 +71,7 @@ public final class ChatModule extends SimplePluginModule<TickersPlugin> {
                 }
             };
             Later later = (wait, task) -> plugin.getServer().getScheduler()
-                    .runTaskLater(plugin, task, Later.ticks(wait))::cancel;
+                    .runTaskLater(plugin, task, Tick.tick().fromDuration(wait))::cancel;
             MembershipListener listener = new MembershipListener(lookups, cache, new ChatSwitcher(cache, binding,
                     plugin.api().chatReturn(), texts, mainThread, plugin.getLogger()), binding::isOnlineHere,
                     mainThread, later, plugin.getLogger());

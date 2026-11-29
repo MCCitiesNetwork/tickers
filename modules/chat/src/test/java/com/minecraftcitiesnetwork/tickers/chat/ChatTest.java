@@ -391,6 +391,7 @@ class ChatTest {
     private void assertNothingLeftBehind(@NotNull MembershipListener listener) {
         Assertions.assertEquals(0, listener.waiting());
         Assertions.assertEquals(0, listener.remembered());
+        Assertions.assertEquals(0, listener.seedsRemembered());
         Assertions.assertEquals(0, listener.retriesWaiting());
         Assertions.assertTrue(this.retries.isEmpty());
     }
@@ -423,6 +424,34 @@ class ChatTest {
 
         // Not asked again, and not waiting to be.
         Assertions.assertEquals(1, this.lookups.size());
+        assertNothingLeftBehind(listener);
+    }
+
+    @Test
+    void aPlayerWhoJoinsTwiceWhileLookupsFailIsTriedAgainForTheLastJoinOnly() {
+        this.chat.here.add(this.owner);
+        MembershipListener listener = listener();
+        listener.seed(this.owner);
+        lastLookup().completeExceptionally(down());
+        // They leave and join again while the database is still down.
+        listener.seed(this.owner);
+        lastLookup().completeExceptionally(down());
+        Assertions.assertEquals(2, this.retries.size());
+
+        // The first join's wait is over: the second join's lookup stands in for it.
+        runRetry();
+        Assertions.assertEquals(2, this.lookups.size());
+        Assertions.assertEquals(1, this.retries.size());
+        Assertions.assertEquals(1, listener.waiting());
+        // The second join's is tried, for as long as it fails.
+        runRetry();
+        lastLookup().completeExceptionally(down());
+        Assertions.assertEquals(1, this.retries.size());
+        runRetry();
+        lastLookup().complete(members());
+
+        Assertions.assertEquals(4, this.lookups.size());
+        Assertions.assertTrue(this.cache.isMember(this.owner));
         assertNothingLeftBehind(listener);
     }
 
@@ -470,13 +499,6 @@ class ChatTest {
     }
 
     @Test
-    void aWaitIsGivenToTheServerInTicks() {
-        Assertions.assertEquals(20, Later.ticks(Duration.ofSeconds(1)));
-        Assertions.assertEquals(1200, Later.ticks(Duration.ofSeconds(60)));
-        Assertions.assertEquals(1, Later.ticks(Duration.ZERO));
-    }
-
-    @Test
     void closingCancelsEveryRetryAndNoneIsStartedAfterwards() {
         MembershipListener listener = listener();
         listener.onClaimed(claimed());
@@ -499,7 +521,7 @@ class ChatTest {
 
         listener.onClaimed(claimed());
         listener.onClosed(closed());
-        this.lookups.get(1).completeExceptionally(new IllegalStateException("database down"));
+        this.lookups.get(1).completeExceptionally(down());
         // The claim's answer is older than the close that could not be looked up.
         this.lookups.get(0).complete(members());
 
@@ -609,7 +631,7 @@ class ChatTest {
     @Test
     void whenNamesCannotBeLookedUpMembershipIsStillAppliedWithShortIds() {
         this.chat.here.add(this.owner);
-        this.namesLookup = () -> CompletableFuture.failedFuture(new IllegalStateException("database down"));
+        this.namesLookup = () -> CompletableFuture.failedFuture(down());
         MembershipListener listener = listener();
         listener.onClaimed(claimed());
         this.lookups.get(0).complete(members());

@@ -196,8 +196,13 @@ public final class CollaborationService {
             return new EscalationOptions.NoHigherTier();
         }
         boolean everyoneReported = this.presence.settled();
+        Optional<Map<UUID, PresenceEntry>> everyone = this.presence.readAll();
+        if (everyone.isEmpty()) {
+            // Not read, nobody is known to be unavailable.
+            return new EscalationOptions.Unavailable();
+        }
         List<EscalationCandidate> candidates = new ArrayList<>();
-        for (Map.Entry<UUID, PresenceEntry> present : this.presence.all().entrySet()) {
+        for (Map.Entry<UUID, PresenceEntry> present : everyone.get().entrySet()) {
             UUID staff = present.getKey();
             PresenceEntry entry = present.getValue();
             if (entry.staff() && entry.tier().filter(tier.get().id()::equals).isPresent()

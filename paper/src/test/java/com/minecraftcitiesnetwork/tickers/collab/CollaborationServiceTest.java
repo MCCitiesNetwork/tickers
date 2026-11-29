@@ -239,6 +239,18 @@ class CollaborationServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void whenPresenceCannotBeReadNobodyIsCalledUnavailableForAnEscalation() {
+        claimed();
+        staffOnline(this.other, "moderator");
+        // Settled, and the read itself fails: an empty list of candidates would be a guess.
+        this.presence.readable = false;
+
+        Assertions.assertInstanceOf(EscalationOptions.Unavailable.class,
+                this.service.escalationOptions(this.lead, "Mod", Optional.of("helper")).join());
+        Assertions.assertFalse(types().contains(TicketEventType.ESCALATION_UNAVAILABLE));
+    }
+
+    @Test
     void justAfterRedisComesBackSomeoneWhoHasBeenReportedIsTakenAtTheirWord() {
         claimed();
         this.presence.settled = false;

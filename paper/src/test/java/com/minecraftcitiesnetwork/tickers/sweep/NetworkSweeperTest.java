@@ -242,6 +242,34 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void aReadThatFailsOnASettledServerPutsNobodyTowardsAHold() {
+        long id = claimedTicket();
+        this.presence.online(this.owner, "lobby");
+        this.presence.staffOnline(this.lead, "lobby", true);
+        NetworkSweeper sweeper = sweeper("lobby");
+        // Settled and healthy, but Redis refuses the read or it times out.
+        this.presence.readable = false;
+
+        sweeper.sweep();
+        this.clock.advance(3600);
+        sweeper.sweep();
+        Assertions.assertEquals(List.of(), types());
+
+        // Nobody's absence was counted from the reads that failed: the lead's starts only now.
+        this.presence.readable = true;
+        this.presence.gone(this.lead);
+        sweeper.sweep();
+        this.clock.advance(14);
+        sweeper.sweep();
+        Assertions.assertEquals(List.of(), types());
+        Assertions.assertEquals(TicketStage.IN_PROGRESS, this.repository.byId(id).orElseThrow().stage());
+
+        this.clock.advance(1);
+        sweeper.sweep();
+        Assertions.assertEquals(List.of(TicketEventType.HELD), types());
+    }
+
+    @Test
     void whilePresenceHasOnlyJustComeBackNothingIsHeld() {
         claimedTicket();
         this.presence.settled = false;

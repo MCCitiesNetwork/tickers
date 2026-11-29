@@ -117,30 +117,24 @@ class PresenceWriterTest {
 
     @Test
     void aQuitIsStillWrittenWhenRedisRefusesTheJoinsOfItsBatch() {
+        aQuitIsStillWrittenWhenRedisRefuses(() -> this.writer.joined(this.player, on("lobby")));
+    }
+
+    @Test
+    void aQuitIsStillWrittenWhenRedisRefusesTheRefreshesOfItsBatch() {
+        aQuitIsStillWrittenWhenRedisRefuses(() -> this.writer.refresh(Map.of(this.player, on("lobby"))));
+    }
+
+    private void aQuitIsStillWrittenWhenRedisRefuses(@NotNull Runnable theWriteBeforeIt) {
         UUID leaving = UUID.randomUUID();
         this.presence.online(leaving, "lobby");
-        this.writer.joined(this.player, on("lobby"));
+        theWriteBeforeIt.run();
         this.writer.left(leaving);
         IllegalStateException refused = refuseTheNextWrite();
 
         runThePool();
 
         // Left in presence, they would read as online here, and staff could be sent after them.
-        Assertions.assertTrue(this.presence.of(leaving).isEmpty());
-        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
-        Assertions.assertSame(refused, this.log.records().getFirst().getThrown());
-    }
-
-    @Test
-    void aQuitIsStillWrittenWhenRedisRefusesTheRefreshesOfItsBatch() {
-        UUID leaving = UUID.randomUUID();
-        this.presence.online(leaving, "lobby");
-        this.writer.refresh(Map.of(this.player, on("lobby")));
-        this.writer.left(leaving);
-        IllegalStateException refused = refuseTheNextWrite();
-
-        runThePool();
-
         Assertions.assertTrue(this.presence.of(leaving).isEmpty());
         Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
         Assertions.assertSame(refused, this.log.records().getFirst().getThrown());

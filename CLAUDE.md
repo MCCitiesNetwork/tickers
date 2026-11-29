@@ -81,10 +81,18 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
 - **A staff member joining goes through `EventEffects.joined`**, so that whether they are
   handling a ticket is read in turn with their events, never beside them.
 - **What staff effects switched on is noted on the player, not in memory** (`EffectMark`, in the
-  player's persistent data). The game saves invulnerability with a player, and a server that
-  stops never gets to undo it: its plugins are disabled before its players are saved. Effects
-  are undone as a player quits (`StaffEffects.leaving`), and on join the note says what is still
-  the plugin's to remove (`StaffEffects.joined`), staff or not.
+  player's persistent data). The game saves invulnerability with a player. Effects are undone as
+  a player quits and, for everyone online, at the start of `onDisable` (`StaffEffects.leaving`
+  both times): a server that stops disables its plugins before it saves its players, and no quit
+  reaches the plugin. A server that crashes undoes nothing, so on join the note says what is
+  still the plugin's to remove (`StaffEffects.joined`), staff or not.
+- **When the database cannot say what a staff member handles, they count as handling nothing**,
+  on join as well as in `ended`: effects the plugin gave are removed. Only `started` does nothing
+  on unknown. What is taken away on a guess comes back with their next join that can be read, or
+  with their next ticket.
+- **Only a ticket becoming theirs tells staff they are invulnerable** (`StaffEffects.startHandling`).
+  A join gives it back without a message (`StaffEffects.joined`), so a server switch mid-ticket
+  is silent.
 - **A return point is forgotten by its place, not by its owner** (`ReturnPointStore.isStill`,
   `clearIfStill`). A way back whose client never connected waits in Redis for a minute, and by
   then a new ticket may have saved a newer point. Only a new ticket starting forgets whatever
@@ -101,11 +109,26 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   when Redis itself started (`RedisConnection.steadyFor`), so a restart of one server opens no
   window. **An entry that is there is believed as soon as presence is `healthy()`**; only a
   missing one waits for `settled()`. Until then: opening is not blocked for want of staff,
-  `/ticket next` tries owners known to be online first, escalation lists only staff already
-  reported, and nothing is put on hold.
-- **Ask `Presence.where` before telling anyone "offline".** It answers `Present`, `Absent` or
-  `Unknown`, and is the one place that combines `healthy()`, `settled()` and the entry. Do not
-  rebuild that at a call site.
+  `/ticket next` tries owners known to be online first and those presence cannot answer for
+  after them (a batch of 20 it answers for nobody in is tried at once, not after reading the
+  whole queue), escalation lists only staff already reported, and nothing is put on hold.
+- **The Redis user must be allowed to run `INFO` (`+info`).** A server that has just started asks
+  Redis how long it has been running. If Redis refuses, or leaves the uptime out, the server logs
+  one INFO line and waits the full settle time before it trusts absence, as after a reconnect.
+- **Ask `Presence.where` before telling anyone "offline", or `Presence.whereAll` for many players
+  at once.** They answer `Present`, `Absent` or `Unknown`, and are the one place that combines
+  `healthy()`, `settled()`, the entry and whether the read itself worked. Do not rebuild that at
+  a call site, and do not take a player missing from `ofAll` for offline: `ofAll` and `of` are
+  for "who is here", and list nobody when the read failed. The queue page and `/ticket next` go
+  through `whereAll`.
+- **`Presence.read` and `Presence.readAll` are the reads, and they say when they failed**
+  (`Optional.empty()`). `of`, `ofAll`, `where` and `whereAll` are built on `read`; `all` and
+  `knownUnstaffed` on `readAll`. A new `Presence` implements `read` and `readAll`, not those.
+- **Ask `Presence.knownUnstaffed` before refusing anything for want of staff.** It is true only
+  when presence is `healthy()` and `settled()`, the read worked, and nobody in it is staff on
+  duty. Do not rebuild that from `all()`, which lists nobody when the read failed.
+- **`TicketsApi.offlineStaffLastOn` counts everyone as offline while presence cannot say.** That
+  errs towards notifying someone twice, never towards missing them, and is meant.
 - **A ticket is handed only to someone presence says is staff.** Presence is the only thing that
   knows who is staff on another server, so with no entry for the target a transfer is refused
   (`TransferResult.Unavailable`), never let through on the duty check alone.
@@ -114,7 +137,9 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   its join. Only a join takes a player from another server: a heartbeat or duty change is
   written only while the player is absent or already recorded here (`Presence.refreshAll`), and
   a quit removes them only while they are recorded here (`removeFrom`). Do not add an
-  unconditional write or delete.
+  unconditional write or delete. The joins, refreshes and quits of one batch are three writes,
+  each guarded on its own (`PresenceWriter.step`): a write Redis refuses must not skip the ones
+  after it, or a quit in that batch is lost.
 - **The heartbeat (`HEARTBEAT_TICKS`, 5 seconds) must stay well inside the away debounce.** It
   is what puts right a presence write that was lost or arrived late.
 - **How long someone has been away is kept in Redis** (`AwayTracker`), not per server, so all
@@ -198,6 +223,9 @@ Rules for modules:
   must pick one server to do it: the one the event happened on (`isLocalOrigin()`, used by
   webhooks), the one each recipient is on or was last on (`RecipientRouter`, notifications), or
   the one the sender is on (transcripts).
+- **The chat module's member lookups are retried until they work** (`MembershipListener`, after
+  1 second, doubling to 60). A retry stays conditional (the player is still here, no newer lookup
+  is back), and `ChatModule.shutdown` must call `close()`, which cancels those waiting.
 - **`/ticket reload` reloads the modules marked `reloadable: true`.** `chat` and `namebook` are
   not: CarbonChat registers a channel's command and prefix once.
 

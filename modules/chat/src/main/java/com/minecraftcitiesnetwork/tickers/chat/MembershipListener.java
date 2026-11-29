@@ -62,6 +62,8 @@ public final class MembershipListener implements Listener {
     private int inTheAir;
     /** For each ticket, the number of its newest lookup that has answered or failed. */
     private final Map<Long, Long> newestBack = new HashMap<>();
+    /** For each player whose lookup on joining is not over yet, the number of the newest one. */
+    private final Map<UUID, Long> newestSeed = new HashMap<>();
     /** What cancels each lookup that is waiting to be tried again, by the lookup's number. */
     private final Map<Long, Runnable> retries = new HashMap<>();
     /** Whether the last lookup to come back had failed, so a run of failures is logged once. */
@@ -147,11 +149,15 @@ public final class MembershipListener implements Listener {
     /** Learns the ticket a player on this server is part of, if any. */
     public void seed(@NotNull UUID player) {
         long number = begin();
+        this.newestSeed.put(player, number);
         ask(new Lookup(number, () -> this.lookups.ofPlayer(player),
                 answer -> answer.members().ifPresent(found -> applyIfNewest(found.ticketId(), number, answer)),
                 () -> { },
-                // Someone who has left is looked up when they join again.
-                () -> this.onThisServer.test(player)), FIRST_RETRY);
+                // Someone who has left is looked up when they join again, and that lookup is tried instead
+                // of this one: joining twice while the database is down must not leave two being tried.
+                () -> this.onThisServer.test(player) && Long.valueOf(number).equals(this.newestSeed.get(player)),
+                // Only its own number: a newer lookup for the same player is still being waited for.
+                () -> this.newestSeed.remove(player, number)), FIRST_RETRY);
     }
 
     private void sync(@NotNull TicketEvent event) {
@@ -162,7 +168,8 @@ public final class MembershipListener implements Listener {
                 // An older answer still on its way is older than the change this lookup was for.
                 () -> this.newestBack.merge(ticketId, number, Math::max),
                 // A newer lookup that is back has answered for this one, or is being tried again itself.
-                () -> this.newestBack.getOrDefault(ticketId, 0L) <= number), FIRST_RETRY);
+                () -> this.newestBack.getOrDefault(ticketId, 0L) <= number,
+                () -> { }), FIRST_RETRY);
     }
 
     /**
@@ -173,10 +180,11 @@ public final class MembershipListener implements Listener {
      * @param ask         starts a try
      * @param ifFailed    what to do each time a try failed or did not answer in time
      * @param stillWanted asked before trying again; when it says no, the lookup is dropped
+     * @param whenOver    run once, when the lookup has answered or been dropped
      */
     private record Lookup(long number, @NotNull Supplier<CompletableFuture<Optional<TicketMembers>>> ask,
                           @NotNull Consumer<Answer> apply, @NotNull Runnable ifFailed,
-                          @NotNull BooleanSupplier stillWanted) {
+                          @NotNull BooleanSupplier stillWanted, @NotNull Runnable whenOver) {
     }
 
     /**
@@ -215,7 +223,7 @@ public final class MembershipListener implements Listener {
                         failed(ex);
                     } finally {
                         if (!waiting) {
-                            end();
+                            over(lookup);
                         }
                     }
                 }, this.mainThread);
@@ -226,7 +234,8 @@ public final class MembershipListener implements Listener {
         if (this.closed) {
             return false;
         }
-        Duration next = wait.multipliedBy(2).compareTo(LONGEST_RETRY) < 0 ? wait.multipliedBy(2) : LONGEST_RETRY;
+        Duration doubled = wait.multipliedBy(2);
+        Duration next = doubled.compareTo(LONGEST_RETRY) < 0 ? doubled : LONGEST_RETRY;
         this.retries.put(lookup.number(), this.later.run(wait, () -> {
             // Run although close cancelled it: close has already counted it as back.
             if (this.retries.remove(lookup.number()) == null) {
@@ -242,7 +251,7 @@ public final class MembershipListener implements Listener {
                 failed(ex);
             } finally {
                 if (!asking) {
-                    end();
+                    over(lookup);
                 }
             }
         }));
@@ -257,8 +266,19 @@ public final class MembershipListener implements Listener {
         this.closed = true;
         List<Runnable> cancels = List.copyOf(this.retries.values());
         this.retries.clear();
+        // Nothing is tried again from here on, so nothing asks which lookup is a player's newest.
+        this.newestSeed.clear();
         for (Runnable cancel : cancels) {
             cancel.run();
+            end();
+        }
+    }
+
+    /** A lookup has answered or been dropped. */
+    private void over(@NotNull Lookup lookup) {
+        try {
+            lookup.whenOver().run();
+        } finally {
             end();
         }
     }
@@ -333,6 +353,11 @@ public final class MembershipListener implements Listener {
     /** How many tickets it is keeping a number for. */
     int remembered() {
         return this.newestBack.size();
+    }
+
+    /** How many players it is keeping the number of a lookup on joining for. */
+    int seedsRemembered() {
+        return this.newestSeed.size();
     }
 
     /** How many lookups are waiting to be tried again. */
