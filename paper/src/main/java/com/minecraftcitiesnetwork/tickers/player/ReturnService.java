@@ -65,7 +65,7 @@ public final class ReturnService {
         ServerAddress address = this.network.servers().get(place.server());
         if (address == null) {
             // A place that cannot be reached is not worth offering again.
-            this.returnPoints.clear(staff);
+            this.returnPoints.clearIfStill(staff, place);
             return new Prepared(new ReturnResult.UnknownServer(place.server()), Optional.empty(), Optional.empty());
         }
         if (!this.arrivals.put(staff, new Arrival.ToPlace(place))) {
@@ -85,8 +85,9 @@ public final class ReturnService {
         }
         if (prepared.here().isPresent()) {
             // Whether or not its world still exists: a place that cannot be reached is not worth offering again.
-            this.tasks.run("forget a used return point", () -> this.returnPoints.clear(staff));
-            if (!this.target.teleportToPlace(staff, prepared.here().get())) {
+            Place here = prepared.here().get();
+            this.tasks.run("forget a used return point", () -> this.returnPoints.clearIfStill(staff, here));
+            if (!this.target.teleportToPlace(staff, here)) {
                 return new ReturnResult.PlaceGone();
             }
         }

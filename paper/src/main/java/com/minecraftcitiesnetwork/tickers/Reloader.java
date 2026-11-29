@@ -47,9 +47,9 @@ public final class Reloader {
     }
 
     /**
-     * One reload at a time: a second one waits for the first. Each rewrites the reference copies
-     * under defaults/ and then reads them back, and swaps several things in; two at once could
-     * read a half-written file, or leave settings from one paired with messages from the other.
+     * One reload at a time: a second one waits for the first. Each can put a missing file back
+     * from the defaults before reading it, and swaps several things in; two at once could read a
+     * half-written file, or leave settings from one paired with messages from the other.
      *
      * @return whether everything loaded, and so was swapped in
      */

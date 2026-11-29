@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
+import com.minecraftcitiesnetwork.tickers.Await;
 import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
 import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import java.time.Duration;
@@ -11,6 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.logging.Logger;
+import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,16 +37,14 @@ class RedisPresenceTest extends AbstractRedisTest {
     }
 
     @Test
-    void absenceIsTrustedOnlyOnceRedisHasBeenConnectedForTheSettleTime() throws InterruptedException {
+    void absenceIsTrustedOnlyOnceRedisHasBeenConnectedForTheSettleTime() {
         RedisPresence quick = new RedisPresence(this.connection, 60, Duration.ZERO);
         RedisPresence slow = new RedisPresence(this.connection, 60, Duration.ofHours(1));
         // Not connected yet: nothing can be trusted.
         Assertions.assertFalse(quick.settled());
 
         this.connection.subscribe("tickers:test", message -> { });
-        for (int attempt = 0; attempt < 100 && !this.connection.healthy(); attempt++) {
-            Thread.sleep(50);
-        }
+        Assertions.assertTrue(Await.until(this.connection::healthy));
 
         Assertions.assertTrue(quick.settled());
         // Just reconnected: other servers have not reported their players again yet.
@@ -53,17 +53,13 @@ class RedisPresenceTest extends AbstractRedisTest {
     }
 
     @Test
-    void aServerThatHasJustStartedTrustsAbsenceOnceRedisItselfHasBeenUpForTheSettleTime()
-            throws InterruptedException {
+    void aServerThatHasJustStartedTrustsAbsenceOnceRedisItselfHasBeenUpForTheSettleTime() {
         Duration settle = Duration.ofSeconds(2);
-        while (RedisConnection.uptimeIn(this.connection.client().info("server")).compareTo(settle) < 0) {
-            Thread.sleep(100);
-        }
+        Assertions.assertTrue(Await.until(() ->
+                RedisConnection.uptimeIn(this.connection.client().info("server")).compareTo(settle) >= 0));
 
         this.connection.subscribe("tickers:test", message -> { });
-        for (int attempt = 0; attempt < 100 && !this.connection.healthy(); attempt++) {
-            Thread.sleep(50);
-        }
+        Assertions.assertTrue(Await.until(this.connection::healthy));
 
         // The rest of the network has been writing to this Redis all along: nothing to wait for.
         Assertions.assertTrue(new RedisPresence(this.connection, 60, settle).settled());
@@ -85,23 +81,21 @@ class RedisPresenceTest extends AbstractRedisTest {
                 Map.of("lobby", new ServerAddress("localhost", 25565)));
         try (RedisConnection unreachable = new RedisConnection(nowhere, this.executor, Logger.getLogger("test"))) {
             RedisPresence presence = new RedisPresence(unreachable, 60);
-            Map<UUID, PresenceEntry> joining = Map.of(UUID.randomUUID(),
-                    new PresenceEntry("lobby", false, Optional.empty(), true));
+            Map<UUID, PresenceEntry> joining = Map.of(UUID.randomUUID(), FakePresence.entryOn("lobby"));
 
             // So that the writer keeps the join and tries it again.
             Assertions.assertFalse(presence.touchAll(joining));
             presence.refreshAll("lobby", joining);
             presence.removeFrom("lobby", joining.keySet());
         }
-        Assertions.assertTrue(new RedisPresence(this.connection, 60).touchAll(Map.of(UUID.randomUUID(),
-                new PresenceEntry("lobby", false, Optional.empty(), true))));
+        Assertions.assertTrue(new RedisPresence(this.connection, 60)
+                .touchAll(Map.of(UUID.randomUUID(), FakePresence.entryOn("lobby"))));
     }
 
     @Test
     void aJoinRedisRefusesIsThrownNotReportedAsWritten() {
         RedisPresence presence = new RedisPresence(this.connection, 60);
-        Map<UUID, PresenceEntry> joining = Map.of(UUID.randomUUID(),
-                new PresenceEntry("lobby", false, Optional.empty(), true));
+        Map<UUID, PresenceEntry> joining = Map.of(UUID.randomUUID(), FakePresence.entryOn("lobby"));
         // Redis answers, and refuses every write: it is out of the memory it is allowed.
         this.connection.client().configSet("maxmemory", "1");
         try {
@@ -118,7 +112,7 @@ class RedisPresenceTest extends AbstractRedisTest {
         UUID player = UUID.randomUUID();
         PresenceEntry entry = new PresenceEntry("lobby", true, Optional.of("helper"), true);
 
-        presence.touch(player, entry);
+        touch(presence, player, entry);
         Assertions.assertEquals(Optional.of(entry), presence.of(player));
 
         presence.removeFrom("lobby", List.of(player));
@@ -129,8 +123,8 @@ class RedisPresenceTest extends AbstractRedisTest {
     void ofAllReturnsOnlyPresentPlayers() {
         RedisPresence presence = new RedisPresence(this.connection, 60);
         UUID present = UUID.randomUUID();
-        PresenceEntry entry = new PresenceEntry("survival", false, Optional.empty(), true);
-        presence.touch(present, entry);
+        PresenceEntry entry = FakePresence.entryOn("survival");
+        touch(presence, present, entry);
 
         Assertions.assertEquals(Map.of(present, entry), presence.ofAll(List.of(present, UUID.randomUUID())));
         Assertions.assertEquals(Map.of(), presence.ofAll(List.of()));
@@ -140,7 +134,7 @@ class RedisPresenceTest extends AbstractRedisTest {
     void anEntryExpiresAfterItsTimeToLive() throws InterruptedException {
         RedisPresence presence = new RedisPresence(this.connection, 1);
         UUID player = UUID.randomUUID();
-        presence.touch(player, new PresenceEntry("lobby", false, Optional.empty(), true));
+        touch(presence, player, FakePresence.entryOn("lobby"));
 
         Thread.sleep(1500);
 
@@ -150,11 +144,11 @@ class RedisPresenceTest extends AbstractRedisTest {
     @Test
     void anyStaffOnDutyIgnoresPlayersAndOffDutyStaff() {
         RedisPresence presence = new RedisPresence(this.connection, 60);
-        presence.touch(UUID.randomUUID(), new PresenceEntry("lobby", false, Optional.empty(), true));
-        presence.touch(UUID.randomUUID(), new PresenceEntry("lobby", true, Optional.empty(), false));
+        touch(presence, UUID.randomUUID(), FakePresence.entryOn("lobby"));
+        touch(presence, UUID.randomUUID(), new PresenceEntry("lobby", true, Optional.empty(), false));
         Assertions.assertFalse(presence.anyStaffOnDuty());
 
-        presence.touch(UUID.randomUUID(), new PresenceEntry("survival", true, Optional.empty(), true));
+        touch(presence, UUID.randomUUID(), new PresenceEntry("survival", true, Optional.empty(), true));
         Assertions.assertTrue(presence.anyStaffOnDuty());
     }
 
@@ -163,10 +157,10 @@ class RedisPresenceTest extends AbstractRedisTest {
         RedisPresence presence = new RedisPresence(this.connection, 60);
         UUID switched = UUID.randomUUID();
         UUID left = UUID.randomUUID();
-        PresenceEntry onSurvival = new PresenceEntry("survival", false, Optional.empty(), true);
+        PresenceEntry onSurvival = FakePresence.entryOn("survival");
         // The player switched to survival, whose join was written before lobby's quit.
-        presence.touch(switched, onSurvival);
-        presence.touch(left, new PresenceEntry("lobby", false, Optional.empty(), true));
+        touch(presence, switched, onSurvival);
+        touch(presence, left, FakePresence.entryOn("lobby"));
 
         presence.removeFrom("lobby", List.of(switched, left, UUID.randomUUID()));
 
@@ -186,9 +180,9 @@ class RedisPresenceTest extends AbstractRedisTest {
         RedisPresence presence = new RedisPresence(this.connection, 60);
         UUID fresh = UUID.randomUUID();
         UUID known = UUID.randomUUID();
-        PresenceEntry freshEntry = new PresenceEntry("lobby", false, Optional.empty(), true);
+        PresenceEntry freshEntry = FakePresence.entryOn("lobby");
         PresenceEntry offDuty = new PresenceEntry("lobby", true, Optional.of("helper"), false);
-        presence.touch(known, new PresenceEntry("lobby", true, Optional.of("helper"), true));
+        touch(presence, known, new PresenceEntry("lobby", true, Optional.of("helper"), true));
 
         presence.refreshAll("lobby", Map.of(fresh, freshEntry, known, offDuty));
         presence.refreshAll("lobby", Map.of());
@@ -201,11 +195,11 @@ class RedisPresenceTest extends AbstractRedisTest {
     void aRefreshDoesNotTakeAPlayerAnotherServerHasSinceClaimed() {
         RedisPresence presence = new RedisPresence(this.connection, 60);
         UUID switched = UUID.randomUUID();
-        PresenceEntry onSurvival = new PresenceEntry("survival", false, Optional.empty(), true);
+        PresenceEntry onSurvival = FakePresence.entryOn("survival");
         // The player joined survival after lobby read its players for this heartbeat.
-        presence.touch(switched, onSurvival);
+        touch(presence, switched, onSurvival);
 
-        presence.refreshAll("lobby", Map.of(switched, new PresenceEntry("lobby", false, Optional.empty(), true)));
+        presence.refreshAll("lobby", Map.of(switched, FakePresence.entryOn("lobby")));
 
         Assertions.assertEquals(Optional.of(onSurvival), presence.of(switched));
     }
@@ -215,13 +209,13 @@ class RedisPresenceTest extends AbstractRedisTest {
         RedisPresence presence = new RedisPresence(this.connection, 60);
         Map<UUID, PresenceEntry> lobby = new LinkedHashMap<>();
         UUID elsewhere = UUID.randomUUID();
-        presence.touch(elsewhere, new PresenceEntry("survival", false, Optional.empty(), true));
+        touch(presence, elsewhere, FakePresence.entryOn("survival"));
         for (String tier : List.of("helper", "moderator", "admin", "owner")) {
             lobby.put(UUID.randomUUID(), new PresenceEntry("lobby", true, Optional.of(tier), true));
         }
         Map<UUID, PresenceEntry> refreshed = new LinkedHashMap<>(lobby);
         // In the middle, so a slip in lining entries up with keys would show on the players after it.
-        refreshed.put(elsewhere, new PresenceEntry("lobby", false, Optional.empty(), true));
+        refreshed.put(elsewhere, FakePresence.entryOn("lobby"));
         UUID last = UUID.randomUUID();
         refreshed.put(last, new PresenceEntry("lobby", true, Optional.of("trainee"), false));
         lobby.put(last, refreshed.get(last));
@@ -237,7 +231,7 @@ class RedisPresenceTest extends AbstractRedisTest {
         RedisPresence presence = new RedisPresence(this.connection, 60);
         UUID corrupt = UUID.randomUUID();
         UUID other = UUID.randomUUID();
-        PresenceEntry entry = new PresenceEntry("lobby", false, Optional.empty(), true);
+        PresenceEntry entry = FakePresence.entryOn("lobby");
         this.connection.client().set("tickers:presence:" + corrupt, "not json");
         Map<UUID, PresenceEntry> refreshed = new LinkedHashMap<>();
         refreshed.put(corrupt, entry);
@@ -254,7 +248,7 @@ class RedisPresenceTest extends AbstractRedisTest {
         UUID corrupt = UUID.randomUUID();
         UUID other = UUID.randomUUID();
         this.connection.client().set("tickers:presence:" + corrupt, "not json");
-        presence.touch(other, new PresenceEntry("lobby", false, Optional.empty(), true));
+        touch(presence, other, FakePresence.entryOn("lobby"));
 
         presence.removeFrom("lobby", List.of(corrupt, other));
 
@@ -267,8 +261,8 @@ class RedisPresenceTest extends AbstractRedisTest {
         RedisPresence presence = new RedisPresence(this.connection, 60);
         UUID arriving = UUID.randomUUID();
         UUID fresh = UUID.randomUUID();
-        PresenceEntry lobby = new PresenceEntry("lobby", false, Optional.empty(), true);
-        presence.touch(arriving, new PresenceEntry("survival", false, Optional.empty(), true));
+        PresenceEntry lobby = FakePresence.entryOn("lobby");
+        touch(presence, arriving, FakePresence.entryOn("survival"));
 
         presence.touchAll(Map.of(arriving, lobby, fresh, lobby));
         presence.touchAll(Map.of());
@@ -281,12 +275,16 @@ class RedisPresenceTest extends AbstractRedisTest {
     void aRefreshRenewsTheTimeAnEntryHasLeft() {
         RedisPresence presence = new RedisPresence(this.connection, 60);
         UUID player = UUID.randomUUID();
-        PresenceEntry entry = new PresenceEntry("lobby", false, Optional.empty(), true);
-        presence.touch(player, entry);
+        PresenceEntry entry = FakePresence.entryOn("lobby");
+        touch(presence, player, entry);
         this.connection.client().expire("tickers:presence:" + player, 5);
 
         presence.refreshAll("lobby", Map.of(player, entry));
 
         Assertions.assertTrue(this.connection.client().ttl("tickers:presence:" + player) > 5);
+    }
+
+    private static void touch(@NotNull Presence presence, @NotNull UUID player, @NotNull PresenceEntry entry) {
+        presence.touchAll(Map.of(player, entry));
     }
 }

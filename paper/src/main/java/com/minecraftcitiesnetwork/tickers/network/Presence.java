@@ -49,10 +49,6 @@ public interface Presence {
      */
     boolean touchAll(@NotNull Map<UUID, PresenceEntry> present);
 
-    default void touch(@NotNull UUID player, @NotNull PresenceEntry entry) {
-        touchAll(Map.of(player, entry));
-    }
-
     /**
      * Renews players a server already holds: each is recorded only if absent or already recorded
      * on that server. What a server knew a moment ago must not take a player from the server they

@@ -25,7 +25,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -71,7 +70,7 @@ public final class TicketService {
     public <D> @NotNull CompletableFuture<OpenResult> open(@NotNull TicketType<D> type, @NotNull D details,
                                                            @NotNull String description, @NotNull UUID owner,
                                                            @NotNull String category, @NotNull String ownerName) {
-        return async("open a ticket", () -> {
+        return this.tasks.supply("open a ticket", () -> {
             if (!mayOpenWithoutStaff()) {
                 return new OpenResult.NoStaff();
             }
@@ -98,7 +97,7 @@ public final class TicketService {
     }
 
     public @NotNull CompletableFuture<CancelResult> cancel(@NotNull UUID owner, @NotNull String ownerName) {
-        return async("cancel a ticket", () -> {
+        return this.tasks.supply("cancel a ticket", () -> {
             CancelResult result = this.transitions.cancel(owner);
             if (result instanceof CancelResult.Cancelled cancelled) {
                 publish(TicketEventType.CANCELLED, cancelled.ticket(), Optional.of(owner), Optional.of(ownerName),
@@ -109,7 +108,7 @@ public final class TicketService {
     }
 
     public @NotNull CompletableFuture<StatusResult> status(@NotNull UUID player, boolean isStaff) {
-        return async("read a ticket's status", () -> {
+        return this.tasks.supply("read a ticket's status", () -> {
             if (isStaff) {
                 Optional<Ticket> leading = this.repository.ledBy(player);
                 if (leading.isPresent()) {
@@ -142,7 +141,7 @@ public final class TicketService {
     }
 
     public @NotNull CompletableFuture<StatsResult> stats() {
-        return async("read ticket statistics", () -> {
+        return this.tasks.supply("read ticket statistics", () -> {
             Instant startOfToday = this.clock.instant().atZone(this.settings.get().zone()).toLocalDate()
                     .atStartOfDay(this.settings.get().zone()).toInstant();
             return new StatsResult(this.repository.countIn(TicketStage.WAITING),
@@ -154,7 +153,7 @@ public final class TicketService {
     /** One page of the queue. A page past the end gives the last page. */
     public @NotNull CompletableFuture<QueuePage> queue(int page, @NotNull Optional<String> category,
                                                        @NotNull Optional<String> type) {
-        return async("read the queue", () -> {
+        return this.tasks.supply("read the queue", () -> {
             int pageSize = this.settings.get().queuePageSize();
             int total = this.repository.queueCount(category, type);
             int pages = Math.max(1, (total + pageSize - 1) / pageSize);
@@ -179,7 +178,7 @@ public final class TicketService {
      */
     public @NotNull CompletableFuture<NextResult> next(@NotNull UUID staff, @NotNull String staffName,
                                                        @NotNull Optional<String> category) {
-        return async("take the next ticket", () -> {
+        return this.tasks.supply("take the next ticket", () -> {
             boolean readable = this.presence.healthy();
             boolean absenceIsKnown = this.presence.settled();
             boolean sawWaiting = false;
@@ -257,7 +256,7 @@ public final class TicketService {
 
     public @NotNull CompletableFuture<ClaimResult> claim(long ticketId, @NotNull UUID staff,
                                                          @NotNull String staffName) {
-        return async("claim a ticket", () -> claimAndPublish(ticketId, staff, staffName));
+        return this.tasks.supply("claim a ticket", () -> claimAndPublish(ticketId, staff, staffName));
     }
 
     private @NotNull ClaimResult claimAndPublish(long ticketId, @NotNull UUID staff, @NotNull String staffName) {
@@ -273,16 +272,16 @@ public final class TicketService {
 
     /** The ticket this staff member is leading right now. */
     public @NotNull CompletableFuture<Optional<Ticket>> current(@NotNull UUID staff) {
-        return async("read the current ticket", () -> this.repository.ledBy(staff));
+        return this.tasks.supply("read the current ticket", () -> this.repository.ledBy(staff));
     }
 
     public @NotNull CompletableFuture<Optional<Ticket>> ticket(long ticketId) {
-        return async("read a ticket", () -> this.repository.byId(ticketId));
+        return this.tasks.supply("read a ticket", () -> this.repository.byId(ticketId));
     }
 
     /** The player's ticket that is waiting to be claimed, if they have one. */
     public @NotNull CompletableFuture<Optional<Ticket>> waitingTicketOf(@NotNull UUID owner) {
-        return async("read a player's waiting ticket", () -> this.repository.openTicketsOf(owner).stream()
+        return this.tasks.supply("read a player's waiting ticket", () -> this.repository.openTicketsOf(owner).stream()
                 .filter(ticket -> ticket.stage() == TicketStage.WAITING).findFirst());
     }
 
@@ -295,7 +294,7 @@ public final class TicketService {
     }
 
     public @NotNull CompletableFuture<FinishResult> drop(@NotNull UUID lead, @NotNull String leadName) {
-        return async("drop a ticket", () -> {
+        return this.tasks.supply("drop a ticket", () -> {
             List<UUID> helpers = helpersOfLed(lead);
             FinishResult result = this.transitions.drop(lead);
             if (result instanceof FinishResult.Finished finished) {
@@ -307,7 +306,7 @@ public final class TicketService {
     }
 
     public @NotNull CompletableFuture<FinishResult> close(@NotNull UUID lead, @NotNull String leadName) {
-        return async("close a ticket", () -> {
+        return this.tasks.supply("close a ticket", () -> {
             List<UUID> helpers = helpersOfLed(lead);
             FinishResult result = this.transitions.close(lead);
             if (result instanceof FinishResult.Finished finished) {
@@ -326,7 +325,7 @@ public final class TicketService {
      */
     public @NotNull CompletableFuture<RejectResult> reject(long ticketId, @NotNull Optional<UUID> staff,
                                                            @NotNull String actorName, @NotNull String reason) {
-        return async("reject a ticket", () -> {
+        return this.tasks.supply("reject a ticket", () -> {
             RejectResult result = this.transitions.reject(ticketId, staff.orElse(null), reason);
             if (result instanceof RejectResult.Rejected rejected) {
                 publish(TicketEventType.REJECTED, rejected.ticket(), staff, Optional.of(actorName),
@@ -340,7 +339,7 @@ public final class TicketService {
 
     /** Suspends the owner's waiting help ticket by hand. */
     public @NotNull CompletableFuture<SuspendResult> suspend(@NotNull UUID owner, @NotNull String ownerName) {
-        return async("suspend a ticket", () -> {
+        return this.tasks.supply("suspend a ticket", () -> {
             SuspendResult result = this.transitions.suspendOwn(owner);
             if (result instanceof SuspendResult.Suspended suspended) {
                 publish(TicketEventType.SUSPENDED, suspended.ticket(), Optional.of(owner), Optional.of(ownerName),
@@ -352,7 +351,7 @@ public final class TicketService {
 
     /** Puts the owner's suspended help ticket back in the queue by hand. */
     public @NotNull CompletableFuture<ResumeResult> resume(@NotNull UUID owner, @NotNull String ownerName) {
-        return async("resume a ticket", () -> {
+        return this.tasks.supply("resume a ticket", () -> {
             ResumeResult result = this.transitions.resumeOwn(owner);
             if (result instanceof ResumeResult.Resumed resumed) {
                 publish(TicketEventType.UNSUSPENDED, resumed.ticket(), Optional.of(owner), Optional.of(ownerName),
@@ -370,7 +369,7 @@ public final class TicketService {
      */
     public @NotNull CompletableFuture<List<RemovedTicket>> remove(@NotNull UUID player, @NotNull Optional<UUID> by,
                                                                   @NotNull String byName) {
-        return async("remove a player's tickets", () -> {
+        return this.tasks.supply("remove a player's tickets", () -> {
             List<RemovedTicket> removed = this.transitions.remove(player, by.orElse(null));
             for (RemovedTicket ticket : removed) {
                 publish(TicketEventType.REMOVED, ticket.ticket(), by, Optional.of(byName),
@@ -381,7 +380,7 @@ public final class TicketService {
     }
 
     public @NotNull CompletableFuture<Integer> waitingCount() {
-        return async("count waiting tickets", () -> this.repository.countIn(TicketStage.WAITING));
+        return this.tasks.supply("count waiting tickets", () -> this.repository.countIn(TicketStage.WAITING));
     }
 
     private static @NotNull String joined(@NotNull Credits credits) {
@@ -400,9 +399,5 @@ public final class TicketService {
                          @NotNull Optional<String> actorName, @NotNull Map<String, String> data) {
         this.bus.publish(new TicketEventMessage(type, this.serverId, ticket, actor, actorName,
                 this.repository.countIn(TicketStage.WAITING), data));
-    }
-
-    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return this.tasks.supply(what, work);
     }
 }

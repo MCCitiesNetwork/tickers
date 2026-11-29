@@ -24,7 +24,8 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
             new WebhookSettings(List.of(), Map.of()));
     private @Nullable ScheduledExecutorService executor;
     private @Nullable WebhookSender sender;
-    private @Nullable BackgroundReload reloads;
+    /** Set by {@code initialize}, which always runs before a reload. */
+    private BackgroundReload reloads;
 
     public WebhooksModule() {
     }
@@ -32,6 +33,7 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
     @Override
     public void initialize(@NotNull TickersPlugin plugin, @NotNull Path dataFolder) {
         super.initialize(plugin, dataFolder);
+        this.reloads = BackgroundReload.onServer(plugin);
         // Fallible work first: nothing is registered until the config has been read.
         this.settings.set(read(plugin, dataFolder));
         ScheduledExecutorService pool = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -58,13 +60,8 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
 
     @Override
     public @NotNull CompletableFuture<Void> reload(@NotNull TickersPlugin plugin) {
-        if (this.reloads == null) {
-            this.reloads = BackgroundReload.onServer(plugin);
-        }
-        // Read here, on the main thread: the module may have been shut down by the time the file is read.
-        Path folder = dataFolder();
         // A read that fails leaves the previous webhooks in force.
-        return this.reloads.reload(() -> read(plugin, folder), this.settings::set);
+        return this.reloads.reload(dataFolder(), folder -> read(plugin, folder), this.settings::set);
     }
 
     @Override

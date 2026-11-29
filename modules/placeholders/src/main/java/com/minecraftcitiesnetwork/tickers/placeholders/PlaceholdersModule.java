@@ -35,7 +35,8 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
     private @Nullable BukkitTask refreshTask;
     /** One for as long as the module runs, so a reload cannot let a second refresh out beside one still out. */
     private @Nullable PlaceholderRefresher refresher;
-    private @Nullable BackgroundReload reloads;
+    /** Set by {@code initialize}, which always runs before a reload. */
+    private BackgroundReload reloads;
     private volatile int topSize = 10;
 
     public PlaceholdersModule() {
@@ -44,6 +45,7 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
     @Override
     public void initialize(@NotNull TickersPlugin plugin, @NotNull Path dataFolder) {
         super.initialize(plugin, dataFolder);
+        this.reloads = BackgroundReload.onServer(plugin);
         if (!plugin.getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
             plugin.getLogger().info("PlaceholderAPI is not installed; no ticket placeholders are registered.");
             return;
@@ -117,13 +119,9 @@ public final class PlaceholdersModule extends SimplePluginModule<TickersPlugin> 
         if (this.unregister == null) {
             return CompletableFuture.completedFuture(null);
         }
-        if (this.reloads == null) {
-            this.reloads = BackgroundReload.onServer(plugin);
-        }
-        // Read here, on the main thread: the module may have been shut down by the time the file is read.
-        Path folder = dataFolder();
         // A read that fails leaves the previous timing in force.
-        return this.reloads.reload(() -> readConfig(plugin, folder), config -> apply(plugin, config));
+        return this.reloads.reload(dataFolder(), folder -> readConfig(plugin, folder),
+                config -> apply(plugin, config));
     }
 
     @Override

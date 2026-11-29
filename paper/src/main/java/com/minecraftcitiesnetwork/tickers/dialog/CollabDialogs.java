@@ -1,6 +1,5 @@
 package com.minecraftcitiesnetwork.tickers.dialog;
 
-import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.collab.CollaborationService;
 import com.minecraftcitiesnetwork.tickers.collab.EscalateResult;
 import com.minecraftcitiesnetwork.tickers.collab.EscalationCandidate;
@@ -44,8 +43,7 @@ public final class CollabDialogs {
                          @NotNull CollaborationService collab, @NotNull NameResolver names,
                          @NotNull TicketReplies replies, @NotNull EventEffects effects,
                          @NotNull AtomicReference<TierSettings> tiers, @NotNull Executor mainThread,
-            @NotNull Logger logger) {
-        this.logger = logger;
+                         @NotNull Logger logger) {
         this.renderer = renderer;
         this.builder = builder;
         this.collab = collab;
@@ -54,6 +52,7 @@ public final class CollabDialogs {
         this.effects = effects;
         this.tiers = tiers;
         this.mainThread = mainThread;
+        this.logger = logger;
     }
 
     /** Shows who the lead can escalate to, or tells them why they cannot. */
@@ -102,14 +101,8 @@ public final class CollabDialogs {
         return TierResolver.tierOf(this.tiers.get(), staff::hasPermission).map(Tier::id);
     }
 
-    /** A service has logged its own failure; anything else is logged here. The player only learns that something failed. */
     private Void failed(@NotNull Player player, @NotNull Throwable thrown) {
-        LoggedTasks.logUnlessLogged(this.logger, "finish what a player asked for in a dialog", thrown);
-        this.mainThread.execute(() -> {
-            if (player.isOnline()) {
-                player.sendMessage(this.replies.message(MessageKeys.COMMON_ERROR));
-            }
-        });
-        return null;
+        return DialogFailures.report(this.logger, this.mainThread, player,
+                () -> this.replies.message(MessageKeys.COMMON_ERROR), thrown);
     }
 }

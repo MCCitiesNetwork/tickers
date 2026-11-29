@@ -1,6 +1,5 @@
 package com.minecraftcitiesnetwork.tickers.dialog;
 
-import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.command.StatsReplies;
 import com.minecraftcitiesnetwork.tickers.config.ShopReward;
 import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
@@ -94,12 +93,7 @@ public final class ShopDialogs {
     }
 
     private Void failed(@NotNull Player staff, @NotNull Throwable thrown) {
-        LoggedTasks.logUnlessLogged(this.logger, "finish what a player asked for in a dialog", thrown);
-        this.mainThread.execute(() -> {
-            if (staff.isOnline()) {
-                staff.sendMessage(this.replies.message(MessageKeys.COMMON_ERROR));
-            }
-        });
-        return null;
+        return DialogFailures.report(this.logger, this.mainThread, staff,
+                () -> this.replies.message(MessageKeys.COMMON_ERROR), thrown);
     }
 }

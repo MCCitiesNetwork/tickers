@@ -104,12 +104,12 @@ class DutyServiceTest extends AbstractDatabaseTest {
 
     @Test
     void aLoadPicksUpWhoIsOffDutyIncludingAChangeThisServerNeverHeardAbout() {
-        this.service.reloadOn(Runnable::run);
+        this.service.reload();
         Assertions.assertTrue(this.service.isOnDuty(this.staff));
         // Made on another server while Redis was down, so no message reached this one.
         new DutyStore(database).goOff(this.staff, NOW.plusSeconds(600));
 
-        this.service.reloadOn(Runnable::run);
+        this.service.reload();
 
         Assertions.assertFalse(this.service.isOnDuty(this.staff));
     }

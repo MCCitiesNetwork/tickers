@@ -27,7 +27,8 @@ public final class NotificationsModule extends SimplePluginModule<TickersPlugin>
     private final AtomicReference<NoticeTexts> texts = new AtomicReference<>(new NoticeTexts(3600, Map.of()));
     private @Nullable Runnable unregister;
     private @Nullable ExecutorService background;
-    private @Nullable BackgroundReload reloads;
+    /** Set by {@code initialize}, which always runs before a reload. */
+    private BackgroundReload reloads;
 
     public NotificationsModule() {
     }
@@ -35,6 +36,7 @@ public final class NotificationsModule extends SimplePluginModule<TickersPlugin>
     @Override
     public void initialize(@NotNull TickersPlugin plugin, @NotNull Path dataFolder) {
         super.initialize(plugin, dataFolder);
+        this.reloads = BackgroundReload.onServer(plugin);
         if (!plugin.getServer().getPluginManager().isPluginEnabled("PlayerNotifications")) {
             plugin.getLogger().info("PlayerNotifications is not installed; no ticket notifications are sent.");
             return;
@@ -87,13 +89,8 @@ public final class NotificationsModule extends SimplePluginModule<TickersPlugin>
 
     @Override
     public @NotNull CompletableFuture<Void> reload(@NotNull TickersPlugin plugin) {
-        if (this.reloads == null) {
-            this.reloads = BackgroundReload.onServer(plugin);
-        }
-        // Read here, on the main thread: the module may have been shut down by the time the file is read.
-        Path folder = dataFolder();
         // A read that fails leaves the previous wording in force.
-        return this.reloads.reload(() -> read(plugin, folder), this.texts::set);
+        return this.reloads.reload(dataFolder(), folder -> read(plugin, folder), this.texts::set);
     }
 
     @Override

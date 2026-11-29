@@ -11,7 +11,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -35,16 +34,16 @@ public final class StatsService {
     }
 
     public @NotNull CompletableFuture<StaffStats> staffStats(@NotNull UUID staff) {
-        return async("read staff stats", () -> this.store.staffStats(staff));
+        return this.tasks.supply("read staff stats", () -> this.store.staffStats(staff));
     }
 
     public @NotNull CompletableFuture<List<StaffStats>> leaderboard(int count) {
-        return async("read the leaderboard", () -> this.store.leaderboard(Math.max(1, count)));
+        return this.tasks.supply("read the leaderboard", () -> this.store.leaderboard(Math.max(1, count)));
     }
 
     /** One page of finished tickets, newest first. A page past the end gives the last page. */
     public @NotNull CompletableFuture<HistoryPage> history(int page) {
-        return async("read the ticket history", () -> {
+        return this.tasks.supply("read the ticket history", () -> {
             int pageSize = this.settings.get().queuePageSize();
             int pages = Math.max(1, (this.store.finishedCount() + pageSize - 1) / pageSize);
             int shown = Math.clamp(page, 1, pages);
@@ -54,18 +53,14 @@ public final class StatsService {
 
     /** One finished ticket; empty when the ticket does not exist or is still open. */
     public @NotNull CompletableFuture<Optional<HistoryEntry>> entry(long ticketId) {
-        return async("read a finished ticket", () -> this.store.entry(ticketId));
+        return this.tasks.supply("read a finished ticket", () -> this.store.entry(ticketId));
     }
 
     /** @param by who reset the stats; empty for the console */
     public @NotNull CompletableFuture<Void> reset(@NotNull UUID staff, @NotNull Optional<UUID> by) {
-        return async("reset staff stats", () -> {
+        return this.tasks.supply("reset staff stats", () -> {
             this.store.reset(staff, by.orElse(null), this.clock.instant().truncatedTo(ChronoUnit.SECONDS));
             return null;
         });
-    }
-
-    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return this.tasks.supply(what, work);
     }
 }

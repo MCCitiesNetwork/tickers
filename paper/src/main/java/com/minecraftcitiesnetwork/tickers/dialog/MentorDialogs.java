@@ -1,7 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.dialog;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
-import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.collab.MentorService;
 import com.minecraftcitiesnetwork.tickers.command.TicketReplies;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
@@ -31,15 +30,14 @@ public final class MentorDialogs {
 
     public MentorDialogs(@NotNull DialogRenderer renderer, @NotNull MentorBuilder builder,
                          @NotNull MentorService mentors, @NotNull NameResolver names,
-                         @NotNull TicketReplies replies, @NotNull Executor mainThread,
-            @NotNull Logger logger) {
-        this.logger = logger;
+                         @NotNull TicketReplies replies, @NotNull Executor mainThread, @NotNull Logger logger) {
         this.renderer = renderer;
         this.builder = builder;
         this.mentors = mentors;
         this.names = names;
         this.replies = replies;
         this.mainThread = mainThread;
+        this.logger = logger;
     }
 
     public void open(@NotNull Player manager) {
@@ -95,14 +93,8 @@ public final class MentorDialogs {
         return CompletableFuture.completedFuture(reply);
     }
 
-    /** A service has logged its own failure; anything else is logged here. The player only learns that something failed. */
     private Void failed(@NotNull Player player, @NotNull Throwable thrown) {
-        LoggedTasks.logUnlessLogged(this.logger, "finish what a player asked for in a dialog", thrown);
-        this.mainThread.execute(() -> {
-            if (player.isOnline()) {
-                player.sendMessage(this.replies.message(MessageKeys.COMMON_ERROR));
-            }
-        });
-        return null;
+        return DialogFailures.report(this.logger, this.mainThread, player,
+                () -> this.replies.message(MessageKeys.COMMON_ERROR), thrown);
     }
 }

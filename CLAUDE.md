@@ -75,8 +75,9 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   a transfer (`handlingStarted`) and anyone released (`handlingEnded`, from the `released` data).
   Those go through `EventEffects`, which reads what the staff member is handling now before it
   acts: events from different servers can arrive in another order than the changes were made.
-  A command ends its own staff member's effects through `EventEffects.ended` too, never
-  `Handling.stopped` directly: someone can lead one ticket and help on another.
+  A command ends its own staff member's effects through `EventEffects.ended` too: someone can
+  lead one ticket and help on another. `Handling.stopped` is private for that reason, and is
+  reached only through the `EventEffects` that `Handling.eventEffects` builds.
 - **A staff member joining goes through `EventEffects.joined`**, so that whether they are
   handling a ticket is read in turn with their events, never beside them.
 - **What staff effects switched on is noted on the player, not in memory** (`EffectMark`, in the
@@ -86,7 +87,8 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   the plugin's to remove (`StaffEffects.joined`), staff or not.
 - **A return point is forgotten by its place, not by its owner** (`ReturnPointStore.isStill`,
   `clearIfStill`). A way back whose client never connected waits in Redis for a minute, and by
-  then a new ticket may have saved a newer point.
+  then a new ticket may have saved a newer point. Only a new ticket starting forgets whatever
+  is saved (`clear`).
 - **A Redis write passes over only `JedisConnectionException`.** The subscription reports an
   outage; nothing reports a refused password or command, so anything else is thrown and logged.
   A pipeline does not throw what Redis refused: read each `Response`.
@@ -189,6 +191,7 @@ Rules for modules:
   apart from `ConfigFiles`, `BackgroundReload` and `Permissions`.
 - **A module's `reload` is called on the main thread**, so it reads its file through
   `BackgroundReload`: read off the main thread, put in force on it, one reload at a time in the order asked.
+  It is handed `dataFolder()` on the main thread: the module may be shut down by the time the file is read.
 - **A module's tests see the plugin's test fixtures** (`paper/src/testFixtures`), such as
   `RecordingLog` and `Await`. Put a helper there, not in the plugin's main code, when modules need it too.
 - **Every server sees every ticket event**, so a module that does something outside the game

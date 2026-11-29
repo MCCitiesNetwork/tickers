@@ -8,7 +8,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.function.Supplier;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -40,19 +39,16 @@ public final class MentorService {
         if (mentor.equals(mentee)) {
             return CompletableFuture.completedFuture(false);
         }
-        return async("add a mentorship", () -> this.store.add(mentor, mentee, by.orElse(null), this.clock.instant()));
+        return this.tasks.supply("add a mentorship",
+                () -> this.store.add(mentor, mentee, by.orElse(null), this.clock.instant()));
     }
 
     /** @return whether there was one to remove */
     public @NotNull CompletableFuture<Boolean> remove(@NotNull UUID mentor, @NotNull UUID mentee) {
-        return async("remove a mentorship", () -> this.store.remove(mentor, mentee));
+        return this.tasks.supply("remove a mentorship", () -> this.store.remove(mentor, mentee));
     }
 
     public @NotNull CompletableFuture<List<MentorshipEntry>> list() {
-        return async("list mentorships", this.store::all);
-    }
-
-    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return this.tasks.supply(what, work);
+        return this.tasks.supply("list mentorships", this.store::all);
     }
 }

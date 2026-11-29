@@ -189,7 +189,7 @@ class TicketsApiImplTest extends AbstractDatabaseTest {
         this.local = Map.of(helper, new PresenceEntry("lobby", true, Optional.of("helper"), true),
                 moderator, new PresenceEntry("lobby", true, Optional.of("moderator"), true),
                 away, new PresenceEntry("lobby", true, Optional.of("moderator"), false),
-                player, new PresenceEntry("lobby", false, Optional.empty(), true));
+                player, FakePresence.entryOn("lobby"));
         this.presence.online(player, "survival");
 
         Assertions.assertEquals(Set.of(helper, moderator), this.api.onlineStaffHere(Optional.empty()));

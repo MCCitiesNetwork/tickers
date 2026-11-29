@@ -195,9 +195,8 @@ public final class TickersPlugin extends JavaPlugin {
         MentorService mentors = new MentorService(new MentorStore(mariaDatabase), clock, dbExec, getLogger());
         // First, so the cache is current before anything else hears of a duty change.
         bus.subscribeDuty(dutyCache::apply);
-        duty.reloadOn(dbExec);
-        getServer().getScheduler().runTaskTimer(this, () -> duty.reloadOn(dbExec), DUTY_RELOAD_TICKS,
-                DUTY_RELOAD_TICKS);
+        duty.reload();
+        getServer().getScheduler().runTaskTimer(this, duty::reload, DUTY_RELOAD_TICKS, DUTY_RELOAD_TICKS);
         TicketDetails details = new TicketDetails(repository, types, dbExec, getLogger());
         TicketReplies replies = new TicketReplies(messages.container(), this.settings, this.menu);
         StaffEffects effects = new StaffEffects(this.settings, messages.container());
@@ -216,11 +215,7 @@ public final class TickersPlugin extends JavaPlugin {
                 task -> getServer().getScheduler().runTaskLater(this, task, 1L), getLogger()), this);
 
         // What an event says is checked against the database before a staff member's effects change.
-        EventEffects eventEffects = new EventEffects(collab::handling, mainThread,
-                (staff, ticket) -> Optional.ofNullable(getServer().getPlayer(staff))
-                        .ifPresent(player -> handling.joined(player, ticket)),
-                released -> Optional.ofNullable(getServer().getPlayer(released)).ifPresent(handling::stopped),
-                getLogger());
+        EventEffects eventEffects = handling.eventEffects(collab::handling, getServer());
         EventDelivery delivery = new EventDelivery(new BukkitLocalPlayers(getServer()), messages.container(), names,
                 this.settings, category -> this.menu.get().categoryLabel(category),
                 getServer().getPluginManager()::callEvent, network.serverId(), mainThread, clock,
@@ -243,7 +238,7 @@ public final class TickersPlugin extends JavaPlugin {
         menuBuilder.problems(this.menu.get()).forEach(getLogger()::warning);
         DialogRenderer renderer = new DialogRenderer(messages.container());
         HelpMenuDialogs menus = new HelpMenuDialogs(renderer, menuBuilder, new TicketFormBuilder(messages.container()),
-                types, service, names, replies, this.menu, this.settings, mainThread);
+                types, service, names, replies, this.menu, this.settings, mainThread, getLogger());
         QueueDialogs queues = new QueueDialogs(renderer, new QueuePageBuilder(messages.container()),
                 new RejectBuilder(messages.container()), service, details, names, replies, handling,
                 messages.container(), this.menu, this.settings, mainThread, getLogger());

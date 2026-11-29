@@ -86,7 +86,8 @@ public final class TicketNotifier implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onOpened(@NotNull TicketOpenedEvent event) {
         Ticket ticket = event.ticket();
-        Instant expiry = this.clock.instant().plusSeconds(this.texts.get().expirySeconds());
+        long expirySeconds = this.texts.get().expirySeconds();
+        Instant expiry = this.clock.instant().plusSeconds(expirySeconds);
         String key = newTicketKey(ticket.id());
         CompletableFuture<Void> stored = toStaff(event, NoticeKind.NEW, "opened", Optional.empty(), key,
                 Optional.of(expiry), Map.of());
@@ -103,10 +104,9 @@ public final class TicketNotifier implements Listener {
         Sending sending = new Sending(stored, waited);
         this.beingSent.put(key, sending);
         // Kept until it really is stored, so that a clear after the wait ran out still knows of it.
-        stored.whenComplete((sent, thrown) -> this.beingSent.remove(key, sending));
         // Or until it would have expired, should it never be: there is nothing to clear after that.
-        CompletableFuture.delayedExecutor(this.texts.get().expirySeconds(), TimeUnit.SECONDS)
-                .execute(() -> this.beingSent.remove(key, sending));
+        stored.copy().orTimeout(expirySeconds, TimeUnit.SECONDS)
+                .whenComplete((sent, thrown) -> this.beingSent.remove(key, sending));
     }
 
     /** How many new-ticket notifications are on their way. */

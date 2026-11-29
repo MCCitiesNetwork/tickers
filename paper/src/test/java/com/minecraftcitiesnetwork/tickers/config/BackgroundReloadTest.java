@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.config;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -15,10 +16,11 @@ class BackgroundReloadTest {
     private final List<Runnable> mainThread = new ArrayList<>();
     private final BackgroundReload reloads = new BackgroundReload(this.background::add, this.mainThread::add);
     private final AtomicReference<String> settings = new AtomicReference<>("old");
+    private final Path folder = Path.of("modules", "example");
 
     @Test
     void theFileIsReadInTheBackgroundAndTheResultAppliedOnTheMainThread() {
-        CompletableFuture<Void> done = this.reloads.reload(() -> "new", this.settings::set);
+        CompletableFuture<Void> done = this.reloads.reload(this.folder, folder -> "new", this.settings::set);
 
         // Nothing is read where reload was called, which is the main thread.
         Assertions.assertEquals("old", this.settings.get());
@@ -32,10 +34,25 @@ class BackgroundReloadTest {
     }
 
     @Test
+    void theReadIsHandedTheFolderGivenWhenTheReloadWasAskedFor() {
+        AtomicReference<Path> readFrom = new AtomicReference<>();
+
+        this.reloads.reload(this.folder, folder -> {
+            readFrom.set(folder);
+            return "new";
+        }, this.settings::set);
+
+        // Not asked for again later: a module shut down by then has no folder to give.
+        Assertions.assertNull(readFrom.get());
+        this.background.removeFirst().run();
+        Assertions.assertEquals(this.folder, readFrom.get());
+    }
+
+    @Test
     void aReadThatFailsKeepsWhatWasInForceAndFailsWithItsCause() {
         IllegalStateException broken = new IllegalStateException("config.yml: bad indentation");
 
-        CompletableFuture<Void> done = this.reloads.reload(() -> {
+        CompletableFuture<Void> done = this.reloads.reload(this.folder, folder -> {
             throw broken;
         }, this.settings::set);
         this.background.removeFirst().run();
@@ -49,8 +66,8 @@ class BackgroundReloadTest {
     void aSecondReloadDoesNotReadTheFileUntilTheFirstHasBeenReadAndPutInForce() {
         // Reading can also write: a missing file is put back from the defaults. Two at once could
         // have one read the file while the other was half-way through writing it.
-        CompletableFuture<Void> older = this.reloads.reload(() -> "first edit", this.settings::set);
-        CompletableFuture<Void> newer = this.reloads.reload(() -> "second edit", this.settings::set);
+        CompletableFuture<Void> older = this.reloads.reload(this.folder, folder -> "first edit", this.settings::set);
+        CompletableFuture<Void> newer = this.reloads.reload(this.folder, folder -> "second edit", this.settings::set);
 
         Assertions.assertEquals(1, this.background.size());
         this.background.removeFirst().run();
@@ -69,10 +86,10 @@ class BackgroundReloadTest {
 
     @Test
     void aReadThatFailsDoesNotHoldUpTheNextReload() {
-        this.reloads.reload(() -> {
+        this.reloads.reload(this.folder, folder -> {
             throw new IllegalStateException("config.yml: bad indentation");
         }, this.settings::set);
-        CompletableFuture<Void> fixed = this.reloads.reload(() -> "fixed", this.settings::set);
+        CompletableFuture<Void> fixed = this.reloads.reload(this.folder, folder -> "fixed", this.settings::set);
 
         this.background.removeFirst().run();
         this.background.removeFirst().run();
@@ -86,7 +103,7 @@ class BackgroundReloadTest {
     void applyingThatFailsFailsTheReload() {
         IllegalStateException broken = new IllegalStateException("could not reschedule");
 
-        CompletableFuture<Void> done = this.reloads.reload(() -> "new", value -> {
+        CompletableFuture<Void> done = this.reloads.reload(this.folder, folder -> "new", value -> {
             throw broken;
         });
         this.background.removeFirst().run();

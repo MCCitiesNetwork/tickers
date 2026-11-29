@@ -10,7 +10,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 /**
  * A harmless firework for each staff member credited when a ticket is resolved, sent as packets
@@ -20,7 +19,8 @@ public final class FireworksModule extends SimplePluginModule<TickersPlugin> {
 
     private final AtomicReference<FireworkSettings> settings = new AtomicReference<>();
     private boolean active;
-    private @Nullable BackgroundReload reloads;
+    /** Set by {@code initialize}, which always runs before a reload. */
+    private BackgroundReload reloads;
 
     public FireworksModule() {
     }
@@ -28,6 +28,7 @@ public final class FireworksModule extends SimplePluginModule<TickersPlugin> {
     @Override
     public void initialize(@NotNull TickersPlugin plugin, @NotNull Path dataFolder) {
         super.initialize(plugin, dataFolder);
+        this.reloads = BackgroundReload.onServer(plugin);
         if (!plugin.getServer().getPluginManager().isPluginEnabled("packetevents")) {
             plugin.getLogger().info("packetevents is not installed; no fireworks are shown when a ticket is resolved.");
             return;
@@ -60,13 +61,8 @@ public final class FireworksModule extends SimplePluginModule<TickersPlugin> {
         if (!this.active) {
             return CompletableFuture.completedFuture(null);
         }
-        if (this.reloads == null) {
-            this.reloads = BackgroundReload.onServer(plugin);
-        }
-        // Read here, on the main thread: the module may have been shut down by the time the file is read.
-        Path folder = dataFolder();
         // A read that fails leaves the previous firework in force.
-        return this.reloads.reload(() -> read(plugin, folder), this.settings::set);
+        return this.reloads.reload(dataFolder(), folder -> read(plugin, folder), this.settings::set);
     }
 
     @Override

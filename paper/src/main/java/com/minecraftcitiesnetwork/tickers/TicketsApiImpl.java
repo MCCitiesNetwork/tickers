@@ -95,17 +95,17 @@ public final class TicketsApiImpl implements TicketsApi {
 
     @Override
     public @NotNull CompletableFuture<Optional<Ticket>> ticket(long id) {
-        return async("read a ticket", () -> this.repository.byId(id));
+        return this.tasks.supply("read a ticket", () -> this.repository.byId(id));
     }
 
     @Override
     public @NotNull CompletableFuture<List<Ticket>> openTicketsOf(@NotNull UUID player) {
-        return async("read a player's tickets", () -> this.repository.openTicketsOf(player));
+        return this.tasks.supply("read a player's tickets", () -> this.repository.openTicketsOf(player));
     }
 
     @Override
     public @NotNull CompletableFuture<Optional<TicketMembers>> membersOf(@NotNull UUID player) {
-        return async("read a ticket's members", () -> this.repository.ledBy(player)
+        return this.tasks.supply("read a ticket's members", () -> this.repository.ledBy(player)
                 .or(() -> this.repository.helpingOn(player).stream().findFirst())
                 .or(() -> this.repository.openTicketsOf(player).stream().filter(TicketsApiImpl::handled).findFirst())
                 .flatMap(this::members));
@@ -113,7 +113,7 @@ public final class TicketsApiImpl implements TicketsApi {
 
     @Override
     public @NotNull CompletableFuture<Optional<TicketMembers>> membersOfTicket(long ticketId) {
-        return async("read a ticket's members", () -> this.repository.byId(ticketId)
+        return this.tasks.supply("read a ticket's members", () -> this.repository.byId(ticketId)
                 .filter(TicketsApiImpl::handled).flatMap(this::members));
     }
 
@@ -128,14 +128,14 @@ public final class TicketsApiImpl implements TicketsApi {
 
     @Override
     public @NotNull CompletableFuture<Optional<ProfileView>> profile(@NotNull UUID player) {
-        return async("read a profile", () -> this.profiles.byUuids(List.of(player)).stream().findFirst()
-                .map(TicketsApiImpl::view));
+        return this.tasks.supply("read a profile",
+                () -> this.profiles.byUuids(List.of(player)).stream().findFirst().map(TicketsApiImpl::view));
     }
 
     @Override
     public @NotNull CompletableFuture<List<ProfileView>> offlineStaffLastOn(@NotNull String server,
                                                                            @NotNull Optional<String> tier) {
-        return async("find offline staff", () -> {
+        return this.tasks.supply("find offline staff", () -> {
             List<Profile> staff = this.profiles.staffLastOn(server).stream()
                     .filter(profile -> tier.isEmpty() || tier.equals(profile.tier()))
                     .filter(profile -> this.onDuty.test(profile.uuid())).toList();
@@ -152,7 +152,8 @@ public final class TicketsApiImpl implements TicketsApi {
 
     @Override
     public @NotNull CompletableFuture<Optional<String>> serverOf(@NotNull UUID player) {
-        return async("find a player's server", () -> this.presence.of(player).map(PresenceEntry::server));
+        return this.tasks.supply("find a player's server",
+                () -> this.presence.of(player).map(PresenceEntry::server));
     }
 
     @Override
@@ -181,7 +182,7 @@ public final class TicketsApiImpl implements TicketsApi {
         return new ChatReturnApi() {
             @Override
             public @NotNull CompletableFuture<Void> save(@NotNull UUID player, @NotNull String channel) {
-                return async("save a chat channel", () -> {
+                return TicketsApiImpl.this.tasks.supply("save a chat channel", () -> {
                     TicketsApiImpl.this.chatReturns.saveIfAbsent(player, channel);
                     return null;
                 });
@@ -189,7 +190,8 @@ public final class TicketsApiImpl implements TicketsApi {
 
             @Override
             public @NotNull CompletableFuture<Optional<String>> take(@NotNull UUID player) {
-                return async("read a saved chat channel", () -> TicketsApiImpl.this.chatReturns.take(player));
+                return TicketsApiImpl.this.tasks.supply("read a saved chat channel",
+                        () -> TicketsApiImpl.this.chatReturns.take(player));
             }
         };
     }
@@ -206,7 +208,7 @@ public final class TicketsApiImpl implements TicketsApi {
 
     @Override
     public @NotNull CompletableFuture<QueueCounts> queueCounts() {
-        return async("count tickets", () -> {
+        return this.tasks.supply("count tickets", () -> {
             ZoneId zone = this.settings.get().zone();
             Instant startOfToday = this.clock.instant().atZone(zone).toLocalDate().atStartOfDay(zone).toInstant();
             return new QueueCounts(this.repository.countIn(TicketStage.WAITING),
@@ -231,9 +233,5 @@ public final class TicketsApiImpl implements TicketsApi {
                 .namesOf(board.stream().map(StaffStats::staff).toList())
                 .thenApply(resolved -> board.stream().map(entry -> new LeaderboardEntry(entry.staff(),
                         Names.display(entry.staff(), resolved), entry.total())).toList()));
-    }
-
-    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return this.tasks.supply(what, work);
     }
 }

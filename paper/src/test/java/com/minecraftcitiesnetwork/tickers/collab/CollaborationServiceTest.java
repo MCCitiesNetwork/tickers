@@ -26,6 +26,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -78,7 +79,7 @@ class CollaborationServiceTest extends AbstractDatabaseTest {
     }
 
     private void staffOnline(@NotNull UUID staff, @NotNull String tier) {
-        this.presence.touch(staff, new PresenceEntry("survival", true, Optional.of(tier), true));
+        this.presence.touchAll(Map.of(staff, new PresenceEntry("survival", true, Optional.of(tier), true)));
     }
 
     private @NotNull List<TicketEventType> types() {

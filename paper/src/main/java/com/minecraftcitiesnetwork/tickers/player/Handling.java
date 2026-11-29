@@ -9,11 +9,15 @@ import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.name.Names;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Server;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
@@ -67,8 +71,23 @@ public final class Handling {
         }
     }
 
+    /**
+     * What events and commands do to the effects of staff on this server. It is the only way to
+     * end someone's effects, because it first reads whether they still handle another ticket.
+     *
+     * @param handlingNow what a staff member is handling, read from the database
+     */
+    public @NotNull EventEffects eventEffects(
+            @NotNull Function<UUID, CompletableFuture<Optional<Ticket>>> handlingNow, @NotNull Server server) {
+        return new EventEffects(handlingNow, this.mainThread,
+                (staff, ticket) -> Optional.ofNullable(server.getPlayer(staff))
+                        .ifPresent(player -> joined(player, ticket)),
+                released -> Optional.ofNullable(server.getPlayer(released)).ifPresent(this::stopped),
+                this.logger);
+    }
+
     /** Called on the staff member's server once they stop handling a ticket. */
-    public void stopped(@NotNull Player staff) {
+    private void stopped(@NotNull Player staff) {
         this.effects.stopHandling(currentState(staff));
         // They are offered the way back, never moved: they may want to stay where the ticket took them.
         this.returns.hasReturnPoint(staff.getUniqueId()).thenAcceptAsync(has -> {

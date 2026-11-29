@@ -1,9 +1,10 @@
 package com.minecraftcitiesnetwork.tickers.config;
 
+import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 
@@ -42,18 +43,21 @@ public final class BackgroundReload {
     /**
      * Safe from any thread.
      *
-     * @param read  blocking: reads and parses the file, and throws if it cannot. It runs later, on
-     *              another thread, so it must not ask a module for anything a shutdown takes away,
-     *              such as its data folder: read that first and pass it in
-     * @param apply puts the result in force; not called when the read fails, so what was in force stays
+     * @param folder the folder the file is in, taken now, on the calling thread, and handed to
+     *               {@code read} later. A module passes its data folder here: by the time the file
+     *               is read the module may have been shut down, and can no longer be asked for it
+     * @param read   blocking: reads and parses the file in {@code folder}, and throws if it cannot.
+     *               It runs later, on another thread
+     * @param apply  puts the result in force; not called when the read fails, so what was in force stays
      * @return done once the result is in force; failed when the read or apply fails
      */
-    public <T> @NotNull CompletableFuture<Void> reload(@NotNull Supplier<T> read, @NotNull Consumer<T> apply) {
+    public <T> @NotNull CompletableFuture<Void> reload(@NotNull Path folder, @NotNull Function<Path, T> read,
+            @NotNull Consumer<T> apply) {
         synchronized (this) {
             // After the reload before it has been read and put in force, whether or not it worked.
             // Waiting only for its read would let this one's result reach the main thread first.
             CompletableFuture<Void> done = this.last.handle((before, thrown) -> null)
-                    .thenApplyAsync(turn -> read.get(), this.background)
+                    .thenApplyAsync(turn -> read.apply(folder), this.background)
                     .thenAcceptAsync(apply, this.mainThread);
             this.last = done;
             return done;

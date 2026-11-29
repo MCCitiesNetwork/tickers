@@ -1,7 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.dialog;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
-import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
 import com.minecraftcitiesnetwork.tickers.command.StatsReplies;
 import com.minecraftcitiesnetwork.tickers.command.TicketReplies;
@@ -46,9 +45,7 @@ public final class HistoryDialogs {
     public HistoryDialogs(@NotNull DialogRenderer renderer, @NotNull StatsService stats, @NotNull TicketDetails details,
                           @NotNull NameResolver names, @NotNull StatsReplies statsReplies,
                           @NotNull TicketReplies ticketReplies, @NotNull TranscriptService transcripts,
-                          @NotNull Executor mainThread,
-            @NotNull Logger logger) {
-        this.logger = logger;
+                          @NotNull Executor mainThread, @NotNull Logger logger) {
         this.renderer = renderer;
         this.stats = stats;
         this.details = details;
@@ -57,6 +54,7 @@ public final class HistoryDialogs {
         this.ticketReplies = ticketReplies;
         this.transcripts = transcripts;
         this.mainThread = mainThread;
+        this.logger = logger;
     }
 
     public void open(@NotNull Player staff, int page) {
@@ -152,12 +150,7 @@ public final class HistoryDialogs {
     }
 
     private Void failed(@NotNull Player staff, @NotNull Throwable thrown) {
-        LoggedTasks.logUnlessLogged(this.logger, "finish what a player asked for in a dialog", thrown);
-        this.mainThread.execute(() -> {
-            if (staff.isOnline()) {
-                staff.sendMessage(this.statsReplies.message(MessageKeys.COMMON_ERROR));
-            }
-        });
-        return null;
+        return DialogFailures.report(this.logger, this.mainThread, staff,
+                () -> this.statsReplies.message(MessageKeys.COMMON_ERROR), thrown);
     }
 }

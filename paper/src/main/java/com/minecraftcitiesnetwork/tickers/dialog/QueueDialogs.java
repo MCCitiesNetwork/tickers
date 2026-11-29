@@ -1,7 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.dialog;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
-import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.command.Permissions;
@@ -56,8 +55,7 @@ public final class QueueDialogs {
                         @NotNull Handling handling, @NotNull MessageContainer messages,
                         @NotNull AtomicReference<HelpMenuSettings> menu,
                         @NotNull AtomicReference<TicketSettings> settings, @NotNull Executor mainThread,
-            @NotNull Logger logger) {
-        this.logger = logger;
+                        @NotNull Logger logger) {
         this.renderer = renderer;
         this.queueBuilder = queueBuilder;
         this.rejectBuilder = rejectBuilder;
@@ -70,6 +68,7 @@ public final class QueueDialogs {
         this.menu = menu;
         this.settings = settings;
         this.mainThread = mainThread;
+        this.logger = logger;
     }
 
     public void openQueue(@NotNull Player staff, int page, @NotNull Optional<String> category) {
@@ -164,12 +163,7 @@ public final class QueueDialogs {
     }
 
     private Void failed(@NotNull Player staff, @NotNull Throwable thrown) {
-        LoggedTasks.logUnlessLogged(this.logger, "finish what a player asked for in a dialog", thrown);
-        this.mainThread.execute(() -> {
-            if (staff.isOnline()) {
-                staff.sendMessage(this.messages.messageFor(MessageKeys.COMMON_ERROR));
-            }
-        });
-        return null;
+        return DialogFailures.report(this.logger, this.mainThread, staff,
+                () -> this.messages.messageFor(MessageKeys.COMMON_ERROR), thrown);
     }
 }

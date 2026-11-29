@@ -26,7 +26,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -66,7 +65,7 @@ public final class CollaborationService {
     /** Hands the ticket the lead is leading to another staff member, who must be online and on duty. */
     public @NotNull CompletableFuture<TransferResult> transfer(@NotNull UUID lead, @NotNull String leadName,
                                                                @NotNull UUID to) {
-        return async("transfer a ticket", () -> {
+        return this.tasks.supply("transfer a ticket", () -> {
             Optional<TransferResult> refusal = whyNotAvailable(to);
             if (refusal.isPresent()) {
                 return refusal.get();
@@ -117,7 +116,7 @@ public final class CollaborationService {
      */
     public @NotNull CompletableFuture<JoinResult> join(@NotNull UUID helper, @NotNull String helperName,
                                                        @NotNull UUID owner, boolean mayJoinAny) {
-        return async("join a ticket", () -> {
+        return this.tasks.supply("join a ticket", () -> {
             Optional<Ticket> handled = this.repository.openTicketsOf(owner).stream()
                     .filter(ticket -> ticket.stage() == TicketStage.IN_PROGRESS
                             || ticket.stage() == TicketStage.ON_HOLD).findFirst();
@@ -136,7 +135,7 @@ public final class CollaborationService {
 
     /** Stops helping. Empty when they are helping on nothing. */
     public @NotNull CompletableFuture<Optional<Ticket>> leave(@NotNull UUID helper, @NotNull String helperName) {
-        return async("leave a ticket", () -> {
+        return this.tasks.supply("leave a ticket", () -> {
             Optional<Ticket> left = this.transitions.leave(helper);
             left.ifPresent(ticket -> publish(TicketEventType.HELPER_LEFT, ticket, Optional.of(helper),
                     Optional.of(helperName), Map.of(TicketEventMessage.HELPER, helper.toString())));
@@ -146,25 +145,25 @@ public final class CollaborationService {
 
     /** The ticket this staff member is working on: the one they lead, or else the one they have helped on longest. */
     public @NotNull CompletableFuture<Optional<Ticket>> handling(@NotNull UUID staff) {
-        return async("read the ticket being handled", () -> this.repository.ledBy(staff)
+        return this.tasks.supply("read the ticket being handled", () -> this.repository.ledBy(staff)
                 .or(() -> this.repository.helpingOn(staff).stream().findFirst()));
     }
 
     /** Whether this staff member leads or helps on this ticket right now. */
     public @NotNull CompletableFuture<Boolean> isHandling(@NotNull UUID staff, long ticketId) {
-        return async("read whether a ticket is still being handled", () -> this.repository.ledBy(staff)
+        return this.tasks.supply("read whether a ticket is still being handled", () -> this.repository.ledBy(staff)
                 .filter(led -> led.id() == ticketId).isPresent()
                 || this.repository.helpingOn(staff).stream().anyMatch(helped -> helped.id() == ticketId));
     }
 
     /** The helpers on the ticket this staff member leads; none when they lead nothing. */
     public @NotNull CompletableFuture<List<UUID>> helpersOfLed(@NotNull UUID lead) {
-        return async("read a ticket's helpers", () -> this.repository.ledBy(lead)
+        return this.tasks.supply("read a ticket's helpers", () -> this.repository.ledBy(lead)
                 .map(ticket -> this.repository.helpersOf(ticket.id())).orElse(List.of()));
     }
 
     public @NotNull CompletableFuture<List<UUID>> helpersOf(long ticketId) {
-        return async("read a ticket's helpers", () -> this.repository.helpersOf(ticketId));
+        return this.tasks.supply("read a ticket's helpers", () -> this.repository.helpersOf(ticketId));
     }
 
     /**
@@ -177,7 +176,7 @@ public final class CollaborationService {
     public @NotNull CompletableFuture<EscalationOptions> escalationOptions(@NotNull UUID lead,
                                                                            @NotNull String leadName,
                                                                            @NotNull Optional<String> leadTier) {
-        return async("find who a ticket can be escalated to", () -> {
+        return this.tasks.supply("find who a ticket can be escalated to", () -> {
             EscalationOptions options = options(lead, leadTier);
             if (options instanceof EscalationOptions.Available available && available.candidates().isEmpty()) {
                 publish(TicketEventType.ESCALATION_UNAVAILABLE, available.ticket(), Optional.of(lead),
@@ -230,7 +229,7 @@ public final class CollaborationService {
     public @NotNull CompletableFuture<EscalateResult> escalate(@NotNull UUID lead, @NotNull String leadName,
                                                                @NotNull Optional<String> leadTier,
                                                                @NotNull UUID to) {
-        return async("escalate a ticket", () -> {
+        return this.tasks.supply("escalate a ticket", () -> {
             // Worked out again: the dialog may have been open a while, and people come and go.
             if (!(options(lead, leadTier) instanceof EscalationOptions.Available available)
                     || available.candidates().stream().noneMatch(candidate -> candidate.staff().equals(to))) {
@@ -250,9 +249,5 @@ public final class CollaborationService {
                          @NotNull Optional<String> actorName, @NotNull Map<String, String> data) {
         this.bus.publish(new TicketEventMessage(type, this.serverId, ticket, actor, actorName,
                 this.repository.countIn(TicketStage.WAITING), data));
-    }
-
-    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return this.tasks.supply(what, work);
     }
 }

@@ -16,7 +16,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.function.Supplier;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -35,6 +34,7 @@ public final class DutyService {
     private final EventBus bus;
     private final String serverId;
     private final Clock clock;
+    private final Executor dbExecutor;
     private final LoggedTasks tasks;
     private final OneAtATime loads = new OneAtATime();
 
@@ -47,6 +47,7 @@ public final class DutyService {
         this.bus = bus;
         this.serverId = serverId;
         this.clock = clock;
+        this.dbExecutor = dbExecutor;
         this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
@@ -56,8 +57,8 @@ public final class DutyService {
      * and two servers' messages about one staff member can arrive in the other order than their
      * changes were made.
      */
-    public void reloadOn(@NotNull Executor dbExecutor) {
-        this.loads.runOn(dbExecutor,
+    public void reload() {
+        this.loads.runOn(this.dbExecutor,
                 () -> this.tasks.guard("load who is off duty", () -> this.cache.load(this.store::all)));
     }
 
@@ -75,7 +76,7 @@ public final class DutyService {
         } catch (IllegalArgumentException ex) {
             return CompletableFuture.completedFuture(new DutyResult.InvalidDuration(durationInput));
         }
-        return async("take a staff member off duty", () -> {
+        return this.tasks.supply("take a staff member off duty", () -> {
             if (this.repository.ledBy(staff).isPresent()) {
                 return new DutyResult.StillLeading();
             }
@@ -89,7 +90,7 @@ public final class DutyService {
 
     /** Puts a staff member back on duty before their time is up. */
     public @NotNull CompletableFuture<DutyResult> goOn(@NotNull UUID staff) {
-        return async("put a staff member back on duty", () -> {
+        return this.tasks.supply("put a staff member back on duty", () -> {
             // Only the call that removed the row announces it, so two servers cannot both.
             if (!this.store.goOn(staff)) {
                 return new DutyResult.AlreadyOnDuty();
@@ -101,16 +102,12 @@ public final class DutyService {
 
     /** Everyone off duty, soonest back first. */
     public @NotNull CompletableFuture<List<StaffDutyEntry>> list() {
-        return async("list who is off duty", () -> this.store.all().entrySet().stream()
+        return this.tasks.supply("list who is off duty", () -> this.store.all().entrySet().stream()
                 .map(entry -> new StaffDutyEntry(entry.getKey(), entry.getValue())).toList());
     }
 
     /** From this server's cache, so it is safe on the main thread. */
     public boolean isOnDuty(@NotNull UUID staff) {
         return this.cache.isOnDuty(staff);
-    }
-
-    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return this.tasks.supply(what, work);
     }
 }

@@ -684,7 +684,10 @@ public final class TicketCommand {
         return Command.SINGLE_SUCCESS;
     }
 
-    /** The cause is already logged by the service; the sender only learns that something failed. */
+    /**
+     * A service has logged its own failure; anything else is logged here. The sender only learns
+     * that something failed.
+     */
     private static Void failed(@NotNull Dependencies deps, @NotNull CommandSender sender,
                                @NotNull Throwable thrown) {
         LoggedTasks.logUnlessLogged(deps.logger(), "finish a /ticket command", thrown);
