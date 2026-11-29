@@ -39,10 +39,15 @@ public final class DutyCache {
      *
      * <p>If a duty message arrives while the database is being read, what was read may be older
      * than the message, so it is read again: a message is sent after its change is saved, so the
-     * next read has it. That also puts right two messages that arrived in the wrong order. Should
-     * messages keep arriving, the last read is taken with the messages that arrived during it
-     * applied on top, in the order they came. That can only be wrong where two of those messages
-     * arrived out of order, and the next load puts it right.
+     * next read has it. That also puts right two messages that arrived in the wrong order.
+     *
+     * <p>Should messages arrive during every read, the last read is taken with the messages that
+     * arrived during it applied on top, in the order they came. Messages carry no version, so one
+     * of them can be older than what was read: a change saved before the read began, whose message
+     * arrived late, is then put back over a newer change to the same staff member that the read
+     * already held. That takes two servers changing one staff member's duty, the earlier change's
+     * message arriving after the last read began, and messages arriving during every read before
+     * it. The copy is then wrong for that staff member until the next load, a minute later.
      *
      * <p>A change this server only learns of here was never announced to it, so a staff member put
      * on or off duty by someone else is not told. Their presence follows with the next heartbeat.
