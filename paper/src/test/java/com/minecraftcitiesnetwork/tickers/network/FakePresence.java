@@ -14,6 +14,8 @@ public final class FakePresence implements Presence {
     private final Map<UUID, PresenceEntry> entries = new ConcurrentHashMap<>();
     public volatile boolean healthy = true;
     public volatile boolean settled = true;
+    /** False while a read fails although presence looks healthy: Redis refused it, or it timed out. */
+    public volatile boolean readable = true;
     /** False while a write cannot reach Redis: it is not made, and says so. */
     public volatile boolean reachable = true;
     /** Runs as each write starts, for a test to act while a write is going out, or to make it fail. */
@@ -35,12 +37,10 @@ public final class FakePresence implements Presence {
     }
 
     @Override
-    public @NotNull Optional<PresenceEntry> of(@NotNull UUID player) {
-        return Optional.ofNullable(this.entries.get(player));
-    }
-
-    @Override
-    public @NotNull Map<UUID, PresenceEntry> ofAll(@NotNull Collection<UUID> players) {
+    public @NotNull Optional<Map<UUID, PresenceEntry>> read(@NotNull Collection<UUID> players) {
+        if (!this.readable) {
+            return Optional.empty();
+        }
         Map<UUID, PresenceEntry> present = new HashMap<>();
         for (UUID player : players) {
             PresenceEntry entry = this.entries.get(player);
@@ -48,7 +48,7 @@ public final class FakePresence implements Presence {
                 present.put(player, entry);
             }
         }
-        return present;
+        return Optional.of(present);
     }
 
     @Override

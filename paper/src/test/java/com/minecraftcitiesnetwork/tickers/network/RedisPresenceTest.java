@@ -17,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import redis.clients.jedis.Protocol;
 import redis.clients.jedis.exceptions.JedisDataException;
 
 class RedisPresenceTest extends AbstractRedisTest {
@@ -133,7 +134,69 @@ class RedisPresenceTest extends AbstractRedisTest {
     }
 
     @Test
-    void anEntryExpiresAfterItsTimeToLive() throws InterruptedException {
+    void whereTellsAMissingPlayerFromOneNotReportedYet() {
+        RedisPresence settled = new RedisPresence(this.connection, 60, Duration.ZERO);
+        RedisPresence settling = new RedisPresence(this.connection, 60, Duration.ofHours(1));
+        UUID present = UUID.randomUUID();
+        UUID missing = UUID.randomUUID();
+        PresenceEntry entry = FakePresence.entryOn("survival");
+        touch(settled, present, entry);
+        // Not connected yet: nothing is known about anyone, listed or not.
+        Assertions.assertEquals(new Whereabouts.Unknown(), settled.where(present));
+
+        this.connection.subscribe("tickers:test", message -> { });
+        Assertions.assertTrue(Await.until(settled::settled));
+
+        Assertions.assertEquals(Map.of(present, new Whereabouts.Present(entry), missing, new Whereabouts.Absent()),
+                settled.whereAll(List.of(present, missing)));
+        Assertions.assertEquals(Map.of(present, new Whereabouts.Present(entry), missing, new Whereabouts.Unknown()),
+                settling.whereAll(List.of(present, missing)));
+        Assertions.assertEquals(new Whereabouts.Absent(), settled.where(missing));
+        Assertions.assertEquals(Map.of(), settled.whereAll(List.of()));
+    }
+
+    @Test
+    void aReadRedisRefusesIsUnknownNotAbsentEvenOncePresenceHasSettled() {
+        RedisPresence presence = new RedisPresence(this.connection, 60, Duration.ZERO);
+        UUID present = UUID.randomUUID();
+        UUID missing = UUID.randomUUID();
+        touch(presence, present, FakePresence.entryOn("survival"));
+        this.connection.subscribe("tickers:test", message -> { });
+        Assertions.assertTrue(Await.until(presence::settled));
+        // Redis answers, and refuses the read: this user may not run it.
+        this.connection.client().sendCommand(Protocol.Command.ACL, "SETUSER", "default", "-mget");
+        try {
+            Assertions.assertTrue(presence.settled());
+            Assertions.assertEquals(Optional.empty(), presence.read(List.of(present, missing)));
+            Assertions.assertEquals(new Whereabouts.Unknown(), presence.where(missing));
+            Assertions.assertEquals(Map.of(present, new Whereabouts.Unknown(), missing, new Whereabouts.Unknown()),
+                    presence.whereAll(List.of(present, missing)));
+            // For "who is here", a read that failed still lists nobody.
+            Assertions.assertEquals(Map.of(), presence.ofAll(List.of(present)));
+            Assertions.assertEquals(Optional.empty(), presence.of(present));
+        } finally {
+            this.connection.client().sendCommand(Protocol.Command.ACL, "SETUSER", "default", "+mget");
+        }
+        Assertions.assertEquals(new Whereabouts.Absent(), presence.where(missing));
+    }
+
+    @Test
+    void aReadThatCannotReachRedisSaysSo() {
+        // Nothing listens on port 1, so every command fails at once.
+        NetworkSettings nowhere = new NetworkSettings("lobby", "redis://localhost:1", "", "",
+                Map.of("lobby", new ServerAddress("localhost", 25565)));
+        try (RedisConnection unreachable = new RedisConnection(nowhere, this.executor, Logger.getLogger("test"))) {
+            RedisPresence presence = new RedisPresence(unreachable, 60, Duration.ZERO);
+            UUID player = UUID.randomUUID();
+
+            Assertions.assertEquals(Optional.empty(), presence.read(List.of(player)));
+            Assertions.assertEquals(Map.of(), presence.ofAll(List.of(player)));
+            Assertions.assertEquals(new Whereabouts.Unknown(), presence.where(player));
+        }
+    }
+
+    @Test
+    void anEntryExpiresAfterItsTimeToLive()throws InterruptedException {
         RedisPresence presence = new RedisPresence(this.connection, 1);
         UUID player = UUID.randomUUID();
         touch(presence, player, FakePresence.entryOn("lobby"));

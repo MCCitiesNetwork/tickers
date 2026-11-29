@@ -22,9 +22,10 @@ import redis.clients.jedis.resps.ScanResult;
 
 /**
  * Presence kept in Redis: one key per online player, refreshed by the server they are on and
- * left to expire if that server dies. A read that fails reads as "nobody is present". A write
- * passes over Redis being unreachable, which the subscription reports; anything else that goes
- * wrong with one is thrown for the writer to log.
+ * left to expire if that server dies. A read that fails says so ({@link #read}), which
+ * {@link #ofAll} and {@link #all} hand on as "nobody is present". A write passes over Redis being
+ * unreachable, which the subscription reports; anything else that goes wrong with one is thrown
+ * for the writer to log.
  */
 public final class RedisPresence implements Presence {
 
@@ -94,18 +95,9 @@ public final class RedisPresence implements Presence {
     }
 
     @Override
-    public @NotNull Optional<PresenceEntry> of(@NotNull UUID player) {
-        try {
-            return Optional.ofNullable(this.redis.client().get(PREFIX + player)).map(RedisPresence::fromJson);
-        } catch (JedisException ex) {
-            return Optional.empty();
-        }
-    }
-
-    @Override
-    public @NotNull Map<UUID, PresenceEntry> ofAll(@NotNull Collection<UUID> players) {
+    public @NotNull Optional<Map<UUID, PresenceEntry>> read(@NotNull Collection<UUID> players) {
         if (players.isEmpty()) {
-            return Map.of();
+            return Optional.of(Map.of());
         }
         List<UUID> ordered = List.copyOf(players);
         String[] keys = ordered.stream().map(player -> PREFIX + player).toArray(String[]::new);
@@ -118,9 +110,9 @@ public final class RedisPresence implements Presence {
                     present.put(ordered.get(index), fromJson(value));
                 }
             }
-            return Map.copyOf(present);
+            return Optional.of(Map.copyOf(present));
         } catch (JedisException ex) {
-            return Map.of();
+            return Optional.empty();
         }
     }
 
