@@ -66,13 +66,16 @@ public final class WebhookSender {
     }
 
     /**
-     * Gives up on every post not finished yet, for when the module stops. A retry that was waiting
-     * for its turn, or a request cut off with the pool, would otherwise never say how it ended.
+     * Gives up on every post not finished yet and closes the connection to Discord, for when the
+     * module stops. A retry that was waiting for its turn, or a request cut off with the pool, would
+     * otherwise never say how it ended. Nothing is logged about a post after this.
      */
     public void close() {
         this.closed = true;
         // A post added while this runs sees closed, or is in the set by now: either way it ends.
         List.copyOf(this.unfinished).forEach(done -> done.complete(false));
+        // The client is this sender's own. Its requests still on their way are cut off.
+        this.client.shutdownNow();
     }
 
     private void attempt(@NotNull String name, @NotNull URI url, @NotNull String json, int retries,
@@ -81,6 +84,11 @@ public final class WebhookSender {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build();
         this.client.sendAsync(request, HttpResponse.BodyHandlers.ofString()).whenComplete((response, thrown) -> {
+            if (this.closed) {
+                // Already given up on by close: a request cut off by the module stopping is not reported.
+                done.complete(false);
+                return;
+            }
             if (thrown == null && response.statusCode() < 300) {
                 done.complete(true);
                 return;
