@@ -15,6 +15,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.logging.Logger;
@@ -46,6 +49,46 @@ class ReloaderTest {
                 Logger.getLogger("test"));
         // The first reload copies the defaults into the data folder.
         Assertions.assertTrue(this.reloader.reload());
+    }
+
+    @Test
+    void aReloadStartedWhileOneIsRunningWaitsForItToFinish() throws Exception {
+        CountDownLatch firstIsReading = new CountDownLatch(1);
+        CountDownLatch letFirstFinish = new CountDownLatch(1);
+        AtomicBoolean held = new AtomicBoolean();
+        // Holds the first reload part-way through, at its first read of a bundled file.
+        Function<String, InputStream> holding = name -> {
+            if (held.compareAndSet(false, true)) {
+                firstIsReading.countDown();
+                try {
+                    letFirstFinish.await();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return this.bundled.apply(name);
+        };
+        ConfigFiles files = new ConfigFiles(this.dataFolder, holding, Logger.getLogger("test"));
+        Reloader contended = new Reloader(files, new Messages(files), this.settings, this.menu, this.shop, this.tiers,
+                holding, Logger.getLogger("test"));
+        boolean[] loaded = new boolean[2];
+        Thread first = new Thread(() -> loaded[0] = contended.reload());
+        Thread second = new Thread(() -> loaded[1] = contended.reload());
+
+        first.start();
+        Assertions.assertTrue(firstIsReading.await(30, TimeUnit.SECONDS));
+        second.start();
+        // The second has nothing to do but wait for the first: it never reaches the files.
+        while (second.getState() != Thread.State.BLOCKED) {
+            Assertions.assertTrue(second.isAlive(), "the second reload ran while the first was part-way through");
+            Thread.onSpinWait();
+        }
+        letFirstFinish.countDown();
+        first.join(30_000);
+        second.join(30_000);
+
+        Assertions.assertTrue(loaded[0]);
+        Assertions.assertTrue(loaded[1]);
     }
 
     @Test

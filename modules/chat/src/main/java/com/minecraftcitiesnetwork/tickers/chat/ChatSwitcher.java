@@ -1,7 +1,9 @@
 package com.minecraftcitiesnetwork.tickers.chat;
 
 import com.minecraftcitiesnetwork.tickers.api.ChatReturnApi;
+import com.minecraftcitiesnetwork.tickers.api.NameResolverApi;
 import com.minecraftcitiesnetwork.tickers.api.TicketMembers;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -38,8 +40,10 @@ public final class ChatSwitcher {
      * Brings the chat in line with who is on a ticket now. Main thread only.
      *
      * @param current the ticket's members; empty when nobody is handling it any more
+     * @param names   the names to announce people by; someone missing is shown by the start of their UUID
      */
-    public void sync(long ticketId, @NotNull Optional<TicketMembers> current) {
+    public void sync(long ticketId, @NotNull Optional<TicketMembers> current,
+                     @NotNull Map<UUID, Optional<String>> names) {
         Set<UUID> before = this.cache.membersOf(ticketId);
         MembershipCache.Change change = this.cache.replace(ticketId, current);
         Set<UUID> now = this.cache.membersOf(ticketId);
@@ -47,22 +51,23 @@ public final class ChatSwitcher {
         for (UUID joined : change.joined()) {
             // Those already on the ticket hear of a newcomer; when chat starts, everyone is new.
             if (!started) {
-                tellOthers(before, joined, this.texts.joined());
+                tellOthers(before, joined, this.texts.joined(), names);
             }
             if (this.chat.isOnlineHere(joined)) {
                 moveIn(joined, current.filter(members -> members.owner().equals(joined)).isPresent());
             }
         }
         for (UUID left : change.left()) {
-            tellOthers(now, left, this.texts.left());
+            tellOthers(now, left, this.texts.left(), names);
             if (this.chat.isOnlineHere(left) && !this.cache.isMember(left)) {
                 moveBack(left);
             }
         }
     }
 
-    private void tellOthers(@NotNull Set<UUID> members, @NotNull UUID about, @NotNull String template) {
-        String name = this.chat.nameOf(about);
+    private void tellOthers(@NotNull Set<UUID> members, @NotNull UUID about, @NotNull String template,
+                            @NotNull Map<UUID, Optional<String>> names) {
+        String name = NameResolverApi.display(about, names);
         for (UUID member : members) {
             if (!member.equals(about) && this.chat.isOnlineHere(member)) {
                 this.chat.tell(member, ChatTexts.named(template, name));

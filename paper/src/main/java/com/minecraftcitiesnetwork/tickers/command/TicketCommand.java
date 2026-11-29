@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.command;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.collab.CollaborationService;
 import com.minecraftcitiesnetwork.tickers.collab.MentorService;
@@ -14,6 +15,7 @@ import com.minecraftcitiesnetwork.tickers.duty.DutyService;
 import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
+import com.minecraftcitiesnetwork.tickers.player.EventEffects;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
 import com.minecraftcitiesnetwork.tickers.shop.LedgerLine;
 import com.minecraftcitiesnetwork.tickers.shop.PointsService;
@@ -53,6 +55,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandSender;
@@ -106,7 +109,8 @@ public final class TicketCommand {
                                @NotNull HistoryDialogs historyDialogs, @NotNull BooleanSupplier shopEnabled,
                                @NotNull DutyService duty, @NotNull CollaborationService collab,
                                @NotNull MentorService mentors, @NotNull CollabDialogs collabDialogs,
-                               @NotNull TranscriptService transcripts, @NotNull MentorDialogs mentorDialogs) {
+                               @NotNull TranscriptService transcripts, @NotNull MentorDialogs mentorDialogs,
+                               @NotNull Logger logger, @NotNull EventEffects effects) {
     }
 
     public static @NotNull LiteralCommandNode<CommandSourceStack> create(@NotNull Dependencies deps) {
@@ -375,7 +379,7 @@ public final class TicketCommand {
             } else {
                 action.accept(target.get(), name);
             }
-        }, deps.mainThread()).exceptionally(thrown -> failed(deps, sender));
+        }, deps.mainThread()).exceptionally(thrown -> failed(deps, sender, thrown));
         return Command.SINGLE_SUCCESS;
     }
 
@@ -387,11 +391,11 @@ public final class TicketCommand {
             return ownerNames(deps, handed).thenApply(names -> (Runnable) () -> {
                 lead.sendMessage(deps.replies().transfer(result, targetName, names));
                 if (handed.isPresent()) {
-                    deps.handling().stopped(lead);
+                    deps.effects().ended(lead.getUniqueId());
                 }
             });
         }).thenAcceptAsync(run -> runIfOnline(lead, run), deps.mainThread())
-                .exceptionally(thrown -> failed(deps, lead));
+                .exceptionally(thrown -> failed(deps, lead, thrown));
     }
 
     private static void join(@NotNull Dependencies deps, @NotNull Player helper, @NotNull UUID owner,
@@ -403,7 +407,7 @@ public final class TicketCommand {
                         deps.handling().joined(helper, joined.ticket());
                     }
                 }), deps.mainThread())
-                .exceptionally(thrown -> failed(deps, helper));
+                .exceptionally(thrown -> failed(deps, helper, thrown));
     }
 
     private static void leave(@NotNull Dependencies deps, @NotNull Player helper) {
@@ -411,11 +415,11 @@ public final class TicketCommand {
                 .thenCompose(left -> ownerNames(deps, left).thenApply(names -> (Runnable) () -> {
                     helper.sendMessage(deps.replies().left(left, names));
                     if (left.isPresent()) {
-                        deps.handling().stopped(helper);
+                        deps.effects().ended(helper.getUniqueId());
                     }
                 }))
                 .thenAcceptAsync(run -> runIfOnline(helper, run), deps.mainThread())
-                .exceptionally(thrown -> failed(deps, helper));
+                .exceptionally(thrown -> failed(deps, helper, thrown));
     }
 
     /** /ticket mentor add and remove: two names, each of someone who has joined. */
@@ -535,7 +539,7 @@ public final class TicketCommand {
                     });
                 })
                 .thenAcceptAsync(run -> runIfOnline(staff, run), deps.mainThread())
-                .exceptionally(thrown -> failed(deps, staff));
+                .exceptionally(thrown -> failed(deps, staff, thrown));
     }
 
     private static void select(@NotNull Dependencies deps, @NotNull Player staff, @NotNull String ownerName) {
@@ -559,7 +563,7 @@ public final class TicketCommand {
                     });
                 })
                 .thenAcceptAsync(run -> runIfOnline(staff, run), deps.mainThread())
-                .exceptionally(thrown -> failed(deps, staff));
+                .exceptionally(thrown -> failed(deps, staff, thrown));
     }
 
     private static void info(@NotNull Dependencies deps, @NotNull Player staff) {
@@ -590,7 +594,7 @@ public final class TicketCommand {
                         action.accept(current.get());
                     }
                 }), deps.mainThread())
-                .exceptionally(thrown -> failed(deps, staff));
+                .exceptionally(thrown -> failed(deps, staff, thrown));
     }
 
     private static void finish(@NotNull Dependencies deps, @NotNull Player staff, boolean drop) {
@@ -603,12 +607,12 @@ public final class TicketCommand {
                     return ownerNames(deps, finished).thenApply(names -> (Runnable) () -> {
                         staff.sendMessage(drop ? deps.replies().drop(result, names) : deps.replies().close(result, names));
                         if (finished.isPresent()) {
-                            deps.handling().stopped(staff);
+                            deps.effects().ended(staff.getUniqueId());
                         }
                     });
                 })
                 .thenAcceptAsync(run -> runIfOnline(staff, run), deps.mainThread())
-                .exceptionally(thrown -> failed(deps, staff));
+                .exceptionally(thrown -> failed(deps, staff, thrown));
     }
 
     private static int reject(@NotNull Dependencies deps, @NotNull CommandContext<CommandSourceStack> context,
@@ -645,7 +649,7 @@ public final class TicketCommand {
                                 .thenApply(names -> (Runnable) () ->
                                         sender.sendMessage(deps.replies().reject(result, names))));
             });
-        }).thenAcceptAsync(Runnable::run, deps.mainThread()).exceptionally(thrown -> failed(deps, sender));
+        }).thenAcceptAsync(Runnable::run, deps.mainThread()).exceptionally(thrown -> failed(deps, sender, thrown));
         return Command.SINGLE_SUCCESS;
     }
 
@@ -676,12 +680,17 @@ public final class TicketCommand {
             if (!(sender instanceof Player player) || player.isOnline()) {
                 lines.forEach(sender::sendMessage);
             }
-        }, deps.mainThread()).exceptionally(thrown -> failed(deps, sender));
+        }, deps.mainThread()).exceptionally(thrown -> failed(deps, sender, thrown));
         return Command.SINGLE_SUCCESS;
     }
 
-    /** The cause is already logged by the service; the sender only learns that something failed. */
-    private static Void failed(@NotNull Dependencies deps, @NotNull CommandSender sender) {
+    /**
+     * A service has logged its own failure; anything else is logged here. The sender only learns
+     * that something failed.
+     */
+    private static Void failed(@NotNull Dependencies deps, @NotNull CommandSender sender,
+                               @NotNull Throwable thrown) {
+        LoggedTasks.logUnlessLogged(deps.logger(), "finish a /ticket command", thrown);
         deps.mainThread().execute(() -> sender.sendMessage(deps.replies().message(MessageKeys.COMMON_ERROR)));
         return null;
     }

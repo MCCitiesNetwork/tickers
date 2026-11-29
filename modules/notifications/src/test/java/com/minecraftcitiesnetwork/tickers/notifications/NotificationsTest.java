@@ -1,6 +1,8 @@
 package com.minecraftcitiesnetwork.tickers.notifications;
 
+import com.minecraftcitiesnetwork.tickers.Await;
 import com.minecraftcitiesnetwork.tickers.ModuleManifests;
+import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.api.ProfileView;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
@@ -21,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -33,7 +36,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -54,18 +61,26 @@ class NotificationsTest {
 
     private static final class FakePort implements NotificationPort {
 
-        private final List<Sent> sent = new ArrayList<>();
-        private final List<String> cleared = new ArrayList<>();
+        private final List<Sent> sent = new CopyOnWriteArrayList<>();
+        private final List<String> cleared = new CopyOnWriteArrayList<>();
+        /** Sends and clears in the order they were asked for. */
+        private final List<String> asked = new CopyOnWriteArrayList<>();
+        /** Done when a notification has been stored; a test replaces it to keep one in the air. */
+        private CompletableFuture<Void> stored = CompletableFuture.completedFuture(null);
 
         @Override
-        public void send(@NotNull NoticeKind kind, @NotNull String key, @NotNull Optional<Instant> expiry,
-                         @NotNull TicketNotice notice, @NotNull Set<UUID> recipients) {
+        public @NotNull CompletableFuture<Void> send(@NotNull NoticeKind kind, @NotNull String key,
+                                                     @NotNull Optional<Instant> expiry, @NotNull TicketNotice notice,
+                                                     @NotNull Set<UUID> recipients) {
             this.sent.add(new Sent(kind, key, expiry, notice, recipients));
+            this.asked.add("send " + key);
+            return this.stored;
         }
 
         @Override
         public void clear(@NotNull String key) {
             this.cleared.add(key);
+            this.asked.add("clear " + key);
         }
     }
 
@@ -77,6 +92,8 @@ class NotificationsTest {
         private final List<ProfileView> offlineStaff = new ArrayList<>();
         private final Map<UUID, String> online = new HashMap<>();
         private final Map<UUID, ProfileView> profiles = new HashMap<>();
+        /** Done when the offline staff can be read; a test replaces it to keep a lookup waiting. */
+        private CompletableFuture<Void> offlineLookup = CompletableFuture.completedFuture(null);
 
         FakeDirectory(@NotNull String serverId) {
             this.serverId = serverId;
@@ -94,7 +111,7 @@ class NotificationsTest {
 
         @Override
         public @NotNull CompletableFuture<List<ProfileView>> offlineStaffLastHere(@NotNull Optional<String> tier) {
-            return CompletableFuture.completedFuture(this.offlineStaff.stream()
+            return this.offlineLookup.thenApply(ready -> this.offlineStaff.stream()
                     .filter(profile -> tier.isEmpty() || tier.equals(profile.tier())).toList());
         }
 
@@ -191,6 +208,107 @@ class NotificationsTest {
                 Optional.of(this.owner), false));
 
         Assertions.assertTrue(this.port.sent.isEmpty());
+    }
+
+    @Test
+    void aClaimWhileTheNewTicketNotificationIsStillBeingPreparedClearsItOnlyOnceItHasBeenSent() {
+        this.lobby.staffHere.add(this.staff);
+        this.lobby.offlineLookup = new CompletableFuture<>();
+        UUID claimer = UUID.randomUUID();
+
+        // Opened and claimed at once: the staff to notify are still being looked up.
+        this.notifier.onOpened(new TicketOpenedEvent(ticket(TicketStage.WAITING, Optional.empty()),
+                Optional.of(this.owner), true));
+        this.notifier.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
+                Optional.of(claimer), true));
+        Assertions.assertTrue(this.port.asked.isEmpty());
+
+        this.lobby.offlineLookup.complete(null);
+
+        // Cleared first, the notification would have been stored afterwards and stayed in every inbox.
+        Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7"), this.port.asked);
+    }
+
+    @Test
+    void aClaimWhileTheNewTicketNotificationIsStillBeingStoredClearsItOnlyOnceItIs() {
+        this.lobby.staffHere.add(this.staff);
+        this.port.stored = new CompletableFuture<>();
+        UUID claimer = UUID.randomUUID();
+
+        this.notifier.onOpened(new TicketOpenedEvent(ticket(TicketStage.WAITING, Optional.empty()),
+                Optional.of(this.owner), true));
+        this.notifier.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
+                Optional.of(claimer), true));
+        Assertions.assertEquals(List.of("send tickers:new:7"), this.port.asked);
+
+        this.port.stored.complete(null);
+
+        Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7"), this.port.asked);
+    }
+
+    @Test
+    void aNewTicketNotificationThatTakesTooLongIsLoggedAndClearedAgainOnceItIsStoredAfterAll() {
+        RecordingLog log = new RecordingLog();
+        TicketNotifier impatient = new TicketNotifier(this.lobby, this.port, this.texts,
+                Clock.fixed(NOW, ZoneOffset.UTC), log.logger(), Duration.ofMillis(50));
+        this.lobby.staffHere.add(this.staff);
+        this.port.stored = new CompletableFuture<>();
+        UUID claimer = UUID.randomUUID();
+
+        impatient.onOpened(new TicketOpenedEvent(ticket(TicketStage.WAITING, Optional.empty()),
+                Optional.of(this.owner), true));
+        impatient.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
+                Optional.of(claimer), true));
+        Assertions.assertTrue(Await.until(() -> !this.port.cleared.isEmpty()));
+
+        // Not waited for any longer, and said so.
+        Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7"), this.port.asked);
+        Assertions.assertEquals(List.of(Level.WARNING), log.levels());
+
+        // Stored late, after the clear, it would stay in every inbox until it expired.
+        this.port.stored.complete(null);
+        Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7", "clear tickers:new:7"),
+                this.port.asked);
+    }
+
+    @Test
+    void aClaimLongAfterASlowNotificationWasGivenUpOnStillWaitsForItToBeStored() {
+        RecordingLog log = new RecordingLog();
+        TicketNotifier impatient = new TicketNotifier(this.lobby, this.port, this.texts,
+                Clock.fixed(NOW, ZoneOffset.UTC), log.logger(), Duration.ofMillis(50));
+        this.lobby.staffHere.add(this.staff);
+        this.port.stored = new CompletableFuture<>();
+        UUID claimer = UUID.randomUUID();
+
+        impatient.onOpened(new TicketOpenedEvent(ticket(TicketStage.WAITING, Optional.empty()),
+                Optional.of(this.owner), true));
+        Assertions.assertTrue(Await.until(() -> !log.records().isEmpty()));
+        impatient.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
+                Optional.of(claimer), true));
+        this.port.stored.complete(null);
+
+        Assertions.assertEquals("clear tickers:new:7", this.port.asked.getLast());
+        Assertions.assertEquals("send tickers:new:7", this.port.asked.getFirst());
+    }
+
+    @Test
+    void aNotificationThatIsNeverStoredIsNotRememberedPastTheTimeItWouldHaveExpired() {
+        // One second, where the bundled config gives it hours.
+        AtomicReference<NoticeTexts> brief = new AtomicReference<>(new NoticeTexts(1, bundled().texts()));
+        TicketNotifier patient = new TicketNotifier(this.lobby, this.port, brief, Clock.fixed(NOW, ZoneOffset.UTC),
+                Logger.getLogger("test"));
+        this.lobby.staffHere.add(this.staff);
+        this.port.stored = new CompletableFuture<>();
+        UUID claimer = UUID.randomUUID();
+
+        patient.onOpened(new TicketOpenedEvent(ticket(TicketStage.WAITING, Optional.empty()),
+                Optional.of(this.owner), true));
+        Assertions.assertTrue(Await.until(() -> patient.beingSent() == 0));
+        patient.onClaimed(new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(claimer)),
+                Optional.of(claimer), true));
+
+        // Nothing is waited for any more: stored now, the notification would be out of date at once.
+        Assertions.assertEquals(List.of("send tickers:new:7", "clear tickers:new:7"), this.port.asked);
     }
 
     @Test
@@ -308,7 +426,8 @@ class NotificationsTest {
                     }
                     default -> throw new AssertionError("unexpected call: " + method.getName());
                 });
-        PnBinding binding = new PnBinding(service, Clock.fixed(NOW, ZoneOffset.UTC), Logger.getLogger("test"));
+        PnBinding binding = new PnBinding(service, Clock.fixed(NOW, ZoneOffset.UTC), Runnable::run,
+                Logger.getLogger("test"));
 
         binding.register(notice -> this.texts.get().render(notice));
         Assertions.assertEquals(Set.of("tickers-new", "tickers-claimed", "tickers-hold", "tickers-closed",
@@ -328,6 +447,56 @@ class NotificationsTest {
         binding.unregister();
         Assertions.assertTrue(dataTypes.dataTypes().isEmpty());
         Assertions.assertTrue(calls.contains("unclaimDataType tickers-escalation"));
+    }
+
+    /** A notification service that only clears, by doing what the test says. */
+    private @NotNull NotificationService clearingService(@NotNull Consumer<String> onClear) {
+        return (NotificationService) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{NotificationService.class}, (proxy, method, arguments) -> {
+                    if (!method.getName().equals("clearNotification")) {
+                        throw new AssertionError("unexpected call: " + method.getName());
+                    }
+                    onClear.accept((String) arguments[0]);
+                    return null;
+                });
+    }
+
+    @Test
+    void clearingANotificationIsLeftToTheBackgroundBecauseItBlocksOnADatabase() {
+        List<String> cleared = new ArrayList<>();
+        List<Runnable> background = new ArrayList<>();
+        PnBinding binding = new PnBinding(clearingService(cleared::add), Clock.fixed(NOW, ZoneOffset.UTC),
+                background::add, Logger.getLogger("test"));
+
+        // Called from a ticket event, on the main thread.
+        binding.clear("tickers:new:7");
+        Assertions.assertTrue(cleared.isEmpty());
+
+        background.removeFirst().run();
+        Assertions.assertEquals(List.of("tickers:new:7"), cleared);
+    }
+
+    @Test
+    void aClearThatFailsIsLoggedThroughThePluginAndDoesNotStopTheNext() {
+        RecordingLog log = new RecordingLog();
+        IllegalStateException broken = new IllegalStateException("database down");
+        PnBinding binding = new PnBinding(clearingService(key -> {
+            throw broken;
+        }), Clock.fixed(NOW, ZoneOffset.UTC), Runnable::run, log.logger());
+
+        Assertions.assertDoesNotThrow(() -> binding.clear("tickers:new:7"));
+
+        Assertions.assertEquals(List.of(Level.WARNING), log.levels());
+        Assertions.assertSame(broken, log.records().getFirst().getThrown());
+    }
+
+    @Test
+    void aClearAfterTheModuleHasStoppedIsDroppedQuietly() {
+        PnBinding binding = new PnBinding(clearingService(key -> { }), Clock.fixed(NOW, ZoneOffset.UTC), task -> {
+            throw new RejectedExecutionException("shut down");
+        }, Logger.getLogger("test"));
+
+        Assertions.assertDoesNotThrow(() -> binding.clear("tickers:new:7"));
     }
 
     @Test

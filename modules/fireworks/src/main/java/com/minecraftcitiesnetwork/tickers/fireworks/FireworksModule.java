@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.fireworks;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.SimplePluginModule;
 import com.minecraftcitiesnetwork.tickers.TickersPlugin;
+import com.minecraftcitiesnetwork.tickers.config.BackgroundReload;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -18,6 +19,8 @@ public final class FireworksModule extends SimplePluginModule<TickersPlugin> {
 
     private final AtomicReference<FireworkSettings> settings = new AtomicReference<>();
     private boolean active;
+    /** Set by {@code initialize}, which always runs before a reload. */
+    private BackgroundReload reloads;
 
     public FireworksModule() {
     }
@@ -25,6 +28,7 @@ public final class FireworksModule extends SimplePluginModule<TickersPlugin> {
     @Override
     public void initialize(@NotNull TickersPlugin plugin, @NotNull Path dataFolder) {
         super.initialize(plugin, dataFolder);
+        this.reloads = BackgroundReload.onServer(plugin);
         if (!plugin.getServer().getPluginManager().isPluginEnabled("packetevents")) {
             plugin.getLogger().info("packetevents is not installed; no fireworks are shown when a ticket is resolved.");
             return;
@@ -57,13 +61,8 @@ public final class FireworksModule extends SimplePluginModule<TickersPlugin> {
         if (!this.active) {
             return CompletableFuture.completedFuture(null);
         }
-        try {
-            this.settings.set(read(plugin, dataFolder()));
-            return CompletableFuture.completedFuture(null);
-        } catch (RuntimeException ex) {
-            // The previous firework stays in force.
-            return CompletableFuture.failedFuture(ex);
-        }
+        // A read that fails leaves the previous firework in force.
+        return this.reloads.reload(dataFolder(), folder -> read(plugin, folder), this.settings::set);
     }
 
     @Override

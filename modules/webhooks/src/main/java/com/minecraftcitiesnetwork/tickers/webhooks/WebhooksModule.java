@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.webhooks;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.SimplePluginModule;
 import com.minecraftcitiesnetwork.tickers.TickersPlugin;
+import com.minecraftcitiesnetwork.tickers.config.BackgroundReload;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -22,6 +23,9 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
     private final AtomicReference<WebhookSettings> settings = new AtomicReference<>(
             new WebhookSettings(List.of(), Map.of()));
     private @Nullable ScheduledExecutorService executor;
+    private @Nullable WebhookSender sender;
+    /** Set by {@code initialize}, which always runs before a reload. */
+    private BackgroundReload reloads;
 
     public WebhooksModule() {
     }
@@ -29,6 +33,7 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
     @Override
     public void initialize(@NotNull TickersPlugin plugin, @NotNull Path dataFolder) {
         super.initialize(plugin, dataFolder);
+        this.reloads = BackgroundReload.onServer(plugin);
         // Fallible work first: nothing is registered until the config has been read.
         this.settings.set(read(plugin, dataFolder));
         ScheduledExecutorService pool = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -37,8 +42,9 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
             return thread;
         });
         this.executor = pool;
-        WebhookSender sender = new WebhookSender(pool, FIRST_RETRY_MILLIS, plugin.getLogger());
-        registerListener(new TicketEventListener(new WebhookDispatcher(this.settings, sender), plugin.api().names(),
+        WebhookSender posts = new WebhookSender(pool, FIRST_RETRY_MILLIS, plugin.getLogger());
+        this.sender = posts;
+        registerListener(new TicketEventListener(new WebhookDispatcher(this.settings, posts), plugin.api().names(),
                 plugin.getLogger()));
     }
 
@@ -54,13 +60,8 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
 
     @Override
     public @NotNull CompletableFuture<Void> reload(@NotNull TickersPlugin plugin) {
-        try {
-            this.settings.set(read(plugin, dataFolder()));
-            return CompletableFuture.completedFuture(null);
-        } catch (RuntimeException ex) {
-            // The previous webhooks stay in force.
-            return CompletableFuture.failedFuture(ex);
-        }
+        // A read that fails leaves the previous webhooks in force.
+        return this.reloads.reload(dataFolder(), folder -> read(plugin, folder), this.settings::set);
     }
 
     @Override
@@ -70,6 +71,10 @@ public final class WebhooksModule extends SimplePluginModule<TickersPlugin> {
             // Posts still waiting to retry are dropped: the server is stopping.
             this.executor.shutdownNow();
             this.executor = null;
+        }
+        if (this.sender != null) {
+            this.sender.close();
+            this.sender = null;
         }
         super.shutdown(plugin);
     }

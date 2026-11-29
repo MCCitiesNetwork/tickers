@@ -135,7 +135,10 @@ list:
   suspended-row: '<white>#<position></white> <gray><time></gray> <online><gold><owner></gold> <gray>(suspended) · <category>'
   online: '<green>● '
   offline: '<dark_gray>● '
+  # Beside an owner while who is online cannot be checked
+  unknown: '<yellow>● '
   no-server: 'offline'
+  unknown-server: 'unknown'
   empty: '<prefix> <gray>No tickets are waiting.'
 
 claim:
@@ -176,6 +179,7 @@ handling:
   # <server>
   return-unknown-server: '<prefix> <red>You were on <white><server></white>, which this server cannot send you to any more.'
   return-gone: '<prefix> <red>The world you were in no longer exists.'
+  return-unavailable: '<prefix> <red>You cannot be taken back right now. Try again in a moment.'
   # <owner>
   dropped: '<prefix> <gray>You dropped <gold><owner></gold>''s ticket.'
   # <owner>
@@ -221,6 +225,7 @@ transfer:
   target-own-ticket: '<prefix> <gold><staff></gold> <red>has a ticket of their own being handled, and takes nothing on until it is finished.'
   # <staff>
   not-staff: '<prefix> <gold><staff></gold> <red>is not staff.'
+  unavailable: '<prefix> <red>Who is online cannot be checked right now. Try again in a moment.'
 
 join:
   # <owner>

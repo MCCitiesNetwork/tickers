@@ -1,5 +1,7 @@
 plugins {
     `java-library`
+    // Test helpers the feature modules' tests share, kept out of the plugin's jar.
+    `java-test-fixtures`
     id("tickers-conventions")
     id("com.gradleup.shadow")
     id("tickers-shared-relocation")

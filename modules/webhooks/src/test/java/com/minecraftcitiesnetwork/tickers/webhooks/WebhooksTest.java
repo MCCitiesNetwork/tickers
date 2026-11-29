@@ -2,13 +2,17 @@ package com.minecraftcitiesnetwork.tickers.webhooks;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.minecraftcitiesnetwork.tickers.Await;
 import com.minecraftcitiesnetwork.tickers.ModuleManifests;
+import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.sun.net.httpserver.HttpServer;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.StringReader;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -16,8 +20,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -152,6 +159,81 @@ class WebhooksTest {
         Assertions.assertFalse(this.sender.send("log", this.url, "{}").get(5, TimeUnit.SECONDS));
 
         Assertions.assertEquals(4, this.received.size());
+    }
+
+    @Test
+    void aRetryThatCannotBeScheduledGivesUpInsteadOfLeavingThePostHanging() throws Exception {
+        // The module's pool stops taking new work when the module stops; a retry is new work.
+        ScheduledExecutorService stopping = (ScheduledExecutorService) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ScheduledExecutorService.class},
+                (proxy, method, arguments) -> {
+                    if (method.getName().equals("schedule")) {
+                        throw new RejectedExecutionException("shutting down");
+                    }
+                    try {
+                        return method.invoke(this.executor, arguments);
+                    } catch (InvocationTargetException ex) {
+                        throw ex.getCause();
+                    }
+                });
+        WebhookSender stoppingSender = new WebhookSender(stopping, 20, Logger.getLogger("test"));
+        this.answers.add(500);
+
+        Assertions.assertFalse(stoppingSender.send("log", this.url, "{}").get(5, TimeUnit.SECONDS));
+
+        Assertions.assertEquals(1, this.received.size());
+    }
+
+    @Test
+    void closingGivesUpOnAPostThatIsWaitingToBeTriedAgain() throws Exception {
+        // A minute until the retry: the module stops long before it.
+        WebhookSender patient = new WebhookSender(this.executor, 60_000, Logger.getLogger("test"));
+        this.answers.add(500);
+        CompletableFuture<Boolean> posted = patient.send("log", this.url, "{}");
+        Assertions.assertTrue(Await.until(() -> !this.received.isEmpty()));
+        // Long enough for the answer to be read and the retry to be put off.
+        Thread.sleep(100);
+        Assertions.assertFalse(posted.isDone());
+
+        patient.close();
+
+        // Not left for ever neither posted nor given up on.
+        Assertions.assertFalse(posted.get(5, TimeUnit.SECONDS));
+        Assertions.assertFalse(patient.send("log", this.url, "{}").get(5, TimeUnit.SECONDS));
+        Assertions.assertEquals(1, this.received.size());
+    }
+
+    @Test
+    void aPostThatFailsAfterTheSenderClosedLogsNothing() throws Exception {
+        // Discord takes its time, and answers only after the module has stopped.
+        CountDownLatch stopped = new CountDownLatch(1);
+        CountDownLatch answered = new CountDownLatch(1);
+        this.server.createContext("/slow", exchange -> {
+            this.received.add("slow");
+            try {
+                stopped.await(5, TimeUnit.SECONDS);
+                exchange.sendResponseHeaders(400, -1);
+            } catch (InterruptedException | IOException ex) {
+                // The sender hung up, which is what closing it is for.
+            } finally {
+                exchange.close();
+                answered.countDown();
+            }
+        });
+        RecordingLog log = new RecordingLog();
+        WebhookSender stopping = new WebhookSender(this.executor, 20, log.logger());
+        CompletableFuture<Boolean> posted = stopping.send("log", URI.create(this.url.toString().replace("/hook", "/slow")),
+                "{}");
+        Assertions.assertTrue(Await.until(() -> !this.received.isEmpty()));
+
+        stopping.close();
+        stopped.countDown();
+
+        Assertions.assertFalse(posted.get(5, TimeUnit.SECONDS));
+        Assertions.assertTrue(answered.await(5, TimeUnit.SECONDS));
+        // Long enough for the refusal, or every retry of a request cut off, to have been logged.
+        Thread.sleep(400);
+        Assertions.assertEquals(List.of(), log.records());
     }
 
     @Test

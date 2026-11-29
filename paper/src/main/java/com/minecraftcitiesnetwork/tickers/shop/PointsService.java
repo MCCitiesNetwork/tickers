@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.shop;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.config.ShopReward;
 import com.minecraftcitiesnetwork.tickers.config.ShopSettings;
 import com.minecraftcitiesnetwork.tickers.storage.PointsStore;
@@ -11,11 +12,8 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -31,20 +29,18 @@ public final class PointsService {
     private final PointsStore store;
     private final AtomicReference<ShopSettings> shop;
     private final Clock clock;
-    private final Executor dbExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
 
     public PointsService(@NotNull PointsStore store, @NotNull AtomicReference<ShopSettings> shop,
                          @NotNull Clock clock, @NotNull Executor dbExecutor, @NotNull Logger logger) {
         this.store = store;
         this.shop = shop;
         this.clock = clock;
-        this.dbExecutor = dbExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
     public @NotNull CompletableFuture<Long> balance(@NotNull UUID staff) {
-        return async("read a points balance", () -> this.store.balance(staff));
+        return this.tasks.supply("read a points balance", () -> this.store.balance(staff));
     }
 
     /**
@@ -52,7 +48,7 @@ public final class PointsService {
      * the caller runs the reward's commands on the main thread.
      */
     public @NotNull CompletableFuture<PurchaseResult> purchase(@NotNull UUID staff, @NotNull String rewardId) {
-        return async("buy a reward", () -> {
+        return this.tasks.supply("buy a reward", () -> {
             ShopSettings settings = this.shop.get();
             if (!settings.enabled()) {
                 return new PurchaseResult.ShopClosed();
@@ -78,7 +74,7 @@ public final class PointsService {
      */
     public @NotNull CompletableFuture<AdjustResult> adjust(@NotNull UUID staff, long delta, @NotNull Optional<UUID> by,
                                                            @NotNull String note) {
-        return async("adjust a points balance", () -> {
+        return this.tasks.supply("adjust a points balance", () -> {
             OptionalLong after = this.store.adjust(staff, delta, by.orElse(null), note, now());
             if (after.isEmpty()) {
                 return new AdjustResult.WouldGoNegative(this.store.balance(staff));
@@ -89,27 +85,17 @@ public final class PointsService {
 
     /** One page of a staff member's ledger, newest first. Pages are 1-based. */
     public @NotNull CompletableFuture<List<LedgerLine>> log(@NotNull UUID staff, int page) {
-        return async("read a points log",
+        return this.tasks.supply("read a points log",
                 () -> this.store.log(staff, (Math.max(1, page) - 1) * LOG_PAGE_SIZE, LOG_PAGE_SIZE));
     }
 
     /** One page of every purchase, newest first. Pages are 1-based. */
     public @NotNull CompletableFuture<List<LedgerLine>> purchases(int page) {
-        return async("read the purchase log",
+        return this.tasks.supply("read the purchase log",
                 () -> this.store.purchases((Math.max(1, page) - 1) * LOG_PAGE_SIZE, LOG_PAGE_SIZE));
     }
 
     private @NotNull Instant now() {
         return this.clock.instant().truncatedTo(ChronoUnit.SECONDS);
-    }
-
-    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return CompletableFuture.supplyAsync(work, this.dbExecutor).whenComplete((result, thrown) -> {
-            if (thrown != null) {
-                Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
-                        ? thrown.getCause() : thrown;
-                this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
-            }
-        });
     }
 }

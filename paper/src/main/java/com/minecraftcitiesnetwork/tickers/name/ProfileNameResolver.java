@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.name;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.storage.Profile;
 import com.minecraftcitiesnetwork.tickers.storage.ProfileStore;
 import java.util.Collection;
@@ -9,22 +10,27 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
-/** The built-in resolver: answers from the players this plugin has seen join. */
+/**
+ * The built-in resolver: answers from the players this plugin has seen join. A lookup that fails
+ * is logged here, so callers need not log it again.
+ */
 public final class ProfileNameResolver implements NameResolver {
 
     private final ProfileStore profiles;
-    private final Executor dbExecutor;
+    private final LoggedTasks tasks;
 
-    public ProfileNameResolver(@NotNull ProfileStore profiles, @NotNull Executor dbExecutor) {
+    public ProfileNameResolver(@NotNull ProfileStore profiles, @NotNull Executor dbExecutor,
+                               @NotNull Logger logger) {
         this.profiles = profiles;
-        this.dbExecutor = dbExecutor;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
     @Override
     public @NotNull CompletableFuture<Optional<UUID>> uuidOf(@NotNull String name) {
-        return CompletableFuture.supplyAsync(() -> this.profiles.byName(name).map(Profile::uuid), this.dbExecutor);
+        return this.tasks.supply("look up a player by name", () -> this.profiles.byName(name).map(Profile::uuid));
     }
 
     @Override
@@ -32,7 +38,7 @@ public final class ProfileNameResolver implements NameResolver {
         if (players.isEmpty()) {
             return CompletableFuture.completedFuture(Map.of());
         }
-        return CompletableFuture.supplyAsync(() -> {
+        return this.tasks.supply("look up players' names", () -> {
             Map<UUID, Optional<String>> names = new HashMap<>();
             for (UUID player : players) {
                 names.put(player, Optional.empty());
@@ -41,6 +47,6 @@ public final class ProfileNameResolver implements NameResolver {
                 names.put(profile.uuid(), Optional.of(profile.name()));
             }
             return Map.copyOf(names);
-        }, this.dbExecutor);
+        });
     }
 }

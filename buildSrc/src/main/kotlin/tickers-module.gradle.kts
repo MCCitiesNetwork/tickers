@@ -20,6 +20,7 @@ dependencies {
     compileOnly(libs.findLibrary("plugin-infrastructure").get())
     compileOnly(libs.findLibrary("configurate-yaml").get())
     testImplementation(project(":paper"))
+    testImplementation(testFixtures(project(":paper")))
     testImplementation(libs.findLibrary("paper-api").get())
     testImplementation(libs.findLibrary("plugin-infrastructure").get())
     testImplementation(libs.findLibrary("configurate-yaml").get())

@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.entity.Player;
@@ -47,12 +48,14 @@ public final class HelpMenuDialogs {
     private final AtomicReference<HelpMenuSettings> menu;
     private final AtomicReference<TicketSettings> settings;
     private final Executor mainThread;
+    private final Logger logger;
 
     public HelpMenuDialogs(@NotNull DialogRenderer renderer, @NotNull HelpMenuBuilder menuBuilder,
                            @NotNull TicketFormBuilder formBuilder, @NotNull TicketTypes types,
                            @NotNull TicketService service, @NotNull NameResolver names, @NotNull TicketReplies replies,
                            @NotNull AtomicReference<HelpMenuSettings> menu,
-                           @NotNull AtomicReference<TicketSettings> settings, @NotNull Executor mainThread) {
+                           @NotNull AtomicReference<TicketSettings> settings, @NotNull Executor mainThread,
+                           @NotNull Logger logger) {
         this.renderer = renderer;
         this.menuBuilder = menuBuilder;
         this.formBuilder = formBuilder;
@@ -63,6 +66,7 @@ public final class HelpMenuDialogs {
         this.menu = menu;
         this.settings = settings;
         this.mainThread = mainThread;
+        this.logger = logger;
     }
 
     public void openMenu(@NotNull Player player) {
@@ -136,15 +140,14 @@ public final class HelpMenuDialogs {
                 case Validation.Valid<D> valid -> this.service
                         .open(type, valid.details(), valid.description(), owner, category, ownerName)
                         .thenAcceptAsync(result -> send(player, this.replies.open(result)), this.mainThread)
-                        .exceptionally(thrown -> {
-                            send(player, this.replies.message(MessageKeys.COMMON_ERROR));
-                            return null;
-                        });
+                        .exceptionally(thrown -> failed(player, thrown));
             }
-        }, this.mainThread).exceptionally(thrown -> {
-            send(player, this.replies.message(MessageKeys.COMMON_ERROR));
-            return null;
-        });
+        }, this.mainThread).exceptionally(thrown -> failed(player, thrown));
+    }
+
+    private Void failed(@NotNull Player player, @NotNull Throwable thrown) {
+        return DialogFailures.report(this.logger, this.mainThread, player,
+                () -> this.replies.message(MessageKeys.COMMON_ERROR), thrown);
     }
 
     /** The UUID behind each player field; empty when a name is missing or unknown, after telling the player. */

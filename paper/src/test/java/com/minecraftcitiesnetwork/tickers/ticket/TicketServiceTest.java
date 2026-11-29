@@ -9,6 +9,7 @@ import com.minecraftcitiesnetwork.tickers.network.FakePresence;
 import com.minecraftcitiesnetwork.tickers.network.LocalEventBus;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventMessage;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventType;
+import com.minecraftcitiesnetwork.tickers.network.Whereabouts;
 import com.minecraftcitiesnetwork.tickers.storage.AbstractDatabaseTest;
 import com.minecraftcitiesnetwork.tickers.storage.Profile;
 import com.minecraftcitiesnetwork.tickers.storage.ProfileStore;
@@ -49,7 +50,7 @@ class TicketServiceTest extends AbstractDatabaseTest {
         bus.subscribe(this.published::add);
         this.service = new TicketService(new TicketTransitions(database, this.clock, this.settings,
                 new AtomicReference<>(TestShops.shipped())), new TicketRepository(database),
-                new ProfileNameResolver(this.profiles, Runnable::run), this.presence, bus, this.settings, "lobby",
+                new ProfileNameResolver(this.profiles, Runnable::run, Logger.getLogger("test")), this.presence, bus, this.settings, "lobby",
                 this.clock, Runnable::run, Logger.getLogger("test"));
     }
 
@@ -89,9 +90,23 @@ class TicketServiceTest extends AbstractDatabaseTest {
 
         // With Redis down nobody reads as present, so the check is skipped rather than blocking everyone.
         FakePresence down = this.presence;
-        down.remove(down.all().keySet().iterator().next());
+        down.gone(down.all().keySet().iterator().next());
         down.healthy = false;
         Assertions.assertInstanceOf(OpenResult.Opened.class, open(UUID.randomUUID()));
+    }
+
+    @Test
+    void openingIsNotRefusedForWantOfStaffWhenPresenceCouldNotBeRead() {
+        this.settings.set(TestSettings.with("block-without-staff", true));
+        // Settled and healthy, but Redis refuses the read or it times out: that is not "nobody".
+        this.presence.readable = false;
+
+        Assertions.assertTrue(this.service.mayOpenWithoutStaff());
+        Assertions.assertInstanceOf(OpenResult.Opened.class, open(UUID.randomUUID()));
+
+        this.presence.readable = true;
+        Assertions.assertFalse(this.service.mayOpenWithoutStaff());
+        Assertions.assertInstanceOf(OpenResult.NoStaff.class, open(UUID.randomUUID()));
     }
 
     @Test
@@ -107,6 +122,38 @@ class TicketServiceTest extends AbstractDatabaseTest {
                 this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
 
         Assertions.assertEquals(second, claimed.ticket().id());
+    }
+
+    @Test
+    void justAfterRedisComesBackNobodyIsTreatedAsOffline() {
+        // Presence is readable again but still empty: no server has reported its players yet.
+        this.presence.settled = false;
+        this.settings.set(TestSettings.with("block-without-staff", true));
+        UUID owner = UUID.randomUUID();
+
+        Assertions.assertInstanceOf(OpenResult.Opened.class, open(owner));
+        Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+    }
+
+    @Test
+    void justAfterRedisComesBackNextTakesATicketWhoseOwnerIsKnownToBeOnlineFirst() {
+        this.presence.settled = false;
+        UUID notReportedYet = UUID.randomUUID();
+        UUID reported = UUID.randomUUID();
+        long first = ((OpenResult.Opened) open(notReportedYet)).ticket().id();
+        this.clock.advanceSeconds(1);
+        long second = ((OpenResult.Opened) open(reported)).ticket().id();
+        this.presence.online(reported, "survival");
+
+        NextResult.Claimed known = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+        NextResult.Claimed unknown = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Other", Optional.empty()).join());
+
+        Assertions.assertEquals(second, known.ticket().id());
+        // Nobody is known to be online for it, but nobody is known to be offline either.
+        Assertions.assertEquals(first, unknown.ticket().id());
     }
 
     @Test
@@ -220,8 +267,86 @@ class TicketServiceTest extends AbstractDatabaseTest {
 
         Assertions.assertEquals(1, page.pages());
         Assertions.assertEquals(List.of(1, 2), page.entries().stream().map(QueueEntry::position).toList());
-        Assertions.assertFalse(page.entries().get(0).ownerOnline());
+        Assertions.assertEquals(new Whereabouts.Absent(), page.entries().get(0).owner());
         Assertions.assertEquals(Optional.of("survival"), page.entries().get(1).ownerServer());
+    }
+
+    @Test
+    void theQueuePageShowsNoOwnerAsOfflineUnlessPresenceReallySaysSo() {
+        UUID reported = UUID.randomUUID();
+        open(UUID.randomUUID());
+        this.clock.advanceSeconds(1);
+        open(reported);
+        this.presence.online(reported, "survival");
+        List<Whereabouts> notKnown = List.of(new Whereabouts.Unknown(), new Whereabouts.Unknown());
+
+        // Just after Redis comes back: an owner who is listed is believed, one who is not may not be reported yet.
+        this.presence.settled = false;
+        Assertions.assertEquals(List.of(new Whereabouts.Unknown(), new Whereabouts.Present(FakePresence.entryOn("survival"))),
+                owners(this.service.queue(1, Optional.empty(), Optional.empty()).join()));
+
+        // Settled, but this read failed.
+        this.presence.settled = true;
+        this.presence.readable = false;
+        Assertions.assertEquals(notKnown, owners(this.service.queue(1, Optional.empty(), Optional.empty()).join()));
+
+        // Redis is down.
+        this.presence.readable = true;
+        this.presence.healthy = false;
+        Assertions.assertEquals(notKnown, owners(this.service.queue(1, Optional.empty(), Optional.empty()).join()));
+    }
+
+    private static @NotNull List<Whereabouts> owners(@NotNull QueuePage page) {
+        return page.entries().stream().map(QueueEntry::owner).toList();
+    }
+
+    @Test
+    void nextPassesOverNobodyWhenPresenceCannotBeRead() {
+        UUID first = UUID.randomUUID();
+        long oldest = ((OpenResult.Opened) open(first)).ticket().id();
+        this.clock.advanceSeconds(1);
+        long newer = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        // Settled, and the read fails: nobody is known to be offline, so the queue is taken in order.
+        this.presence.readable = false;
+
+        NextResult.Claimed claimed = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+        this.presence.readable = true;
+        this.presence.healthy = false;
+        NextResult.Claimed whileDown = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Other", Optional.empty()).join());
+
+        Assertions.assertEquals(oldest, claimed.ticket().id());
+        Assertions.assertEquals(newer, whileDown.ticket().id());
+    }
+
+    @Test
+    void nextAsksAboutOnlyTheFirstBatchWhenPresenceCannotAnswerForAnyone() {
+        // More waiting tickets than "next" looks at in one go.
+        long oldest = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        for (int opened = 1; opened < 45; opened++) {
+            this.clock.advanceSeconds(1);
+            open(UUID.randomUUID());
+        }
+        this.presence.readable = false;
+        int before = this.presence.reads.get();
+
+        NextResult.Claimed claimed = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+
+        // Each read may wait on a Redis timeout: the claim does not wait for the whole queue.
+        Assertions.assertEquals(1, this.presence.reads.get() - before);
+        Assertions.assertEquals(oldest, claimed.ticket().id());
+    }
+
+    @Test
+    void nextStillNeverOffersAStaffMemberTheirOwnTicketWhenPresenceCannotBeRead() {
+        UUID staff = UUID.randomUUID();
+        open(staff);
+        this.presence.readable = false;
+
+        Assertions.assertInstanceOf(NextResult.NoneOnline.class,
+                this.service.next(staff, "Mod", Optional.empty()).join());
     }
 
     @Test

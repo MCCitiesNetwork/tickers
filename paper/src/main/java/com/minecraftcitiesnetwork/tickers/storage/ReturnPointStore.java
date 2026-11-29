@@ -31,8 +31,39 @@ public final class ReturnPointStore {
 
     public @NotNull Optional<Place> find(@NotNull UUID staff) {
         try (SqlSessionWrapper session = this.database.openSession(true)) {
-            return session.returnPointMapper().select(staff).map(row -> new Place(row.server(), row.worldName(),
-                    row.x(), row.y(), row.z(), row.yaw(), row.pitch()));
+            return session.returnPointMapper().select(staff).map(ReturnPointStore::place);
+        }
+    }
+
+    private static @NotNull Place place(@NotNull ReturnPointEntity row) {
+        return new Place(row.server(), row.worldName(), row.x(), row.y(), row.z(), row.yaw(), row.pitch());
+    }
+
+    /**
+     * Whether this place is the one saved right now. A staff member sent back to a place may never
+     * arrive, and may have had it forgotten, or a newer one saved, by the time they do.
+     */
+    public boolean isStill(@NotNull UUID staff, @NotNull Place place) {
+        return find(staff).filter(place::equals).isPresent();
+    }
+
+    /**
+     * Forgets the place only if it is still the one saved. A staff member sent back to a place may
+     * never arrive, and may have a newer one saved for a later ticket by the time they do.
+     *
+     * @return whether it was forgotten
+     */
+    public boolean clearIfStill(@NotNull UUID staff, @NotNull Place place) {
+        try (SqlSessionWrapper session = this.database.openSession()) {
+            // Read and deleted in one transaction, with the row held, so that a newer place cannot
+            // be saved in between and deleted in this one's stead.
+            boolean still = session.returnPointMapper().selectForUpdate(staff).map(ReturnPointStore::place)
+                    .filter(place::equals).isPresent();
+            if (still) {
+                session.returnPointMapper().delete(staff);
+            }
+            session.session().commit();
+            return still;
         }
     }
 

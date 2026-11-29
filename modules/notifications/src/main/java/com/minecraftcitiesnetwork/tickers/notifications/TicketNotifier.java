@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.notifications;
 
+import com.minecraftcitiesnetwork.tickers.api.NameResolverApi;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketCancelledEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClaimedEvent;
@@ -25,6 +26,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -40,15 +43,34 @@ import org.jetbrains.annotations.NotNull;
 public final class TicketNotifier implements Listener {
 
     private static final String CONSOLE = "Console";
+    private static final Duration DEFAULT_SEND_TIMEOUT = Duration.ofSeconds(30);
 
     private final Directory directory;
     private final NotificationPort port;
     private final AtomicReference<NoticeTexts> texts;
     private final Clock clock;
     private final Logger logger;
+    private final Duration sendTimeout;
+    /** New-ticket notifications on their way, from the event until they are stored, by key. */
+    private final Map<String, Sending> beingSent = new ConcurrentHashMap<>();
+
+    /**
+     * @param stored done once the notification is stored, however long that takes
+     * @param waited done once it is stored or has taken too long to wait for
+     */
+    private record Sending(@NotNull CompletableFuture<Void> stored, @NotNull CompletableFuture<Void> waited) {
+    }
 
     public TicketNotifier(@NotNull Directory directory, @NotNull NotificationPort port,
                           @NotNull AtomicReference<NoticeTexts> texts, @NotNull Clock clock, @NotNull Logger logger) {
+        this(directory, port, texts, clock, logger, DEFAULT_SEND_TIMEOUT);
+    }
+
+    /** @param sendTimeout how long a clear waits for a new-ticket notification that is on its way */
+    TicketNotifier(@NotNull Directory directory, @NotNull NotificationPort port,
+                   @NotNull AtomicReference<NoticeTexts> texts, @NotNull Clock clock, @NotNull Logger logger,
+                   @NotNull Duration sendTimeout) {
+        this.sendTimeout = sendTimeout;
         this.directory = directory;
         this.port = port;
         this.texts = texts;
@@ -64,15 +86,59 @@ public final class TicketNotifier implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onOpened(@NotNull TicketOpenedEvent event) {
         Ticket ticket = event.ticket();
-        Instant expiry = this.clock.instant().plusSeconds(this.texts.get().expirySeconds());
-        toStaff(event, NoticeKind.NEW, "opened", Optional.empty(), newTicketKey(ticket.id()), Optional.of(expiry),
-                Map.of());
+        long expirySeconds = this.texts.get().expirySeconds();
+        Instant expiry = this.clock.instant().plusSeconds(expirySeconds);
+        String key = newTicketKey(ticket.id());
+        CompletableFuture<Void> stored = toStaff(event, NoticeKind.NEW, "opened", Optional.empty(), key,
+                Optional.of(expiry), Map.of());
+        // On a copy: the notification itself goes on being sent, and may yet be stored.
+        CompletableFuture<Void> waited = stored.copy()
+                .orTimeout(this.sendTimeout.toMillis(), TimeUnit.MILLISECONDS)
+                .exceptionally(thrown -> {
+                    // So a lookup that never answers cannot hold a clear back for ever.
+                    this.logger.warning("The new-ticket notification for ticket #" + ticket.id() + " is taking"
+                            + " longer than " + this.sendTimeout.toSeconds() + " seconds to send. If the ticket"
+                            + " is taken before it arrives, it is removed once it does.");
+                    return null;
+                });
+        Sending sending = new Sending(stored, waited);
+        this.beingSent.put(key, sending);
+        // Kept until it really is stored, so that a clear after the wait ran out still knows of it.
+        // Or until it would have expired, should it never be: there is nothing to clear after that.
+        stored.copy().orTimeout(expirySeconds, TimeUnit.SECONDS)
+                .whenComplete((sent, thrown) -> this.beingSent.remove(key, sending));
+    }
+
+    /** How many new-ticket notifications are on their way. */
+    int beingSent() {
+        return this.beingSent.size();
+    }
+
+    /**
+     * Removes a ticket's new-ticket notification, once it is there to remove. A ticket can be
+     * claimed while its notification is still being prepared or stored; cleared straight away, it
+     * would be stored afterwards and stay in every inbox until it expired. If it takes too long
+     * to wait for, it is cleared now, and again when it is stored after all.
+     */
+    private void clearNewTicket(long ticketId) {
+        String key = newTicketKey(ticketId);
+        Sending sending = this.beingSent.get(key);
+        if (sending == null) {
+            this.port.clear(key);
+            return;
+        }
+        sending.waited().thenRun(() -> {
+            this.port.clear(key);
+            if (!sending.stored().isDone()) {
+                sending.stored().whenComplete((sent, thrown) -> this.port.clear(key));
+            }
+        });
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onClaimed(@NotNull TicketClaimedEvent event) {
         // Nobody needs to act on the new-ticket notification any more.
-        this.port.clear(newTicketKey(event.ticket().id()));
+        clearNewTicket(event.ticket().id());
         toPeople(event, NoticeKind.CLAIMED, "claimed", Set.of(event.ticket().owner()), Map.of(), Map.of());
     }
 
@@ -84,19 +150,19 @@ public final class TicketNotifier implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onCancelled(@NotNull TicketCancelledEvent event) {
-        this.port.clear(newTicketKey(event.ticket().id()));
+        clearNewTicket(event.ticket().id());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onRejected(@NotNull TicketRejectedEvent event) {
-        this.port.clear(newTicketKey(event.ticket().id()));
+        clearNewTicket(event.ticket().id());
         toPeople(event, NoticeKind.ENDED, "rejected", Set.of(event.ticket().owner()),
                 Map.of("reason", event.reason()), Map.of());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onRemoved(@NotNull TicketRemovedEvent event) {
-        this.port.clear(newTicketKey(event.ticket().id()));
+        clearNewTicket(event.ticket().id());
         toPeople(event, NoticeKind.ENDED, "removed", Set.of(event.ticket().owner()), Map.of(), Map.of());
     }
 
@@ -139,23 +205,22 @@ public final class TicketNotifier implements Listener {
     }
 
     /** To the staff this server is responsible for: those on it, and those offline who were last on it. */
-    private void toStaff(@NotNull TicketEvent event, @NotNull NoticeKind kind, @NotNull String text,
-                         @NotNull Optional<String> tier, @NotNull String key, @NotNull Optional<Instant> expiry,
-                         @NotNull Map<String, String> extra) {
+    private @NotNull CompletableFuture<Void> toStaff(@NotNull TicketEvent event, @NotNull NoticeKind kind,
+                                                     @NotNull String text, @NotNull Optional<String> tier,
+                                                     @NotNull String key, @NotNull Optional<Instant> expiry,
+                                                     @NotNull Map<String, String> extra) {
         Ticket ticket = event.ticket();
         // Read now: events are fired on the main thread, and what follows is not.
         Set<UUID> onlineHere = this.directory.onlineStaffHere(tier);
-        this.directory.offlineStaffLastHere(tier).thenCompose(offline -> {
+        return this.directory.offlineStaffLastHere(tier).thenCompose(offline -> {
             Set<UUID> recipients = new HashSet<>(RecipientRouter.staffRecipients(this.directory.serverId(),
                     onlineHere, offline));
             // Nobody is notified of their own ticket, or of what they did themselves.
             recipients.remove(ticket.owner());
             event.actor().ifPresent(recipients::remove);
-            return values(event, extra, Map.of()).thenAccept(values -> {
-                if (!recipients.isEmpty()) {
-                    this.port.send(kind, key, expiry, new TicketNotice(text, values), recipients);
-                }
-            });
+            return values(event, extra, Map.of()).thenCompose(values -> recipients.isEmpty()
+                    ? CompletableFuture.<Void>completedFuture(null)
+                    : this.port.send(kind, key, expiry, new TicketNotice(text, values), recipients));
         }).exceptionally(thrown -> failed(text, thrown));
     }
 
@@ -202,17 +267,13 @@ public final class TicketNotifier implements Listener {
         return this.directory.namesOf(involved).thenApply(resolved -> {
             Map<String, String> values = new HashMap<>(extra);
             values.put("id", String.valueOf(ticket.id()));
-            values.put("owner", name(ticket.owner(), resolved));
-            values.put("staff", event.actor().map(actor -> name(actor, resolved)).orElse(CONSOLE));
+            values.put("owner", NameResolverApi.display(ticket.owner(), resolved));
+            values.put("staff", event.actor().map(actor -> NameResolverApi.display(actor, resolved)).orElse(CONSOLE));
             values.put("category", ticket.category());
             values.put("description", ticket.description());
-            people.forEach((key, player) -> values.put(key, name(player, resolved)));
+            people.forEach((key, player) -> values.put(key, NameResolverApi.display(player, resolved)));
             return values;
         });
-    }
-
-    private static @NotNull String name(@NotNull UUID player, @NotNull Map<UUID, Optional<String>> resolved) {
-        return resolved.getOrDefault(player, Optional.empty()).orElseGet(() -> player.toString().substring(0, 8));
     }
 
     private Void failed(@NotNull String text, @NotNull Throwable thrown) {

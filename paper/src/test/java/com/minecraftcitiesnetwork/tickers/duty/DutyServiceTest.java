@@ -19,7 +19,6 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -104,20 +103,14 @@ class DutyServiceTest extends AbstractDatabaseTest {
     }
 
     @Test
-    void aFreshServerLoadsWhoIsOffDuty() {
-        new DutyStore(database).goOff(this.staff, NOW.plusSeconds(600));
+    void aLoadPicksUpWhoIsOffDutyIncludingAChangeThisServerNeverHeardAbout() {
+        this.service.reload();
         Assertions.assertTrue(this.service.isOnDuty(this.staff));
+        // Made on another server while Redis was down, so no message reached this one.
+        new DutyStore(database).goOff(this.staff, NOW.plusSeconds(600));
 
-        this.service.load().join();
+        this.service.reload();
 
         Assertions.assertFalse(this.service.isOnDuty(this.staff));
-    }
-
-    @Test
-    void theCacheCountsTimeOffThatHasRunOutAsOnDuty() {
-        // The sweeper ends it within seconds; until then nobody should be skipped for a time that has passed.
-        this.cache.load(Map.of(this.staff, NOW));
-
-        Assertions.assertTrue(this.cache.isOnDuty(this.staff));
     }
 }

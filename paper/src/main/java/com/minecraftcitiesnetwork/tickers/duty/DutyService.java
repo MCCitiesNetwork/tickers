@@ -1,6 +1,8 @@
 package com.minecraftcitiesnetwork.tickers.duty;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.util.DurationParserUtil;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
+import com.minecraftcitiesnetwork.tickers.OneAtATime;
 import com.minecraftcitiesnetwork.tickers.network.DutyMessage;
 import com.minecraftcitiesnetwork.tickers.network.EventBus;
 import com.minecraftcitiesnetwork.tickers.storage.DutyStore;
@@ -13,10 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
-import java.util.function.Supplier;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -36,7 +35,8 @@ public final class DutyService {
     private final String serverId;
     private final Clock clock;
     private final Executor dbExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
+    private final OneAtATime loads = new OneAtATime();
 
     public DutyService(@NotNull DutyStore store, @NotNull TicketRepository repository, @NotNull DutyCache cache,
                        @NotNull EventBus bus, @NotNull String serverId, @NotNull Clock clock,
@@ -48,15 +48,18 @@ public final class DutyService {
         this.serverId = serverId;
         this.clock = clock;
         this.dbExecutor = dbExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
-    /** Fills the cache from the database. Call once when the server starts. */
-    public @NotNull CompletableFuture<Void> load() {
-        return async("load who is off duty", () -> {
-            this.cache.load(this.store.all());
-            return null;
-        });
+    /**
+     * Fills the cache from the database, unless the last such load is still running. Called when
+     * the server starts, and again from time to time: a duty message is missed while Redis is down,
+     * and two servers' messages about one staff member can arrive in the other order than their
+     * changes were made.
+     */
+    public void reload() {
+        this.loads.runOn(this.dbExecutor,
+                () -> this.tasks.guard("load who is off duty", () -> this.cache.load(this.store::all)));
     }
 
     /**
@@ -73,7 +76,7 @@ public final class DutyService {
         } catch (IllegalArgumentException ex) {
             return CompletableFuture.completedFuture(new DutyResult.InvalidDuration(durationInput));
         }
-        return async("take a staff member off duty", () -> {
+        return this.tasks.supply("take a staff member off duty", () -> {
             if (this.repository.ledBy(staff).isPresent()) {
                 return new DutyResult.StillLeading();
             }
@@ -87,7 +90,7 @@ public final class DutyService {
 
     /** Puts a staff member back on duty before their time is up. */
     public @NotNull CompletableFuture<DutyResult> goOn(@NotNull UUID staff) {
-        return async("put a staff member back on duty", () -> {
+        return this.tasks.supply("put a staff member back on duty", () -> {
             // Only the call that removed the row announces it, so two servers cannot both.
             if (!this.store.goOn(staff)) {
                 return new DutyResult.AlreadyOnDuty();
@@ -99,22 +102,12 @@ public final class DutyService {
 
     /** Everyone off duty, soonest back first. */
     public @NotNull CompletableFuture<List<StaffDutyEntry>> list() {
-        return async("list who is off duty", () -> this.store.all().entrySet().stream()
+        return this.tasks.supply("list who is off duty", () -> this.store.all().entrySet().stream()
                 .map(entry -> new StaffDutyEntry(entry.getKey(), entry.getValue())).toList());
     }
 
     /** From this server's cache, so it is safe on the main thread. */
     public boolean isOnDuty(@NotNull UUID staff) {
         return this.cache.isOnDuty(staff);
-    }
-
-    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return CompletableFuture.supplyAsync(work, this.dbExecutor).whenComplete((result, thrown) -> {
-            if (thrown != null) {
-                Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
-                        ? thrown.getCause() : thrown;
-                this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
-            }
-        });
     }
 }

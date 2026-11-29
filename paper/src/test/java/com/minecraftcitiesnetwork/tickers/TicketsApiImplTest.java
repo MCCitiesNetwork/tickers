@@ -73,7 +73,8 @@ class TicketsApiImplTest extends AbstractDatabaseTest {
         this.transitions = new TicketTransitions(database, clock, this.settings,
                 new AtomicReference<>(TestShops.shipped()));
         this.profiles = new ProfileStore(database);
-        SwappableNameResolver names = new SwappableNameResolver(new ProfileNameResolver(this.profiles, Runnable::run));
+        SwappableNameResolver names = new SwappableNameResolver(new ProfileNameResolver(this.profiles, Runnable::run,
+                logger));
         this.api = new TicketsApiImpl("lobby", new TicketRepository(database), this.profiles, this.presence, names,
                 new TranscriptService(new TranscriptStore(database), this.settings, Runnable::run, logger),
                 new ChatReturnStore(database),
@@ -188,7 +189,7 @@ class TicketsApiImplTest extends AbstractDatabaseTest {
         this.local = Map.of(helper, new PresenceEntry("lobby", true, Optional.of("helper"), true),
                 moderator, new PresenceEntry("lobby", true, Optional.of("moderator"), true),
                 away, new PresenceEntry("lobby", true, Optional.of("moderator"), false),
-                player, new PresenceEntry("lobby", false, Optional.empty(), true));
+                player, FakePresence.entryOn("lobby"));
         this.presence.online(player, "survival");
 
         Assertions.assertEquals(Set.of(helper, moderator), this.api.onlineStaffHere(Optional.empty()));

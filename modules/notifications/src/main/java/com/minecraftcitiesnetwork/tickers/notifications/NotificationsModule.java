@@ -2,6 +2,7 @@ package com.minecraftcitiesnetwork.tickers.notifications;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.modules.SimplePluginModule;
 import com.minecraftcitiesnetwork.tickers.TickersPlugin;
+import com.minecraftcitiesnetwork.tickers.config.BackgroundReload;
 import com.minecraftcitiesnetwork.tickers.config.ConfigFiles;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -9,6 +10,8 @@ import java.time.Clock;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import org.jetbrains.annotations.NotNull;
@@ -23,6 +26,9 @@ public final class NotificationsModule extends SimplePluginModule<TickersPlugin>
 
     private final AtomicReference<NoticeTexts> texts = new AtomicReference<>(new NoticeTexts(3600, Map.of()));
     private @Nullable Runnable unregister;
+    private @Nullable ExecutorService background;
+    /** Set by {@code initialize}, which always runs before a reload. */
+    private BackgroundReload reloads;
 
     public NotificationsModule() {
     }
@@ -30,6 +36,7 @@ public final class NotificationsModule extends SimplePluginModule<TickersPlugin>
     @Override
     public void initialize(@NotNull TickersPlugin plugin, @NotNull Path dataFolder) {
         super.initialize(plugin, dataFolder);
+        this.reloads = BackgroundReload.onServer(plugin);
         if (!plugin.getServer().getPluginManager().isPluginEnabled("PlayerNotifications")) {
             plugin.getLogger().info("PlayerNotifications is not installed; no ticket notifications are sent.");
             return;
@@ -45,8 +52,15 @@ public final class NotificationsModule extends SimplePluginModule<TickersPlugin>
         }
         try {
             // Every player-notifications type lives in the binding, so this class loads without it.
+            ExecutorService pool = Executors.newSingleThreadExecutor(task -> {
+                Thread thread = new Thread(task, "Tickers-Notifications");
+                thread.setDaemon(true);
+                return thread;
+            });
+            // Kept before anything else can fail, so that shutdown always stops it.
+            this.background = pool;
             Optional<PnBinding> binding = PnBinding.find(plugin.getServer().getServicesManager(), Clock.systemUTC(),
-                    plugin.getLogger());
+                    pool, plugin.getLogger());
             if (binding.isEmpty()) {
                 plugin.getLogger().warning("PlayerNotifications is enabled but offers no service; not using it.");
                 return;
@@ -75,18 +89,19 @@ public final class NotificationsModule extends SimplePluginModule<TickersPlugin>
 
     @Override
     public @NotNull CompletableFuture<Void> reload(@NotNull TickersPlugin plugin) {
-        try {
-            this.texts.set(read(plugin, dataFolder()));
-            return CompletableFuture.completedFuture(null);
-        } catch (RuntimeException ex) {
-            // The previous wording stays in force.
-            return CompletableFuture.failedFuture(ex);
-        }
+        // A read that fails leaves the previous wording in force.
+        return this.reloads.reload(dataFolder(), folder -> read(plugin, folder), this.texts::set);
     }
 
     @Override
     public void shutdown(@NotNull TickersPlugin plugin) {
         unregisterListeners();
+        if (this.background != null) {
+            // Clears still waiting are dropped: player-notifications closes its database after this,
+            // and a notification left behind expires or is read.
+            this.background.shutdownNow();
+            this.background = null;
+        }
         if (this.unregister != null) {
             this.unregister.run();
             this.unregister = null;

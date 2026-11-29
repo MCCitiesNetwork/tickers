@@ -6,8 +6,8 @@ import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Saves ticket chat with its ticket. A message crosses to every server, but the chat plugin
- * raises its chat event only where the sender is, so saving there saves it exactly once.
+ * Saves ticket chat with its ticket. A message crosses to every server, and the chat plugin
+ * raises its chat event on each of them, so only the server its sender is on saves it.
  */
 public final class TranscriptRecorder {
 

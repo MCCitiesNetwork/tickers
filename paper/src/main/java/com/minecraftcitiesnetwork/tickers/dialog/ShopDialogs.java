@@ -47,7 +47,7 @@ public final class ShopDialogs {
             }
             ShopModel model = this.builder.build(this.shop.get(), balance, staff::hasPermission);
             staff.showDialog(this.renderer.shop(model, this::chosen));
-        }, this.mainThread).exceptionally(thrown -> failed(staff));
+        }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
     private void chosen(@NotNull Player staff, @NotNull String rewardId) {
@@ -67,7 +67,7 @@ public final class ShopDialogs {
             }
             staff.showDialog(this.renderer.confirm(this.builder.confirm(reward.get(), balance),
                     buyer -> buy(buyer, rewardId)));
-        }, this.mainThread).exceptionally(thrown -> failed(staff));
+        }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
     private void buy(@NotNull Player staff, @NotNull String rewardId) {
@@ -89,15 +89,11 @@ public final class ShopDialogs {
             if (staff.isOnline()) {
                 staff.sendMessage(this.replies.purchase(result));
             }
-        }, this.mainThread).exceptionally(thrown -> failed(staff));
+        }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
-    private Void failed(@NotNull Player staff) {
-        this.mainThread.execute(() -> {
-            if (staff.isOnline()) {
-                staff.sendMessage(this.replies.message(MessageKeys.COMMON_ERROR));
-            }
-        });
-        return null;
+    private Void failed(@NotNull Player staff, @NotNull Throwable thrown) {
+        return DialogFailures.report(this.logger, this.mainThread, staff,
+                () -> this.replies.message(MessageKeys.COMMON_ERROR), thrown);
     }
 }

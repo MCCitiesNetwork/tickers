@@ -46,10 +46,12 @@ import com.minecraftcitiesnetwork.tickers.network.RedisEventBus;
 import com.minecraftcitiesnetwork.tickers.network.RedisPresence;
 import com.minecraftcitiesnetwork.tickers.player.ArrivalListener;
 import com.minecraftcitiesnetwork.tickers.player.BukkitMoveTarget;
+import com.minecraftcitiesnetwork.tickers.player.BukkitPlayerState;
 import com.minecraftcitiesnetwork.tickers.player.DutyDelivery;
+import com.minecraftcitiesnetwork.tickers.player.EventEffects;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
 import com.minecraftcitiesnetwork.tickers.player.Mover;
-import com.minecraftcitiesnetwork.tickers.player.PresenceHeartbeat;
+import com.minecraftcitiesnetwork.tickers.player.PresenceWriter;
 import com.minecraftcitiesnetwork.tickers.player.ProfileListener;
 import com.minecraftcitiesnetwork.tickers.player.ReturnService;
 import com.minecraftcitiesnetwork.tickers.player.StaffEffects;
@@ -86,7 +88,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -106,7 +107,17 @@ import org.jetbrains.annotations.Nullable;
 public final class TickersPlugin extends JavaPlugin {
 
     private static final int DB_THREADS = 4;
-    private static final long HEARTBEAT_TICKS = 400;
+    /**
+     * How often who is off duty is read from the database again: every minute. Duty messages keep
+     * every server current between reads, but one is missed while Redis is down.
+     */
+    private static final long DUTY_RELOAD_TICKS = 1200;
+    /**
+     * How often everyone on this server is written as present again: every 5 seconds. It is what
+     * puts right a presence write that was lost or arrived late, so it must stay well inside the
+     * shortest sensible {@code away-debounce-seconds}, or one lost write puts a ticket on hold.
+     */
+    private static final long HEARTBEAT_TICKS = 100;
     /** How often tickets are checked for holds, reminders and requeues: every 5 seconds. */
     private static final long SWEEP_TICKS = 100;
     private static final int SHUTDOWN_SECONDS = 30;
@@ -119,7 +130,8 @@ public final class TickersPlugin extends JavaPlugin {
     private @Nullable ExecutorState executors;
     private @Nullable MariaDatabase database;
     private @Nullable RedisConnection redis;
-    private @Nullable RedisPresence presence;
+    private @Nullable PresenceWriter presenceWriter;
+    private @Nullable StaffEffects staffEffects;
     private @Nullable ModuleLifecycleManager<TickersPlugin> modules;
     private @Nullable TicketsApi api;
 
@@ -162,14 +174,17 @@ public final class TickersPlugin extends JavaPlugin {
         RedisConnection redisConnection = new RedisConnection(network, executorState.redisExec(), getLogger());
         this.redis = redisConnection;
         RedisPresence redisPresence = new RedisPresence(redisConnection, RedisPresence.DEFAULT_TTL_SECONDS);
-        this.presence = redisPresence;
+        PresenceWriter presenceWriter = new PresenceWriter(redisPresence, network.serverId(),
+                executorState.presenceExec(), getLogger());
+        this.presenceWriter = presenceWriter;
         RedisEventBus bus = new RedisEventBus(redisConnection, network.serverId(), getLogger());
 
         Clock clock = Clock.systemUTC();
         TicketTypes types = new TicketTypes(new DescriptionRules(this.settings));
         TicketRepository repository = new TicketRepository(mariaDatabase);
         ProfileStore profiles = new ProfileStore(mariaDatabase);
-        SwappableNameResolver names = new SwappableNameResolver(new ProfileNameResolver(profiles, dbExec));
+        SwappableNameResolver names = new SwappableNameResolver(new ProfileNameResolver(profiles, dbExec,
+                getLogger()));
         TicketTransitions transitions = new TicketTransitions(mariaDatabase, clock, this.settings, this.shop);
         TicketService service = new TicketService(transitions, repository, names, redisPresence, bus,
                 this.settings, network.serverId(), clock, dbExec, getLogger());
@@ -182,37 +197,42 @@ public final class TickersPlugin extends JavaPlugin {
         MentorService mentors = new MentorService(new MentorStore(mariaDatabase), clock, dbExec, getLogger());
         // First, so the cache is current before anything else hears of a duty change.
         bus.subscribeDuty(dutyCache::apply);
-        duty.load();
-        TicketDetails details = new TicketDetails(repository, types, dbExec);
+        duty.reload();
+        getServer().getScheduler().runTaskTimer(this, duty::reload, DUTY_RELOAD_TICKS, DUTY_RELOAD_TICKS);
+        TicketDetails details = new TicketDetails(repository, types, dbExec, getLogger());
         TicketReplies replies = new TicketReplies(messages.container(), this.settings, this.menu);
         StaffEffects effects = new StaffEffects(this.settings, messages.container());
+        this.staffEffects = effects;
         BukkitMoveTarget moveTarget = new BukkitMoveTarget(getServer(), network.serverId());
         RedisArrivals arrivals = new RedisArrivals(redisConnection, RedisArrivals.DEFAULT_TTL_SECONDS);
         ReturnPointStore returnPoints = new ReturnPointStore(mariaDatabase);
-        Mover mover = new Mover(redisPresence, arrivals, returnPoints, network, moveTarget, clock, dbExec, mainThread);
-        ReturnService returns = new ReturnService(arrivals, returnPoints, network, moveTarget, dbExec, mainThread);
+        Mover mover = new Mover(redisPresence, arrivals, returnPoints, network, moveTarget, clock, dbExec, mainThread,
+                getLogger());
+        ReturnService returns = new ReturnService(arrivals, returnPoints, network, moveTarget, dbExec, mainThread,
+                getLogger());
         Handling handling = new Handling(effects, mover, returns, names, replies, this.settings, mainThread,
                 getLogger());
         // A tick later: a player who has only just joined cannot be teleported yet.
-        getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, dbExec,
-                task -> getServer().getScheduler().runTaskLater(this, task, 1L)), this);
+        getServer().getPluginManager().registerEvents(new ArrivalListener(arrivals, moveTarget, network.serverId(),
+                collab::isHandling, returnPoints::isStill, returnPoints::clearIfStill, dbExec,
+                task -> getServer().getScheduler().runTaskLater(this, task, 1L), getLogger()), this);
 
+        // What an event says is checked against the database before a staff member's effects change.
+        EventEffects eventEffects = handling.eventEffects(collab::handling, getServer());
         EventDelivery delivery = new EventDelivery(new BukkitLocalPlayers(getServer()), messages.container(), names,
                 this.settings, category -> this.menu.get().categoryLabel(category),
                 getServer().getPluginManager()::callEvent, network.serverId(), mainThread, clock,
-                released -> Optional.ofNullable(getServer().getPlayer(released)).ifPresent(handling::stopped),
-                dutyCache::isOnDuty,
-                (staff, ticket) -> Optional.ofNullable(getServer().getPlayer(staff))
-                        .ifPresent(player -> handling.joined(player, ticket)),
+                eventEffects::ended, dutyCache::isOnDuty, eventEffects::started,
                 tier -> this.tiers.get().tier(tier)
                         .map(known -> MiniMessage.miniMessage().deserialize(known.name()))
-                        .orElseGet(() -> Component.text(tier)));
+                        .orElseGet(() -> Component.text(tier)),
+                getLogger());
         bus.subscribe(delivery::deliver);
         BukkitLocalPlayers localPlayers = new BukkitLocalPlayers(getServer());
         bus.subscribeDuty(new DutyDelivery(localPlayers, messages.container(), staff -> {
             PresenceEntry entry = localPresence(network.serverId(), dutyCache).get(staff);
             if (entry != null) {
-                dbExec.execute(() -> redisPresence.touch(staff, entry));
+                presenceWriter.refresh(Map.of(staff, entry));
             }
         }, clock, mainThread)::deliver);
         bus.start();
@@ -221,22 +241,26 @@ public final class TickersPlugin extends JavaPlugin {
         menuBuilder.problems(this.menu.get()).forEach(getLogger()::warning);
         DialogRenderer renderer = new DialogRenderer(messages.container());
         HelpMenuDialogs menus = new HelpMenuDialogs(renderer, menuBuilder, new TicketFormBuilder(messages.container()),
-                types, service, names, replies, this.menu, this.settings, mainThread);
+                types, service, names, replies, this.menu, this.settings, mainThread, getLogger());
         QueueDialogs queues = new QueueDialogs(renderer, new QueuePageBuilder(messages.container()),
                 new RejectBuilder(messages.container()), service, details, names, replies, handling,
-                messages.container(), this.menu, this.settings, mainThread);
+                messages.container(), this.menu, this.settings, mainThread, getLogger());
 
-        getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, redisPresence,
-                service::waitingCount, collab::handling, effects, messages.container(), this.settings,
-                network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers), this);
+        ProfileListener profileListener = new ProfileListener(profiles::upsert, presenceWriter,
+                service::waitingCount, eventEffects, effects, messages.container(), this.settings,
+                network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers, getLogger());
+        getServer().getPluginManager().registerEvents(profileListener, this);
+        // Nobody is online on a normal start. See onDisable, which took their effects away.
+        profileListener.alreadyOnline(getServer().getOnlinePlayers());
+        // The heartbeat: on the main thread, where the players are read.
         getServer().getScheduler().runTaskTimer(this,
-                new PresenceHeartbeat(redisPresence, () -> localPresence(network.serverId(), dutyCache), dbExec),
+                () -> presenceWriter.refresh(localPresence(network.serverId(), dutyCache)),
                 HEARTBEAT_TICKS, HEARTBEAT_TICKS);
         // Every server sweeps. Each change is conditional, so only one of them makes it.
         NetworkSweeper sweeper = new NetworkSweeper(transitions, new SweepStore(mariaDatabase), dutyStore,
                 redisPresence, new AwayTracker(redisConnection), bus, this.settings, network.serverId(), clock,
                 getLogger());
-        getServer().getScheduler().runTaskTimer(this, () -> dbExec.execute(sweeper), SWEEP_TICKS, SWEEP_TICKS);
+        getServer().getScheduler().runTaskTimer(this, () -> sweeper.sweepOn(dbExec), SWEEP_TICKS, SWEEP_TICKS);
 
         StatsService statsService = new StatsService(new StatsStore(mariaDatabase), this.settings, clock, dbExec,
                 getLogger());
@@ -254,13 +278,14 @@ public final class TickersPlugin extends JavaPlugin {
         this.api = ticketsApi;
         getServer().getServicesManager().register(TicketsApi.class, ticketsApi, this, ServicePriority.Normal);
         HistoryDialogs historyDialogs = new HistoryDialogs(renderer, statsService, details, names, statsReplies,
-                replies, transcripts, mainThread);
+                replies, transcripts, mainThread, getLogger());
 
+        LoggedTasks reloads = new LoggedTasks(dbExec, getLogger());
         Reloader reloader = new Reloader(files, messages, this.settings, this.menu, this.shop, this.tiers,
                 bundled, getLogger());
         TicketCommand.Dependencies commandDependencies = new TicketCommand.Dependencies(service, details, replies,
                 menus, queues, handling, names,
-                () -> CompletableFuture.supplyAsync(() -> {
+                () -> reloads.supply("reload the settings", () -> {
                     boolean loaded = reloader.reload();
                     if (loaded) {
                         menuBuilder.problems(this.menu.get()).forEach(getLogger()::warning);
@@ -272,14 +297,14 @@ public final class TickersPlugin extends JavaPlugin {
                         });
                     }
                     return loaded;
-                }, dbExec),
+                }),
                 getPluginMeta().getVersion(), String.join(", ", getPluginMeta().getAuthors()), mainThread,
                 statsService, pointsService, statsReplies, shopDialogs, historyDialogs,
                 () -> this.shop.get().enabled(), duty, collab, mentors,
                 new CollabDialogs(renderer, new EscalateBuilder(messages.container()), collab, names, replies,
-                        handling, this.tiers, mainThread), transcripts,
+                        eventEffects, this.tiers, mainThread, getLogger()), transcripts,
                 new MentorDialogs(renderer, new MentorBuilder(messages.container()), mentors, names, replies,
-                        mainThread));
+                        mainThread, getLogger()), getLogger(), eventEffects);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> event.registrar().register(
                 TicketCommand.create(commandDependencies), TicketCommand.DESCRIPTION, List.of(TicketCommand.ALIAS)));
 
@@ -302,21 +327,30 @@ public final class TickersPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        StaffEffects effects = this.staffEffects;
+        if (effects != null) {
+            // First, and with no IO. A server that stops kicks its players after its plugins are
+            // disabled, so no quit event reaches the plugin: this is what a quit would have done.
+            // If the server keeps running, onEnable gives them back (ProfileListener.alreadyOnline).
+            effects.leavingAll(getServer().getOnlinePlayers().stream().map(BukkitPlayerState::new).toList(),
+                    getLogger());
+        }
         if (this.modules != null) {
             // First: modules may still use everything below.
             this.modules.stop();
         }
         getServer().getScheduler().cancelTasks(this);
-        RedisPresence currentPresence = this.presence;
-        if (currentPresence != null) {
+        PresenceWriter currentWriter = this.presenceWriter;
+        if (currentWriter != null) {
             // So nobody on this server reads as online after it stops.
-            getServer().getOnlinePlayers().forEach(player -> currentPresence.remove(player.getUniqueId()));
+            currentWriter.close(getServer().getOnlinePlayers().stream().map(Player::getUniqueId).toList());
         }
         if (this.redis != null) {
             this.redis.close();
         }
         ExecutorState state = this.executors;
         if (state != null) {
+            shutDown(state.presenceExec(), "presence");
             shutDown(state.dbExec(), "database");
             shutDown(state.redisExec(), "Redis");
         }
@@ -344,10 +378,14 @@ public final class TickersPlugin extends JavaPlugin {
             Thread thread = new Thread(runnable, "Tickers");
             thread.setDaemon(true);
             thread.setContextClassLoader(pluginClassLoader);
+            // A backstop: work given straight to a pool must still fail into the plugin's log, not stderr.
+            thread.setUncaughtExceptionHandler((failed, thrown) ->
+                    getLogger().log(Level.SEVERE, "A background task failed.", thrown));
             return thread;
         };
         return new ExecutorState(getServer().getScheduler().getMainThreadExecutor(this),
                 Executors.newFixedThreadPool(DB_THREADS, threadFactory),
+                Executors.newSingleThreadExecutor(threadFactory),
                 Executors.newSingleThreadExecutor(threadFactory));
     }
 
@@ -361,7 +399,8 @@ public final class TickersPlugin extends JavaPlugin {
             if (loaded.manifest().reloadable()) {
                 manager.reloadAsync(name).exceptionally(thrown -> {
                     // The module keeps its previous config; the rest of the reload stands.
-                    getLogger().warning("The " + name + " module kept its previous config: " + thrown.getMessage());
+                    getLogger().warning("The " + name + " module kept its previous config: "
+                            + LoggedTasks.cause(thrown).getMessage());
                     return null;
                 });
             }

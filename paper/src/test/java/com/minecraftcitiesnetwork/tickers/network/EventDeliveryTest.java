@@ -1,6 +1,8 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
+import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
@@ -19,8 +21,10 @@ import com.minecraftcitiesnetwork.tickers.config.TestSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
+import com.minecraftcitiesnetwork.tickers.name.Names;
 import com.minecraftcitiesnetwork.tickers.type.ReportType;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -34,7 +38,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.jetbrains.annotations.NotNull;
@@ -52,11 +61,190 @@ class EventDeliveryTest {
     private final List<UUID> handlingEnded = new ArrayList<>();
     private final Set<UUID> offDuty = new HashSet<>();
     private final List<UUID> handlingStarted = new ArrayList<>();
-    private final EventDelivery delivery = new EventDelivery(this.players, this.messages, new FixedNames(),
-            new AtomicReference<>(TestSettings.defaults()), category -> Component.text(category), this.fired::add,
-            "lobby", Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC), this.handlingEnded::add,
-            staff -> !this.offDuty.contains(staff), (staff, ticket) -> this.handlingStarted.add(staff),
-            tier -> Component.text(tier.toUpperCase(Locale.ROOT)));
+    private final RecordingLog log = new RecordingLog();
+    private final EventDelivery delivery = delivery(new FixedNames(), this.fired::add);
+
+    private @NotNull EventDelivery delivery(@NotNull NameResolver names, @NotNull Consumer<TicketEvent> firer) {
+        return delivery(names, firer, EventDelivery.DEFAULT_LOOKUP_TIMEOUT);
+    }
+
+    private @NotNull EventDelivery delivery(@NotNull NameResolver names, @NotNull Consumer<TicketEvent> firer,
+                                            @NotNull Duration lookupTimeout) {
+        return new EventDelivery(this.players, this.messages, names,
+                new AtomicReference<>(TestSettings.defaults()), category -> Component.text(category), firer,
+                "lobby", Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC), this.handlingEnded::add,
+                staff -> !this.offDuty.contains(staff), (staff, ticket) -> this.handlingStarted.add(staff),
+                tier -> Component.text(tier.toUpperCase(Locale.ROOT)), this.log.logger(), lookupTimeout);
+    }
+
+    private @NotNull List<UUID> ownersFired() {
+        return this.fired.stream().map(event -> event.ticket().owner()).toList();
+    }
+
+    @Test
+    void eventsAreDeliveredInTheOrderTheyArrivedEvenWhenALaterLookupFinishesFirst() {
+        PendingNames names = new PendingNames();
+        EventDelivery ordered = delivery(names, this.fired::add);
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        UUID third = UUID.randomUUID();
+
+        ordered.deliver(openedWithoutNames(first));
+        ordered.deliver(openedWithoutNames(second));
+        ordered.deliver(openedWithoutNames(third));
+        // Every lookup starts at once: only the deliveries wait for each other.
+        Assertions.assertEquals(3, names.pending.size());
+
+        names.pending.get(2).complete(Map.of());
+        names.pending.get(1).complete(Map.of());
+        Assertions.assertTrue(this.fired.isEmpty());
+
+        names.pending.get(0).complete(Map.of());
+        Assertions.assertEquals(List.of(first, second, third), ownersFired());
+    }
+
+    @Test
+    void anEventThatCannotBeDeliveredDoesNotHoldUpTheNext() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        EventDelivery ordered = delivery(new FixedNames(), event -> {
+            if (event.ticket().owner().equals(first)) {
+                throw new IllegalStateException("listener broken");
+            }
+            this.fired.add(event);
+        });
+
+        ordered.deliver(openedWithoutNames(first));
+        ordered.deliver(openedWithoutNames(second));
+
+        Assertions.assertEquals(List.of(second), ownersFired());
+    }
+
+    @Test
+    void aLookupThatNeverAnswersIsGivenUpOnSoLaterEventsAreNotHeldForever() throws Exception {
+        PendingNames names = new PendingNames();
+        CompletableFuture<Void> bothFired = new CompletableFuture<>();
+        List<UUID> order = new CopyOnWriteArrayList<>();
+        EventDelivery ordered = delivery(names, event -> {
+            order.add(event.ticket().owner());
+            if (order.size() == 2) {
+                bothFired.complete(null);
+            }
+        }, Duration.ofMillis(50));
+        UUID stuck = UUID.randomUUID();
+        UUID next = UUID.randomUUID();
+
+        ordered.deliver(openedWithoutNames(stuck));
+        ordered.deliver(openedWithoutNames(next));
+        names.pending.get(1).complete(Map.of());
+
+        bothFired.get(10, TimeUnit.SECONDS);
+        Assertions.assertEquals(List.of(stuck, next), order);
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+    }
+
+    /** An OPENED event with no actor name travelling with it, so the owner's name has to be looked up. */
+    private static @NotNull TicketEventMessage openedWithoutNames(@NotNull UUID owner) {
+        return new TicketEventMessage(TicketEventType.OPENED, "lobby", TestEvents.waitingTicket(owner),
+                Optional.empty(), Optional.empty(), 1, Map.of());
+    }
+
+    @Test
+    void aNameLookupThatFailsStillDeliversWithShortIdsAndWarns() {
+        UUID owner = UUID.randomUUID();
+        RecordingAudience staffAudience = this.players.staff(UUID.randomUUID());
+        IllegalStateException broken = new IllegalStateException("database down");
+
+        delivery(new BrokenNames(() -> CompletableFuture.failedFuture(broken)), this.fired::add)
+                .deliver(openedWithoutNames(owner));
+
+        String text = plain(staffAudience.received.getFirst());
+        Assertions.assertTrue(text.contains(Names.display(owner, Map.of())), text);
+        Assertions.assertInstanceOf(TicketOpenedEvent.class, this.fired.getFirst());
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+        Assertions.assertSame(broken, this.log.records().getFirst().getThrown());
+    }
+
+    @Test
+    void aNameLookupThatThrowsStillDeliversWithShortIdsAndWarns() {
+        UUID owner = UUID.randomUUID();
+        RecordingAudience staffAudience = this.players.staff(UUID.randomUUID());
+        IllegalStateException broken = new IllegalStateException("resolver broken");
+
+        delivery(new BrokenNames(() -> {
+            throw broken;
+        }), this.fired::add).deliver(openedWithoutNames(owner));
+
+        String text = plain(staffAudience.received.getFirst());
+        Assertions.assertTrue(text.contains(Names.display(owner, Map.of())), text);
+        Assertions.assertInstanceOf(TicketOpenedEvent.class, this.fired.getFirst());
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+        Assertions.assertSame(broken, this.log.records().getFirst().getThrown());
+    }
+
+    @Test
+    void aRunOfFailedLookupsWarnsOnceAndSaysWhenNamesWorkAgain() {
+        BrokenNames names = new BrokenNames(
+                () -> CompletableFuture.failedFuture(new IllegalStateException("database down")));
+        EventDelivery flaky = delivery(names, this.fired::add);
+
+        flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+
+        names.broken = false;
+        for (int worked = 1; worked < EventDelivery.LOOKUPS_TO_RECOVER; worked++) {
+            flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        }
+        // Not said after the first that works: one in a run of failures may just have been lucky.
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+        flaky.deliver(openedWithoutNames(UUID.randomUUID()));
+        Assertions.assertEquals(List.of(Level.WARNING, Level.INFO), this.log.levels());
+        Assertions.assertEquals(2 + EventDelivery.LOOKUPS_TO_RECOVER, this.fired.size());
+    }
+
+    @Test
+    void lookupsThatFailEveryOtherTimeAreOneOutageNotMany() {
+        // As when each lookup takes about as long as it is allowed to.
+        BrokenNames names = new BrokenNames(
+                () -> CompletableFuture.failedFuture(new IllegalStateException("too slow")));
+        EventDelivery flapping = delivery(names, this.fired::add);
+
+        for (int event = 0; event < 6; event++) {
+            names.broken = event % 2 == 0;
+            flapping.deliver(openedWithoutNames(UUID.randomUUID()));
+        }
+
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+    }
+
+    @Test
+    void aFailedLookupThatWasLoggedWhereItHappenedIsNotLoggedWithItsCauseAgain() {
+        // The name resolver logs a database failure itself; its stack trace once is enough.
+        RecordingLog resolverLog = new RecordingLog();
+        BrokenNames names = new BrokenNames(() -> new LoggedTasks(Runnable::run, resolverLog.logger())
+                .supply("read player names", () -> {
+                    throw new IllegalStateException("database down");
+                }));
+
+        delivery(names, this.fired::add).deliver(openedWithoutNames(UUID.randomUUID()));
+
+        Assertions.assertEquals(List.of(Level.WARNING), this.log.levels());
+        Assertions.assertNull(this.log.records().getFirst().getThrown());
+        Assertions.assertEquals(1, this.fired.size());
+    }
+
+    @Test
+    void anEventThatCannotBeDeliveredIsLoggedNotLost() {
+        IllegalStateException broken = new IllegalStateException("listener broken");
+
+        delivery(new FixedNames(), event -> {
+            throw broken;
+        }).deliver(TestEvents.opened("lobby", UUID.randomUUID()));
+
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+        Assertions.assertSame(broken, this.log.records().getFirst().getThrown());
+    }
 
     @Test
     void anOpenedTicketAlertsLocalStaffWithASoundButNotOtherPlayersOrItsOwner() {
@@ -452,6 +640,45 @@ class EventDeliveryTest {
                 names.put(uuid, Optional.ofNullable(EventDeliveryTest.this.knownNames.get(uuid)));
             }
             return CompletableFuture.completedFuture(names);
+        }
+    }
+
+    /** Fails every name lookup the way it is told to, until it is mended. */
+    private final class BrokenNames implements NameResolver {
+
+        private final Supplier<CompletableFuture<Map<UUID, Optional<String>>>> failure;
+        private boolean broken = true;
+
+        private BrokenNames(@NotNull Supplier<CompletableFuture<Map<UUID, Optional<String>>>> failure) {
+            this.failure = failure;
+        }
+
+        @Override
+        public @NotNull CompletableFuture<Optional<UUID>> uuidOf(@NotNull String name) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+
+        @Override
+        public @NotNull CompletableFuture<Map<UUID, Optional<String>>> namesOf(@NotNull Collection<UUID> uuids) {
+            return this.broken ? this.failure.get() : new FixedNames().namesOf(uuids);
+        }
+    }
+
+    /** Answers each name lookup only when the test completes it. */
+    private static final class PendingNames implements NameResolver {
+
+        private final List<CompletableFuture<Map<UUID, Optional<String>>>> pending = new CopyOnWriteArrayList<>();
+
+        @Override
+        public @NotNull CompletableFuture<Optional<UUID>> uuidOf(@NotNull String name) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+
+        @Override
+        public @NotNull CompletableFuture<Map<UUID, Optional<String>>> namesOf(@NotNull Collection<UUID> uuids) {
+            CompletableFuture<Map<UUID, Optional<String>>> lookup = new CompletableFuture<>();
+            this.pending.add(lookup);
+            return lookup;
         }
     }
 }

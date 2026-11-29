@@ -26,6 +26,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -94,25 +95,55 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
     }
 
     @Test
+    void aSweepIsNotQueuedWhileOneIsStillWaitingOrRunning() {
+        List<Runnable> queued = new ArrayList<>();
+        NetworkSweeper sweeper = sweeper("lobby");
+
+        sweeper.sweepOn(queued::add);
+        sweeper.sweepOn(queued::add);
+        sweeper.sweepOn(queued::add);
+
+        Assertions.assertEquals(1, queued.size());
+    }
+
+    @Test
+    void theNextSweepIsQueuedOnceTheLastOneHasFinished() {
+        long id = claimedTicket();
+        this.presence.online(this.owner, "lobby");
+        List<Runnable> queued = new ArrayList<>();
+        NetworkSweeper sweeper = sweeper("lobby");
+
+        sweeper.sweepOn(queued::add);
+        queued.removeFirst().run();
+        this.clock.advance(15);
+        sweeper.sweepOn(queued::add);
+        Assertions.assertEquals(1, queued.size());
+        queued.removeFirst().run();
+
+        Assertions.assertEquals(List.of(TicketEventType.HELD), types());
+        Assertions.assertEquals(TicketStage.ON_HOLD, this.repository.byId(id).orElseThrow().stage());
+    }
+
+    @Test
     void aLeadWhoStaysAwayIsHeldAfterTheDebounceAndRequeuedAfterTheGrace() {
         long id = claimedTicket();
         this.presence.online(this.owner, "lobby");
         NetworkSweeper sweeper = sweeper("lobby");
 
-        sweeper.run();
+        sweeper.sweep();
         Assertions.assertEquals(List.of(), types());
         this.clock.advance(14);
-        sweeper.run();
+        sweeper.sweep();
         Assertions.assertEquals(List.of(), types());
 
         this.clock.advance(1);
-        sweeper.run();
+        sweeper.sweep();
         Assertions.assertEquals(List.of(TicketEventType.HELD), types());
         Assertions.assertEquals("LEAD", this.published.getFirst().data().get(TicketEventMessage.PARTY));
         Assertions.assertEquals(TicketStage.ON_HOLD, this.repository.byId(id).orElseThrow().stage());
 
         this.clock.advance(600);
-        sweeper.run();
+        sweeper.sweep();
         Assertions.assertEquals(List.of(TicketEventType.HELD, TicketEventType.REQUEUED), types());
         TicketEventMessage requeued = this.published.get(1);
         Assertions.assertEquals("1", requeued.data().get(TicketEventMessage.POSITION));
@@ -126,13 +157,13 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         long id = claimedTicket();
         this.presence.online(this.owner, "lobby");
         NetworkSweeper sweeper = sweeper("lobby");
-        sweeper.run();
+        sweeper.sweep();
         this.clock.advance(15);
-        sweeper.run();
+        sweeper.sweep();
 
         this.presence.staffOnline(this.lead, "survival", true);
         this.clock.advance(30);
-        sweeper.run();
+        sweeper.sweep();
 
         Assertions.assertEquals(List.of(TicketEventType.HELD, TicketEventType.RESUMED), types());
         Assertions.assertEquals(TicketStage.IN_PROGRESS, this.repository.byId(id).orElseThrow().stage());
@@ -144,16 +175,16 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         claimedTicket();
         this.presence.online(this.owner, "lobby");
         NetworkSweeper sweeper = sweeper("lobby");
-        sweeper.run();
+        sweeper.sweep();
         this.clock.advance(5);
         this.presence.staffOnline(this.lead, "survival", true);
-        sweeper.run();
+        sweeper.sweep();
         // Gone again later: the clock must start afresh, not count from the first absence.
-        this.presence.remove(this.lead);
+        this.presence.gone(this.lead);
         this.clock.advance(12);
-        sweeper.run();
+        sweeper.sweep();
         this.clock.advance(5);
-        sweeper.run();
+        sweeper.sweep();
 
         Assertions.assertEquals(List.of(), types());
     }
@@ -164,11 +195,11 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         this.presence.online(this.owner, "lobby");
         NetworkSweeper lobby = sweeper("lobby");
         NetworkSweeper survival = sweeper("survival");
-        lobby.run();
+        lobby.sweep();
         this.clock.advance(15);
 
-        Future<?> first = this.executor.submit(lobby);
-        Future<?> second = this.executor.submit(survival);
+        Future<?> first = this.executor.submit(lobby::sweep);
+        Future<?> second = this.executor.submit(survival::sweep);
         first.get();
         second.get();
 
@@ -181,18 +212,18 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         this.presence.online(this.owner, "lobby");
         NetworkSweeper lobby = sweeper("lobby");
         NetworkSweeper survival = sweeper("survival");
-        lobby.run();
+        lobby.sweep();
         this.clock.advance(15);
-        lobby.run();
+        lobby.sweep();
         this.published.clear();
 
         this.clock.advance(60);
-        Future<?> first = this.executor.submit(lobby);
-        Future<?> second = this.executor.submit(survival);
+        Future<?> first = this.executor.submit(lobby::sweep);
+        Future<?> second = this.executor.submit(survival::sweep);
         first.get();
         second.get();
         this.clock.advance(30);
-        lobby.run();
+        lobby.sweep();
 
         Assertions.assertEquals(List.of(TicketEventType.HELD_REMINDER), types());
     }
@@ -203,11 +234,39 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         this.presence.healthy = false;
         NetworkSweeper sweeper = sweeper("lobby");
 
-        sweeper.run();
+        sweeper.sweep();
         this.clock.advance(3600);
-        sweeper.run();
+        sweeper.sweep();
 
         Assertions.assertEquals(List.of(), types());
+    }
+
+    @Test
+    void aReadThatFailsOnASettledServerPutsNobodyTowardsAHold() {
+        long id = claimedTicket();
+        this.presence.online(this.owner, "lobby");
+        this.presence.staffOnline(this.lead, "lobby", true);
+        NetworkSweeper sweeper = sweeper("lobby");
+        // Settled and healthy, but Redis refuses the read or it times out.
+        this.presence.readable = false;
+
+        sweeper.sweep();
+        this.clock.advance(3600);
+        sweeper.sweep();
+        Assertions.assertEquals(List.of(), types());
+
+        // Nobody's absence was counted from the reads that failed: the lead's starts only now.
+        this.presence.readable = true;
+        this.presence.gone(this.lead);
+        sweeper.sweep();
+        this.clock.advance(14);
+        sweeper.sweep();
+        Assertions.assertEquals(List.of(), types());
+        Assertions.assertEquals(TicketStage.IN_PROGRESS, this.repository.byId(id).orElseThrow().stage());
+
+        this.clock.advance(1);
+        sweeper.sweep();
+        Assertions.assertEquals(List.of(TicketEventType.HELD), types());
     }
 
     @Test
@@ -216,9 +275,9 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         this.presence.settled = false;
         NetworkSweeper sweeper = sweeper("lobby");
 
-        sweeper.run();
+        sweeper.sweep();
         this.clock.advance(3600);
-        sweeper.run();
+        sweeper.sweep();
 
         Assertions.assertEquals(List.of(), types());
     }
@@ -229,11 +288,11 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         new DutyStore(database).goOff(staff, START.plusSeconds(60));
         NetworkSweeper sweeper = sweeper("lobby");
 
-        sweeper.run();
+        sweeper.sweep();
         Assertions.assertTrue(this.duty.isEmpty());
         this.clock.advance(60);
-        sweeper.run();
-        sweeper.run();
+        sweeper.sweep();
+        sweeper.sweep();
 
         Assertions.assertEquals(1, this.duty.size());
         Assertions.assertEquals(staff, this.duty.getFirst().staff());
@@ -251,10 +310,10 @@ class NetworkSweeperTest extends AbstractDatabaseTest {
         this.presence.staffOnline(staff, "lobby", true);
         NetworkSweeper sweeper = sweeper("lobby");
 
-        sweeper.run();
+        sweeper.sweep();
         Assertions.assertEquals(List.of(), types());
         this.transitions.close(staff);
-        sweeper.run();
+        sweeper.sweep();
 
         Assertions.assertEquals(List.of(TicketEventType.UNSUSPENDED), types());
         Assertions.assertEquals(own, this.published.getFirst().ticket().id());

@@ -1,6 +1,9 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
+import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
+import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import com.minecraftcitiesnetwork.tickers.player.Place;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -10,6 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import redis.clients.jedis.exceptions.JedisDataException;
 
 class RedisArrivalsTest extends AbstractRedisTest {
 
@@ -60,5 +64,27 @@ class RedisArrivalsTest extends AbstractRedisTest {
         Thread.sleep(1500);
 
         Assertions.assertEquals(Optional.empty(), arrivals.take(mover));
+    }
+
+    @Test
+    void anErrorThatIsNotAnOutageIsThrownSoThatItGetsLogged() {
+        // Redis answers, but refuses the command: as it would a wrong password, or a command it is too old for.
+        UUID mover = UUID.randomUUID();
+        this.connection.client().lpush("tickers:arrival:" + mover, "not an arrival");
+
+        Assertions.assertThrows(JedisDataException.class, () -> new RedisArrivals(this.connection, 60).take(mover));
+    }
+
+    @Test
+    void withRedisUnreachableNothingIsThrownAndNoDestinationIsTakenOrRecorded() {
+        // Nothing listens on port 1, so every command fails at once.
+        NetworkSettings nowhere = new NetworkSettings("lobby", "redis://localhost:1", "", "",
+                Map.of("lobby", new ServerAddress("localhost", 25565)));
+        try (RedisConnection unreachable = new RedisConnection(nowhere, this.executor, Logger.getLogger("test"))) {
+            RedisArrivals arrivals = new RedisArrivals(unreachable, 60);
+            Assertions.assertEquals(Optional.empty(), arrivals.take(UUID.randomUUID()));
+            // And a destination that could not be recorded says so, so nobody is sent after it.
+            Assertions.assertFalse(arrivals.put(UUID.randomUUID(), new Arrival.ToPlayer(7, UUID.randomUUID())));
+        }
     }
 }

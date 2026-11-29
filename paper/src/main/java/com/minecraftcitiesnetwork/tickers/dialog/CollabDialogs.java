@@ -10,7 +10,7 @@ import com.minecraftcitiesnetwork.tickers.config.TierSettings;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.name.Names;
-import com.minecraftcitiesnetwork.tickers.player.Handling;
+import com.minecraftcitiesnetwork.tickers.player.EventEffects;
 import com.minecraftcitiesnetwork.tickers.player.TierResolver;
 import java.util.HashSet;
 import java.util.List;
@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Logger;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 
@@ -33,22 +34,25 @@ public final class CollabDialogs {
     private final CollaborationService collab;
     private final NameResolver names;
     private final TicketReplies replies;
-    private final Handling handling;
+    private final EventEffects effects;
     private final AtomicReference<TierSettings> tiers;
     private final Executor mainThread;
+    private final Logger logger;
 
     public CollabDialogs(@NotNull DialogRenderer renderer, @NotNull EscalateBuilder builder,
                          @NotNull CollaborationService collab, @NotNull NameResolver names,
-                         @NotNull TicketReplies replies, @NotNull Handling handling,
-                         @NotNull AtomicReference<TierSettings> tiers, @NotNull Executor mainThread) {
+                         @NotNull TicketReplies replies, @NotNull EventEffects effects,
+                         @NotNull AtomicReference<TierSettings> tiers, @NotNull Executor mainThread,
+                         @NotNull Logger logger) {
         this.renderer = renderer;
         this.builder = builder;
         this.collab = collab;
         this.names = names;
         this.replies = replies;
-        this.handling = handling;
+        this.effects = effects;
         this.tiers = tiers;
         this.mainThread = mainThread;
+        this.logger = logger;
     }
 
     /** Shows who the lead can escalate to, or tells them why they cannot. */
@@ -71,7 +75,7 @@ public final class CollabDialogs {
             if (lead.isOnline()) {
                 show.run();
             }
-        }, this.mainThread).exceptionally(thrown -> failed(lead));
+        }, this.mainThread).exceptionally(thrown -> failed(lead, thrown));
     }
 
     private void escalate(@NotNull Player lead, @NotNull UUID to) {
@@ -83,27 +87,22 @@ public final class CollabDialogs {
             return this.names.namesOf(involved).thenApply(resolved -> (Runnable) () -> {
                 lead.sendMessage(this.replies.escalated(result, Names.display(to, resolved), resolved));
                 if (result instanceof EscalateResult.Escalated) {
-                    this.handling.stopped(lead);
+                    this.effects.ended(lead.getUniqueId());
                 }
             });
         }).thenAcceptAsync(reply -> {
             if (lead.isOnline()) {
                 reply.run();
             }
-        }, this.mainThread).exceptionally(thrown -> failed(lead));
+        }, this.mainThread).exceptionally(thrown -> failed(lead, thrown));
     }
 
     private @NotNull Optional<String> tierOf(@NotNull Player staff) {
         return TierResolver.tierOf(this.tiers.get(), staff::hasPermission).map(Tier::id);
     }
 
-    /** The cause is already logged by the service; the player only learns that something failed. */
-    private Void failed(@NotNull Player player) {
-        this.mainThread.execute(() -> {
-            if (player.isOnline()) {
-                player.sendMessage(this.replies.message(MessageKeys.COMMON_ERROR));
-            }
-        });
-        return null;
+    private Void failed(@NotNull Player player, @NotNull Throwable thrown) {
+        return DialogFailures.report(this.logger, this.mainThread, player,
+                () -> this.replies.message(MessageKeys.COMMON_ERROR), thrown);
     }
 }

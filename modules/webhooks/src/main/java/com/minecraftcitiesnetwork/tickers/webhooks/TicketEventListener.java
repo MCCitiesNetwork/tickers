@@ -15,7 +15,6 @@ import com.minecraftcitiesnetwork.tickers.api.event.TicketTransferredEvent;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
@@ -102,21 +101,17 @@ public final class TicketEventListener implements Listener {
         this.names.namesOf(involved).thenAccept(resolved -> {
             Map<String, String> values = new HashMap<>(text);
             values.put("id", String.valueOf(ticket.id()));
-            values.put("owner", name(ticket.owner(), resolved));
-            values.put("staff", event.actor().map(actor -> name(actor, resolved)).orElse(CONSOLE));
+            values.put("owner", NameResolverApi.display(ticket.owner(), resolved));
+            values.put("staff", event.actor().map(actor -> NameResolverApi.display(actor, resolved)).orElse(CONSOLE));
             values.put("category", ticket.category());
             values.put("type", ticket.type());
             values.put("description", ticket.description());
             values.put("server", ticket.originServer());
-            people.forEach((key, player) -> values.put(key, name(player, resolved)));
+            people.forEach((key, player) -> values.put(key, NameResolverApi.display(player, resolved)));
             this.dispatcher.dispatch(name, true, values);
         }).exceptionally(thrown -> {
             this.logger.log(Level.WARNING, "Could not post a ticket event to the webhooks.", thrown);
             return null;
         });
-    }
-
-    private static @NotNull String name(@NotNull UUID player, @NotNull Map<UUID, Optional<String>> resolved) {
-        return resolved.getOrDefault(player, Optional.empty()).orElseGet(() -> player.toString().substring(0, 8));
     }
 }

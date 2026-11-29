@@ -6,9 +6,16 @@ import com.minecraftcitiesnetwork.tickers.player.Place;
 import java.util.Optional;
 import java.util.UUID;
 import org.jetbrains.annotations.NotNull;
+import redis.clients.jedis.exceptions.JedisConnectionException;
 import redis.clients.jedis.params.SetParams;
 
-/** Arrivals kept in Redis, one short-lived key per moving player. */
+/**
+ * Arrivals kept in Redis, one short-lived key per moving player.
+ *
+ * <p>Only Redis being unreachable is passed over in silence, because the subscription reports
+ * that. Anything else is thrown for the caller to log: a refused password or a command this Redis
+ * does not know would otherwise leave every move ending at spawn with nothing to say why.
+ */
 public final class RedisArrivals implements Arrivals {
 
     public static final int DEFAULT_TTL_SECONDS = 60;
@@ -24,13 +31,25 @@ public final class RedisArrivals implements Arrivals {
     }
 
     @Override
-    public void put(@NotNull UUID mover, @NotNull Arrival arrival) {
-        this.redis.client().set(PREFIX + mover, toJson(arrival), SetParams.setParams().ex(this.ttlSeconds));
+    public boolean put(@NotNull UUID mover, @NotNull Arrival arrival) {
+        try {
+            this.redis.client().set(PREFIX + mover, toJson(arrival), SetParams.setParams().ex(this.ttlSeconds));
+            return true;
+        } catch (JedisConnectionException ex) {
+            // The subscription loop already reports the outage.
+            return false;
+        }
     }
 
     @Override
     public @NotNull Optional<Arrival> take(@NotNull UUID mover) {
-        return Optional.ofNullable(this.redis.client().getDel(PREFIX + mover)).map(RedisArrivals::fromJson);
+        try {
+            return Optional.ofNullable(this.redis.client().getDel(PREFIX + mover)).map(RedisArrivals::fromJson);
+        } catch (JedisConnectionException ex) {
+            // The subscription loop already reports the outage. Someone sent here just before it stays
+            // where they joined.
+            return Optional.empty();
+        }
     }
 
     private static @NotNull String toJson(@NotNull Arrival arrival) {

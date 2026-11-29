@@ -1,5 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
+import com.minecraftcitiesnetwork.tickers.LoggedFailure;
+import com.minecraftcitiesnetwork.tickers.RecordingLog;
 import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
 import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import com.minecraftcitiesnetwork.tickers.network.Arrival;
@@ -14,6 +16,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
+import java.util.logging.Level;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +34,7 @@ class MoverTest extends AbstractDatabaseTest {
                     "survival", new ServerAddress("survival.example", 25566)));
     private final UUID staff = UUID.randomUUID();
     private final UUID owner = UUID.randomUUID();
+    private final RecordingLog log = new RecordingLog();
     private ReturnPointStore points;
     private Mover mover;
     private ReturnService returns;
@@ -39,10 +44,11 @@ class MoverTest extends AbstractDatabaseTest {
         this.points = new ReturnPointStore(database);
         Clock clock = Clock.fixed(Instant.parse("2026-11-21T12:00:00Z"), ZoneOffset.UTC);
         this.mover = new Mover(this.presence, this.arrivals, this.points, this.network, this.target, clock,
-                Runnable::run, Runnable::run);
+                Runnable::run, Runnable::run, this.log.logger());
         this.returns = new ReturnService(this.arrivals, this.points, this.network, this.target, Runnable::run,
-                Runnable::run);
+                Runnable::run, this.log.logger());
         this.target.places.put(this.staff, HERE);
+        this.target.local.add(this.staff);
     }
 
     @Test
@@ -105,7 +111,94 @@ class MoverTest extends AbstractDatabaseTest {
         Assertions.assertEquals(new MoveResult.Unavailable(), this.mover.moveTo(this.staff, this.owner, 7).join());
     }
 
+    @Test
+    void justAfterRedisComesBackAnOwnerWhoCannotBeFoundIsNotCalledOffline() {
+        // Presence is readable again but still empty: no server has reported its players yet.
+        this.presence.settled = false;
+
+        Assertions.assertEquals(new MoveResult.Unavailable(), this.mover.moveTo(this.staff, this.owner, 7).join());
+    }
+
+    @Test
+    void whenTheDestinationCannotBeHandedOverNothingIsSavedAndNobodyIsSent() {
+        this.presence.online(this.owner, "survival");
+        this.arrivals.reachable = false;
+
+        Assertions.assertEquals(new MoveResult.Unavailable(), this.mover.moveTo(this.staff, this.owner, 7).join());
+
+        // Sent anyway, they would arrive at the other server's spawn with nowhere to go back to.
+        Assertions.assertTrue(this.target.done.isEmpty());
+        Assertions.assertTrue(this.points.find(this.staff).isEmpty());
+    }
+
+    @Test
+    void aDestinationRedisRefusesToTakeIsLoggedAndNobodyIsSent() {
+        this.presence.online(this.owner, "survival");
+        IllegalStateException refused = new IllegalStateException("NOAUTH");
+        this.arrivals.beforeUse = () -> {
+            throw refused;
+        };
+
+        CompletionException thrown = Assertions.assertThrows(CompletionException.class,
+                () -> this.mover.moveTo(this.staff, this.owner, 7).join());
+
+        Assertions.assertInstanceOf(LoggedFailure.class, thrown.getCause());
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+        Assertions.assertSame(refused, this.log.records().getFirst().getThrown());
+        Assertions.assertTrue(this.target.done.isEmpty());
+    }
+
+    @Test
+    void aWayBackRedisRefusesToTakeIsLoggedAndTheReturnPointIsKept() {
+        Place survival = new Place("survival", "world", 1, 2, 3, 4f, 5f);
+        this.points.saveIfAbsent(this.staff, survival, Instant.parse("2026-11-21T12:00:00Z"));
+        this.arrivals.beforeUse = () -> {
+            throw new IllegalStateException("NOAUTH");
+        };
+
+        CompletionException thrown = Assertions.assertThrows(CompletionException.class,
+                () -> this.returns.returnBack(this.staff).join());
+
+        Assertions.assertInstanceOf(LoggedFailure.class, thrown.getCause());
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+        Assertions.assertEquals(Optional.of(survival), this.points.find(this.staff));
+    }
+
+    @Test
+    void aStaffMemberWhoLeftBeforeTheyCouldBeSentIsNotSent() {
+        this.presence.online(this.owner, "survival");
+        this.target.local.remove(this.staff);
+
+        this.mover.moveTo(this.staff, this.owner, 7).join();
+
+        Assertions.assertTrue(this.target.done.isEmpty());
+    }
+
     // --- returning
+
+    @Test
+    void whenTheWayBackCannotBeHandedOverTheReturnPointIsKept() {
+        Place survival = new Place("survival", "world", 1, 2, 3, 4f, 5f);
+        this.points.saveIfAbsent(this.staff, survival, Instant.parse("2026-11-21T12:00:00Z"));
+        this.arrivals.reachable = false;
+
+        Assertions.assertEquals(new ReturnResult.Unavailable(), this.returns.returnBack(this.staff).join());
+
+        Assertions.assertTrue(this.target.done.isEmpty());
+        Assertions.assertEquals(Optional.of(survival), this.points.find(this.staff));
+    }
+
+    @Test
+    void aStaffMemberWhoLeftBeforeTheyCouldBeTakenBackKeepsTheirReturnPoint() {
+        Place survival = new Place("survival", "world", 1, 2, 3, 4f, 5f);
+        this.points.saveIfAbsent(this.staff, survival, Instant.parse("2026-11-21T12:00:00Z"));
+        this.target.local.remove(this.staff);
+
+        this.returns.returnBack(this.staff).join();
+
+        Assertions.assertTrue(this.target.done.isEmpty());
+        Assertions.assertEquals(Optional.of(survival), this.points.find(this.staff));
+    }
 
     @Test
     void returningOnTheSameServerTeleportsBackAndForgetsThePoint() {
@@ -130,7 +223,8 @@ class MoverTest extends AbstractDatabaseTest {
 
         Assertions.assertEquals(Map.of(this.staff, new Arrival.ToPlace(survival)), this.arrivals.waiting);
         Assertions.assertEquals(List.of("transfer " + this.staff + " to survival.example:25566"), this.target.done);
-        Assertions.assertTrue(this.points.find(this.staff).isEmpty());
+        // Kept until they arrive: sending them is not the same as their getting there.
+        Assertions.assertEquals(Optional.of(survival), this.points.find(this.staff));
     }
 
     @Test
@@ -140,32 +234,5 @@ class MoverTest extends AbstractDatabaseTest {
 
         Assertions.assertEquals(new ReturnResult.PlaceGone(), this.returns.returnBack(this.staff).join());
         Assertions.assertTrue(this.points.find(this.staff).isEmpty());
-    }
-
-    // --- arriving
-
-    @Test
-    void anArrivingStaffMemberIsTakenToTheOwnerOrThePlaceOnce() {
-        this.target.local.add(this.owner);
-        ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, Runnable::run, Runnable::run);
-        this.arrivals.put(this.staff, new Arrival.ToPlayer(7, this.owner));
-
-        listener.arrived(this.staff);
-        listener.arrived(this.staff);
-
-        Assertions.assertEquals(List.of("teleport " + this.staff + " to player " + this.owner), this.target.done);
-        this.arrivals.put(this.staff, new Arrival.ToPlace(HERE));
-        listener.arrived(this.staff);
-        Assertions.assertEquals(2, this.target.done.size());
-    }
-
-    @Test
-    void anArrivalWhoseOwnerHasLeftThisServerDoesNothing() {
-        ArrivalListener listener = new ArrivalListener(this.arrivals, this.target, Runnable::run, Runnable::run);
-        this.arrivals.put(this.staff, new Arrival.ToPlayer(7, this.owner));
-
-        listener.arrived(this.staff);
-
-        Assertions.assertTrue(this.target.done.isEmpty());
     }
 }

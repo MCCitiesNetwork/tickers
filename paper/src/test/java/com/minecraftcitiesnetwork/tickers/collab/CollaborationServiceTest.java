@@ -26,6 +26,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -78,7 +79,7 @@ class CollaborationServiceTest extends AbstractDatabaseTest {
     }
 
     private void staffOnline(@NotNull UUID staff, @NotNull String tier) {
-        this.presence.touch(staff, new PresenceEntry("survival", true, Optional.of(tier), true));
+        this.presence.touchAll(Map.of(staff, new PresenceEntry("survival", true, Optional.of(tier), true)));
     }
 
     private @NotNull List<TicketEventType> types() {
@@ -100,6 +101,18 @@ class CollaborationServiceTest extends AbstractDatabaseTest {
         Assertions.assertEquals(this.lead.toString(), message.data().get(TicketEventMessage.FROM));
         Assertions.assertEquals(this.other.toString(), message.data().get(TicketEventMessage.TO));
         Assertions.assertEquals(Optional.of(this.other), message.ticket().lead());
+    }
+
+    @Test
+    void aStaffMemberIsHandlingTheTicketTheyLeadOrHelpOnAndNoOther() {
+        long ticketId = claimed();
+        Assertions.assertTrue(this.mentors.add(this.other, this.lead, Optional.empty()).join());
+        this.service.join(this.other, "Senior", this.owner, false).join();
+
+        Assertions.assertTrue(this.service.isHandling(this.lead, ticketId).join());
+        Assertions.assertTrue(this.service.isHandling(this.other, ticketId).join());
+        Assertions.assertFalse(this.service.isHandling(this.lead, ticketId + 1).join());
+        Assertions.assertFalse(this.service.isHandling(UUID.randomUUID(), ticketId).join());
     }
 
     @Test
@@ -207,6 +220,63 @@ class CollaborationServiceTest extends AbstractDatabaseTest {
         EscalationOptions.Available available = Assertions.assertInstanceOf(EscalationOptions.Available.class, options);
         Assertions.assertEquals("moderator", available.tier().id());
         Assertions.assertEquals(List.of(new EscalationCandidate(free, "survival")), available.candidates());
+        Assertions.assertTrue(this.published.isEmpty());
+    }
+
+    @Test
+    void justAfterRedisComesBackNobodyIsCalledOfflineOrUnavailable() {
+        claimed();
+        // Presence is readable again but still empty: no server has reported its players yet.
+        this.presence.settled = false;
+
+        // An empty list of candidates would be a guess, not a fact.
+        Assertions.assertInstanceOf(EscalationOptions.Unavailable.class,
+                this.service.escalationOptions(this.lead, "Mod", Optional.of("helper")).join());
+        Assertions.assertFalse(types().contains(TicketEventType.ESCALATION_UNAVAILABLE));
+        // Whether the other staff member is online is not known, so they are not called offline.
+        Assertions.assertInstanceOf(TransferResult.Unavailable.class,
+                this.service.transfer(this.lead, "Mod", this.other).join());
+    }
+
+    @Test
+    void whenPresenceCannotBeReadNobodyIsCalledUnavailableForAnEscalation() {
+        claimed();
+        staffOnline(this.other, "moderator");
+        // Settled, and the read itself fails: an empty list of candidates would be a guess.
+        this.presence.readable = false;
+
+        Assertions.assertInstanceOf(EscalationOptions.Unavailable.class,
+                this.service.escalationOptions(this.lead, "Mod", Optional.of("helper")).join());
+        Assertions.assertFalse(types().contains(TicketEventType.ESCALATION_UNAVAILABLE));
+    }
+
+    @Test
+    void justAfterRedisComesBackSomeoneWhoHasBeenReportedIsTakenAtTheirWord() {
+        claimed();
+        this.presence.settled = false;
+
+        // Present and not staff: that much is known, however few have been reported.
+        this.presence.online(this.other, "lobby");
+        Assertions.assertInstanceOf(TransferResult.NotStaff.class,
+                this.service.transfer(this.lead, "Mod", this.other).join());
+
+        staffOnline(this.other, "moderator");
+        EscalationOptions.Available available = Assertions.assertInstanceOf(EscalationOptions.Available.class,
+                this.service.escalationOptions(this.lead, "Mod", Optional.of("helper")).join());
+        Assertions.assertEquals(List.of(new EscalationCandidate(this.other, "survival")), available.candidates());
+        Assertions.assertInstanceOf(TransferResult.Transferred.class,
+                this.service.transfer(this.lead, "Mod", this.other).join());
+    }
+
+    @Test
+    void whilePresenceCannotBeReadATicketIsHandedToNobody() {
+        claimed();
+        staffOnline(this.other, "helper");
+        this.presence.healthy = false;
+
+        // Nothing says they are staff, and a ticket is never handed over on a guess.
+        Assertions.assertInstanceOf(TransferResult.Unavailable.class,
+                this.service.transfer(this.lead, "Mod", this.other).join());
         Assertions.assertTrue(this.published.isEmpty());
     }
 

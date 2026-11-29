@@ -1,15 +1,13 @@
 package com.minecraftcitiesnetwork.tickers.collab;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.storage.MentorStore;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
-import java.util.function.Supplier;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -23,15 +21,13 @@ public final class MentorService {
 
     private final MentorStore store;
     private final Clock clock;
-    private final Executor dbExecutor;
-    private final Logger logger;
+    private final LoggedTasks tasks;
 
     public MentorService(@NotNull MentorStore store, @NotNull Clock clock, @NotNull Executor dbExecutor,
                          @NotNull Logger logger) {
         this.store = store;
         this.clock = clock;
-        this.dbExecutor = dbExecutor;
-        this.logger = logger;
+        this.tasks = new LoggedTasks(dbExecutor, logger);
     }
 
     /**
@@ -43,25 +39,16 @@ public final class MentorService {
         if (mentor.equals(mentee)) {
             return CompletableFuture.completedFuture(false);
         }
-        return async("add a mentorship", () -> this.store.add(mentor, mentee, by.orElse(null), this.clock.instant()));
+        return this.tasks.supply("add a mentorship",
+                () -> this.store.add(mentor, mentee, by.orElse(null), this.clock.instant()));
     }
 
     /** @return whether there was one to remove */
     public @NotNull CompletableFuture<Boolean> remove(@NotNull UUID mentor, @NotNull UUID mentee) {
-        return async("remove a mentorship", () -> this.store.remove(mentor, mentee));
+        return this.tasks.supply("remove a mentorship", () -> this.store.remove(mentor, mentee));
     }
 
     public @NotNull CompletableFuture<List<MentorshipEntry>> list() {
-        return async("list mentorships", this.store::all);
-    }
-
-    private <T> @NotNull CompletableFuture<T> async(@NotNull String what, @NotNull Supplier<T> work) {
-        return CompletableFuture.supplyAsync(work, this.dbExecutor).whenComplete((result, thrown) -> {
-            if (thrown != null) {
-                Throwable cause = thrown instanceof CompletionException && thrown.getCause() != null
-                        ? thrown.getCause() : thrown;
-                this.logger.log(Level.SEVERE, "Could not " + what + ".", cause);
-            }
-        });
+        return this.tasks.supply("list mentorships", this.store::all);
     }
 }

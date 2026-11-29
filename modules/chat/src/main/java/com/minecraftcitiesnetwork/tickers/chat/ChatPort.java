@@ -21,7 +21,4 @@ public interface ChatPort {
 
     /** Sends a line to a player on this server. Does nothing if they are not here. */
     void tell(@NotNull UUID player, @NotNull Component message);
-
-    /** The player's name as chat shows it; their UUID's start if they are not here. */
-    @NotNull String nameOf(@NotNull UUID player);
 }

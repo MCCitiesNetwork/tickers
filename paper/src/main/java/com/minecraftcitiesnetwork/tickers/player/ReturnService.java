@@ -1,5 +1,6 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
 import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import com.minecraftcitiesnetwork.tickers.network.Arrival;
@@ -9,6 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -21,33 +23,33 @@ public final class ReturnService {
     private final ReturnPointStore returnPoints;
     private final NetworkSettings network;
     private final MoveTarget target;
-    private final Executor ioExecutor;
     private final Executor mainThread;
+    private final LoggedTasks tasks;
 
     public ReturnService(@NotNull Arrivals arrivals, @NotNull ReturnPointStore returnPoints,
                          @NotNull NetworkSettings network, @NotNull MoveTarget target, @NotNull Executor ioExecutor,
-                         @NotNull Executor mainThread) {
+                         @NotNull Executor mainThread, @NotNull Logger logger) {
         this.arrivals = arrivals;
         this.returnPoints = returnPoints;
         this.network = network;
         this.target = target;
-        this.ioExecutor = ioExecutor;
         this.mainThread = mainThread;
+        this.tasks = new LoggedTasks(ioExecutor, logger);
     }
 
     /** Whether there is somewhere to go back to, which decides whether the offer is shown. */
     public @NotNull CompletableFuture<Boolean> hasReturnPoint(@NotNull UUID staff) {
-        return CompletableFuture.supplyAsync(() -> this.returnPoints.find(staff).isPresent(), this.ioExecutor);
+        return this.tasks.supply("look for a return point", () -> this.returnPoints.find(staff).isPresent());
     }
 
     /** Forgets the saved place, because a new ticket is starting and it belongs to an earlier one. */
     public @NotNull CompletableFuture<Void> forget(@NotNull UUID staff) {
-        return CompletableFuture.runAsync(() -> this.returnPoints.clear(staff), this.ioExecutor);
+        return this.tasks.run("forget an old return point", () -> this.returnPoints.clear(staff));
     }
 
     /** The future completes on the main thread. */
     public @NotNull CompletableFuture<ReturnResult> returnBack(@NotNull UUID staff) {
-        return CompletableFuture.supplyAsync(() -> prepare(staff), this.ioExecutor)
+        return this.tasks.supply("take a staff member back", () -> prepare(staff))
                 .thenApplyAsync(prepared -> finish(staff, prepared), this.mainThread);
     }
 
@@ -57,22 +59,37 @@ public final class ReturnService {
             return new Prepared(new ReturnResult.NoReturnPoint(), Optional.empty(), Optional.empty());
         }
         Place place = saved.get();
-        // Forgotten before the move: a place that cannot be reached is not worth offering again.
-        this.returnPoints.clear(staff);
         if (place.server().equals(this.network.serverId())) {
             return new Prepared(new ReturnResult.Returned(), Optional.of(place), Optional.empty());
         }
         ServerAddress address = this.network.servers().get(place.server());
         if (address == null) {
+            // A place that cannot be reached is not worth offering again.
+            this.returnPoints.clearIfStill(staff, place);
             return new Prepared(new ReturnResult.UnknownServer(place.server()), Optional.empty(), Optional.empty());
         }
-        this.arrivals.put(staff, new Arrival.ToPlace(place));
+        if (!this.arrivals.put(staff, new Arrival.ToPlace(place))) {
+            return new Prepared(new ReturnResult.Unavailable(), Optional.empty(), Optional.empty());
+        }
         return new Prepared(new ReturnResult.Transferring(place.server()), Optional.empty(), Optional.of(address));
     }
 
+    /**
+     * Main thread. A return point on this server is forgotten as they are taken to it. One on
+     * another server is forgotten there, when they arrive: sending them is not their getting there.
+     */
     private @NotNull ReturnResult finish(@NotNull UUID staff, @NotNull Prepared prepared) {
-        if (prepared.here().isPresent() && !this.target.teleportToPlace(staff, prepared.here().get())) {
-            return new ReturnResult.PlaceGone();
+        if (!this.target.isLocal(staff)) {
+            // They left while this was being prepared, and keep their return point.
+            return prepared.result();
+        }
+        if (prepared.here().isPresent()) {
+            // Whether or not its world still exists: a place that cannot be reached is not worth offering again.
+            Place here = prepared.here().get();
+            this.tasks.run("forget a used return point", () -> this.returnPoints.clearIfStill(staff, here));
+            if (!this.target.teleportToPlace(staff, here)) {
+                return new ReturnResult.PlaceGone();
+            }
         }
         prepared.address().ifPresent(address -> this.target.transfer(staff, address.host(), address.port()));
         return prepared.result();

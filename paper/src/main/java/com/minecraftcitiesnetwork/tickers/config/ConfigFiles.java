@@ -1,7 +1,11 @@
 package com.minecraftcitiesnetwork.tickers.config;
 
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -37,19 +41,22 @@ public final class ConfigFiles {
         Path live = this.dataFolder.resolve(name + ".yml");
         Path reference = this.dataFolder.resolve("defaults").resolve(name + ".yml");
         Files.createDirectories(reference.getParent());
+        byte[] bytes;
         try (InputStream bundled = this.bundledResource.apply(name + ".yml")) {
             if (bundled == null) {
                 throw new IOException("No bundled " + name + ".yml in the jar");
             }
-            byte[] bytes = bundled.readAllBytes();
-            // The reference copy is rewritten on every start; the live file only when absent.
-            Files.write(reference, bytes);
-            if (Files.notExists(live)) {
-                Files.write(live, bytes);
-            }
+            bytes = bundled.readAllBytes();
+        }
+        // The reference copy is rewritten on every start; the live file only when absent.
+        Files.write(reference, bytes);
+        if (Files.notExists(live)) {
+            Files.write(live, bytes);
         }
         ConfigurationNode operator = yamlLoader().path(live).build().load();
-        ConfigurationNode defaults = yamlLoader().path(reference).build().load();
+        // From memory, not read back from the reference copy: nothing can then see that file half-written.
+        ConfigurationNode defaults = yamlLoader().source(() -> new BufferedReader(new InputStreamReader(
+                new ByteArrayInputStream(bytes), StandardCharsets.UTF_8))).build().load();
         List<String> missing = ConfigKeyGaps.missingKeys(defaults, operator);
         if (!missing.isEmpty()) {
             this.logger.warning(name + ".yml is missing keys added in this version: " + missing

@@ -1,6 +1,7 @@
 package com.minecraftcitiesnetwork.tickers.network;
 
 import com.minecraftcitiesnetwork.pluginInfrastructure.configurate.MessageContainer;
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.event.PointsEarnedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketCancelledEvent;
@@ -37,14 +38,19 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Turns a ticket event into what this server's players see and hear, then fires the matching
@@ -54,6 +60,11 @@ import org.jetbrains.annotations.NotNull;
  * <p>The player a ticket is about, such as a reported player, is never sent anything.
  */
 public final class EventDelivery {
+
+    /** Long enough for a slow database, short enough that one stuck lookup does not stall alerts. */
+    static final Duration DEFAULT_LOOKUP_TIMEOUT = Duration.ofSeconds(5);
+    /** How many name lookups in a row must work before a run of failures counts as over. */
+    static final int LOOKUPS_TO_RECOVER = 3;
 
     private final LocalPlayers players;
     private final MessageContainer messages;
@@ -68,6 +79,15 @@ public final class EventDelivery {
     private final Predicate<UUID> onDuty;
     private final BiConsumer<UUID, Ticket> handlingStarted;
     private final Function<String, Component> tierLabel;
+    private final Logger logger;
+    private final Duration lookupTimeout;
+    /** Guards the two fields after it. */
+    private final Object lookupHealth = new Object();
+    private boolean namesFailing;
+    private int workedInARow;
+    private final Object deliveryOrder = new Object();
+    /** Done once the latest event has been handed to the main thread. Guarded by {@link #deliveryOrder}. */
+    private CompletableFuture<Void> lastHandedOver = CompletableFuture.completedFuture(null);
 
     /**
      * @param categoryLabel how a category id is shown, in its own colour
@@ -85,7 +105,20 @@ public final class EventDelivery {
                          @NotNull String serverId, @NotNull Executor mainThread, @NotNull Clock clock,
                          @NotNull Consumer<UUID> handlingEnded, @NotNull Predicate<UUID> onDuty,
                          @NotNull BiConsumer<UUID, Ticket> handlingStarted,
-                         @NotNull Function<String, Component> tierLabel) {
+                         @NotNull Function<String, Component> tierLabel, @NotNull Logger logger) {
+        this(players, messages, names, settings, categoryLabel, firer, serverId, mainThread, clock, handlingEnded,
+                onDuty, handlingStarted, tierLabel, logger, DEFAULT_LOOKUP_TIMEOUT);
+    }
+
+    /** @param lookupTimeout how long a name lookup may take before the event is delivered without names */
+    EventDelivery(@NotNull LocalPlayers players, @NotNull MessageContainer messages,
+                  @NotNull NameResolver names, @NotNull AtomicReference<TicketSettings> settings,
+                  @NotNull Function<String, Component> categoryLabel, @NotNull Consumer<TicketEvent> firer,
+                  @NotNull String serverId, @NotNull Executor mainThread, @NotNull Clock clock,
+                  @NotNull Consumer<UUID> handlingEnded, @NotNull Predicate<UUID> onDuty,
+                  @NotNull BiConsumer<UUID, Ticket> handlingStarted,
+                  @NotNull Function<String, Component> tierLabel, @NotNull Logger logger,
+                  @NotNull Duration lookupTimeout) {
         this.players = players;
         this.messages = messages;
         this.names = names;
@@ -99,9 +132,17 @@ public final class EventDelivery {
         this.onDuty = onDuty;
         this.handlingStarted = handlingStarted;
         this.tierLabel = tierLabel;
+        this.logger = logger;
+        this.lookupTimeout = lookupTimeout;
     }
 
-    /** Looks up the names the event needs, then delivers on the main thread. Safe from any thread. */
+    /**
+     * Looks up the names the event needs, then delivers on the main thread. Safe from any thread.
+     *
+     * <p>Events are delivered in the order they arrive here, whichever lookup finishes first. A
+     * service publishes a run of events from one thread, and Redis hands them over in order, so that
+     * is the order they happened in.
+     */
     public void deliver(@NotNull TicketEventMessage message) {
         Set<UUID> toResolve = new HashSet<>();
         toResolve.add(message.ticket().owner());
@@ -110,7 +151,70 @@ public final class EventDelivery {
         for (String key : List.of(TicketEventMessage.FROM, TicketEventMessage.TO, TicketEventMessage.HELPER)) {
             toResolve.addAll(message.uuids(key));
         }
-        this.names.namesOf(toResolve).thenAcceptAsync(resolved -> deliverNow(message, resolved), this.mainThread);
+        // Started now, so lookups overlap; each is only handed on once the one before it has been.
+        CompletableFuture<Map<UUID, Optional<String>>> lookup = namesFor(toResolve);
+        synchronized (this.deliveryOrder) {
+            // The main thread runs what it is given in the order given, so the chain need not wait
+            // for a delivery to run, only for it to be handed over.
+            this.lastHandedOver = this.lastHandedOver
+                    .thenCombine(lookup, (previous, resolved) -> resolved)
+                    .thenAccept(resolved -> this.mainThread.execute(() -> deliverLogged(message, resolved)))
+                    // Never left failed: the next event is chained onto this one.
+                    .exceptionally(thrown -> {
+                        logUndelivered(message, thrown);
+                        return null;
+                    });
+        }
+    }
+
+    private void deliverLogged(@NotNull TicketEventMessage message, @NotNull Map<UUID, Optional<String>> resolved) {
+        try {
+            deliverNow(message, resolved);
+        } catch (RuntimeException ex) {
+            logUndelivered(message, ex);
+        }
+    }
+
+    private void logUndelivered(@NotNull TicketEventMessage message, @NotNull Throwable thrown) {
+        this.logger.log(Level.SEVERE, "Could not deliver a " + message.type() + " ticket event.",
+                LoggedTasks.cause(thrown));
+    }
+
+    /** The names, or none of them when the lookup fails: an event is delivered either way. */
+    private @NotNull CompletableFuture<Map<UUID, Optional<String>>> namesFor(@NotNull Set<UUID> players) {
+        // Composed, so that a resolver that throws counts as a failed lookup too.
+        return CompletableFuture.completedFuture(players).thenCompose(this.names::namesOf)
+                // Another plugin may be answering, and deliveries wait for each other.
+                .orTimeout(this.lookupTimeout.toMillis(), TimeUnit.MILLISECONDS)
+                .whenComplete((resolved, thrown) -> noteLookup(thrown))
+                .exceptionally(thrown -> Map.of());
+    }
+
+    /**
+     * One warning for a run of failed lookups, not one for each event. The run is over only once
+     * several lookups in a row have worked: when lookups take about as long as they are allowed,
+     * some fail and some do not, and each change would otherwise be logged.
+     */
+    private void noteLookup(@Nullable Throwable thrown) {
+        boolean recovered = false;
+        boolean newlyFailing = false;
+        synchronized (this.lookupHealth) {
+            if (thrown != null) {
+                newlyFailing = !this.namesFailing;
+                this.namesFailing = true;
+                this.workedInARow = 0;
+            } else if (this.namesFailing && ++this.workedInARow >= LOOKUPS_TO_RECOVER) {
+                this.namesFailing = false;
+                recovered = true;
+            }
+        }
+        if (recovered) {
+            this.logger.info("Names can be looked up again. Ticket alerts show them as usual.");
+        } else if (newlyFailing) {
+            // Logged where it happened, its cause is in the log already.
+            this.logger.log(Level.WARNING, "Could not look up the names for a ticket event. Until it works"
+                    + " again, alerts show short ids in their place.", LoggedTasks.unloggedCause(thrown).orElse(null));
+        }
     }
 
     private void deliverNow(@NotNull TicketEventMessage message, @NotNull Map<UUID, Optional<String>> resolved) {

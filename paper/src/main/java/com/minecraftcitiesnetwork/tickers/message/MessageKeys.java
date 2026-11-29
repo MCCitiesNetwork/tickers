@@ -68,7 +68,9 @@ public final class MessageKeys {
     public static final String LIST_SUSPENDED_ROW = "list.suspended-row";
     public static final String LIST_ONLINE = "list.online";
     public static final String LIST_OFFLINE = "list.offline";
+    public static final String LIST_UNKNOWN = "list.unknown";
     public static final String LIST_NO_SERVER = "list.no-server";
+    public static final String LIST_UNKNOWN_SERVER = "list.unknown-server";
     public static final String LIST_EMPTY = "list.empty";
     public static final String CLAIM_CLAIMED = "claim.claimed";
     public static final String CLAIM_ALREADY_CLAIMED = "claim.already-claimed";
@@ -94,6 +96,7 @@ public final class MessageKeys {
     public static final String HANDLING_NO_RETURN = "handling.no-return";
     public static final String HANDLING_RETURN_UNKNOWN_SERVER = "handling.return-unknown-server";
     public static final String HANDLING_RETURN_GONE = "handling.return-gone";
+    public static final String HANDLING_RETURN_UNAVAILABLE = "handling.return-unavailable";
     public static final String HANDLING_DROPPED = "handling.dropped";
     public static final String HANDLING_CLOSED = "handling.closed";
     public static final String INFO_HEADER = "info.header";
@@ -114,6 +117,7 @@ public final class MessageKeys {
     public static final String TRANSFER_TARGET_IS_OWNER = "transfer.target-is-owner";
     public static final String TRANSFER_TARGET_OWN_TICKET = "transfer.target-own-ticket";
     public static final String TRANSFER_NOT_STAFF = "transfer.not-staff";
+    public static final String TRANSFER_UNAVAILABLE = "transfer.unavailable";
     public static final String JOIN_DONE = "join.done";
     public static final String JOIN_NOT_MENTOR = "join.not-mentor";
     public static final String JOIN_OWN_TICKET = "join.own-ticket";

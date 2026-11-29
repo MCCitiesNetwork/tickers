@@ -11,13 +11,24 @@ public final class FakeArrivals implements Arrivals {
 
     public final Map<UUID, Arrival> waiting = new HashMap<>();
 
+    /** False while Redis cannot be reached. */
+    public boolean reachable = true;
+    /** Runs before each use, for a test to make Redis refuse a command. */
+    public Runnable beforeUse = () -> { };
+
     @Override
-    public void put(@NotNull UUID mover, @NotNull Arrival arrival) {
-        this.waiting.put(mover, arrival);
+    public boolean put(@NotNull UUID mover, @NotNull Arrival arrival) {
+        this.beforeUse.run();
+        if (this.reachable) {
+            this.waiting.put(mover, arrival);
+        }
+        return this.reachable;
     }
 
     @Override
     public @NotNull Optional<Arrival> take(@NotNull UUID mover) {
+        this.beforeUse.run();
         return Optional.ofNullable(this.waiting.remove(mover));
     }
+
 }

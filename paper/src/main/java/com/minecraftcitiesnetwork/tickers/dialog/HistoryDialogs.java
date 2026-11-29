@@ -21,6 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
@@ -39,11 +40,12 @@ public final class HistoryDialogs {
     private final TicketReplies ticketReplies;
     private final TranscriptService transcripts;
     private final Executor mainThread;
+    private final Logger logger;
 
     public HistoryDialogs(@NotNull DialogRenderer renderer, @NotNull StatsService stats, @NotNull TicketDetails details,
                           @NotNull NameResolver names, @NotNull StatsReplies statsReplies,
                           @NotNull TicketReplies ticketReplies, @NotNull TranscriptService transcripts,
-                          @NotNull Executor mainThread) {
+                          @NotNull Executor mainThread, @NotNull Logger logger) {
         this.renderer = renderer;
         this.stats = stats;
         this.details = details;
@@ -52,6 +54,7 @@ public final class HistoryDialogs {
         this.ticketReplies = ticketReplies;
         this.transcripts = transcripts;
         this.mainThread = mainThread;
+        this.logger = logger;
     }
 
     public void open(@NotNull Player staff, int page) {
@@ -79,7 +82,7 @@ public final class HistoryDialogs {
                 staff.showDialog(this.renderer.queuePage(model, (viewer, ticketId) -> openTicket(viewer, ticketId, page),
                         this::open));
             }
-        }, this.mainThread).exceptionally(thrown -> failed(staff));
+        }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
     private void openTicket(@NotNull Player staff, long ticketId, int page) {
@@ -111,7 +114,7 @@ public final class HistoryDialogs {
             if (staff.isOnline()) {
                 show.run();
             }
-        }, this.mainThread).exceptionally(thrown -> failed(staff));
+        }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
     /**
@@ -128,7 +131,7 @@ public final class HistoryDialogs {
                         staff.showDialog(this.renderer.ticketDetail(lines.getFirst(), lines.subList(1, lines.size()),
                                 null, null, onBack));
                     }
-                }, this.mainThread).exceptionally(thrown -> failed(staff));
+                }, this.mainThread).exceptionally(thrown -> failed(staff, thrown));
     }
 
     /** Asks before resetting a staff member's stats, then resets them. */
@@ -143,15 +146,11 @@ public final class HistoryDialogs {
                         confirmer.sendMessage(this.statsReplies.resetDone(targetName));
                     }
                 }, this.mainThread)
-                .exceptionally(thrown -> failed(confirmer))));
+                .exceptionally(thrown -> failed(confirmer, thrown))));
     }
 
-    private Void failed(@NotNull Player staff) {
-        this.mainThread.execute(() -> {
-            if (staff.isOnline()) {
-                staff.sendMessage(this.statsReplies.message(MessageKeys.COMMON_ERROR));
-            }
-        });
-        return null;
+    private Void failed(@NotNull Player staff, @NotNull Throwable thrown) {
+        return DialogFailures.report(this.logger, this.mainThread, staff,
+                () -> this.statsReplies.message(MessageKeys.COMMON_ERROR), thrown);
     }
 }

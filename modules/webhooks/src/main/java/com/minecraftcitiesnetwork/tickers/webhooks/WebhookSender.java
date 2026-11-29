@@ -7,9 +7,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
@@ -31,9 +36,12 @@ public final class WebhookSender {
     private final ScheduledExecutorService executor;
     private final long firstRetryMillis;
     private final Logger logger;
+    /** The posts neither accepted nor given up on yet. */
+    private final Set<CompletableFuture<Boolean>> unfinished = ConcurrentHashMap.newKeySet();
+    private volatile boolean closed;
 
     /**
-     * @param executor         runs the requests and their retries; the caller shuts it down
+     * @param executor         runs the requests and their retries; the caller shuts it down, then calls {@link #close}
      * @param firstRetryMillis the wait before the first retry of a failure; it doubles each time
      */
     public WebhookSender(@NotNull ScheduledExecutorService executor, long firstRetryMillis, @NotNull Logger logger) {
@@ -47,8 +55,27 @@ public final class WebhookSender {
     public @NotNull CompletableFuture<Boolean> send(@NotNull String webhookName, @NotNull URI url,
                                                     @NotNull String json) {
         CompletableFuture<Boolean> done = new CompletableFuture<>();
-        attempt(webhookName, url, json, 0, done);
+        this.unfinished.add(done);
+        done.whenComplete((posted, thrown) -> this.unfinished.remove(done));
+        if (this.closed) {
+            done.complete(false);
+        } else {
+            attempt(webhookName, url, json, 0, done);
+        }
         return done;
+    }
+
+    /**
+     * Gives up on every post not finished yet and closes the connection to Discord, for when the
+     * module stops. A retry that was waiting for its turn, or a request cut off with the pool, would
+     * otherwise never say how it ended. Nothing is logged about a post after this.
+     */
+    public void close() {
+        this.closed = true;
+        // A post added while this runs sees closed, or is in the set by now: either way it ends.
+        List.copyOf(this.unfinished).forEach(done -> done.complete(false));
+        // The client is this sender's own. Its requests still on their way are cut off.
+        this.client.shutdownNow();
     }
 
     private void attempt(@NotNull String name, @NotNull URI url, @NotNull String json, int retries,
@@ -57,6 +84,11 @@ public final class WebhookSender {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build();
         this.client.sendAsync(request, HttpResponse.BodyHandlers.ofString()).whenComplete((response, thrown) -> {
+            if (this.closed) {
+                // Already given up on by close: a request cut off by the module stopping is not reported.
+                done.complete(false);
+                return;
+            }
             if (thrown == null && response.statusCode() < 300) {
                 done.complete(true);
                 return;
@@ -72,9 +104,30 @@ public final class WebhookSender {
                 return;
             }
             long waitMillis = limited ? retryAfterMillis(response.body()) : this.firstRetryMillis << retries;
-            this.executor.schedule(() -> attempt(name, url, json, retries + 1, done), waitMillis,
-                    TimeUnit.MILLISECONDS);
+            retryLater(name, url, json, retries + 1, done, waitMillis);
         });
+    }
+
+    /**
+     * Whatever goes wrong here would otherwise end up in a future nobody looks at, and the post
+     * would neither succeed nor be reported as given up.
+     */
+    private void retryLater(@NotNull String name, @NotNull URI url, @NotNull String json, int retries,
+                            @NotNull CompletableFuture<Boolean> done, long waitMillis) {
+        try {
+            this.executor.schedule(() -> {
+                try {
+                    attempt(name, url, json, retries, done);
+                } catch (RuntimeException ex) {
+                    this.logger.log(Level.WARNING, "Could not post to the webhook \"" + name
+                            + "\"; this event was not posted.", ex);
+                    done.complete(false);
+                }
+            }, waitMillis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ex) {
+            // The module is stopping, and drops what it had not posted yet.
+            done.complete(false);
+        }
     }
 
     /** How long Discord asked us to wait: {@code retry_after}, in seconds, in the reply's JSON. */

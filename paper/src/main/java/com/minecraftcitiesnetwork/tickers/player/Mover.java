@@ -1,17 +1,19 @@
 package com.minecraftcitiesnetwork.tickers.player;
 
+import com.minecraftcitiesnetwork.tickers.LoggedTasks;
 import com.minecraftcitiesnetwork.tickers.config.NetworkSettings;
 import com.minecraftcitiesnetwork.tickers.config.ServerAddress;
 import com.minecraftcitiesnetwork.tickers.network.Arrival;
 import com.minecraftcitiesnetwork.tickers.network.Arrivals;
 import com.minecraftcitiesnetwork.tickers.network.Presence;
-import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
+import com.minecraftcitiesnetwork.tickers.network.Whereabouts;
 import com.minecraftcitiesnetwork.tickers.storage.ReturnPointStore;
 import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -29,55 +31,63 @@ public final class Mover {
     private final NetworkSettings network;
     private final MoveTarget target;
     private final Clock clock;
-    private final Executor ioExecutor;
     private final Executor mainThread;
+    private final LoggedTasks tasks;
 
     public Mover(@NotNull Presence presence, @NotNull Arrivals arrivals, @NotNull ReturnPointStore returnPoints,
                  @NotNull NetworkSettings network, @NotNull MoveTarget target, @NotNull Clock clock,
-                 @NotNull Executor ioExecutor, @NotNull Executor mainThread) {
+                 @NotNull Executor ioExecutor, @NotNull Executor mainThread, @NotNull Logger logger) {
         this.presence = presence;
         this.arrivals = arrivals;
         this.returnPoints = returnPoints;
         this.network = network;
         this.target = target;
         this.clock = clock;
-        this.ioExecutor = ioExecutor;
         this.mainThread = mainThread;
+        this.tasks = new LoggedTasks(ioExecutor, logger);
     }
 
     /** Call on the main thread. The future completes on the main thread. */
     public @NotNull CompletableFuture<MoveResult> moveTo(@NotNull UUID mover, @NotNull UUID owner, long ticketId) {
         Optional<Place> from = this.target.placeOf(mover);
         if (this.target.isLocal(owner)) {
-            return CompletableFuture.runAsync(() -> remember(mover, from), this.ioExecutor).thenApplyAsync(done -> {
+            return this.tasks.run("save where a staff member was", () -> remember(mover, from)).thenApplyAsync(done -> {
                 this.target.teleportToPlayer(mover, owner);
                 return (MoveResult) new MoveResult.Teleported();
             }, this.mainThread);
         }
-        return CompletableFuture.supplyAsync(() -> prepareTransfer(mover, owner, ticketId, from), this.ioExecutor)
+        return this.tasks.supply("send a staff member to another server",
+                        () -> prepareTransfer(mover, owner, ticketId, from))
                 .thenApplyAsync(prepared -> {
-                    prepared.address().ifPresent(address -> this.target.transfer(mover, address.host(),
-                            address.port()));
+                    // If they left while this was being prepared, their destination waits a minute at
+                    // most, and is only used while the ticket is still theirs.
+                    prepared.address().filter(address -> this.target.isLocal(mover))
+                            .ifPresent(address -> this.target.transfer(mover, address.host(), address.port()));
                     return prepared.result();
                 }, this.mainThread);
     }
 
     private @NotNull Prepared prepareTransfer(@NotNull UUID mover, @NotNull UUID owner, long ticketId,
                                               @NotNull Optional<Place> from) {
-        if (!this.presence.healthy()) {
-            return new Prepared(new MoveResult.Unavailable(), Optional.empty());
+        String server;
+        switch (this.presence.where(owner)) {
+            case Whereabouts.Present present -> server = present.entry().server();
+            case Whereabouts.Absent ignored -> {
+                return new Prepared(new MoveResult.OwnerOffline(), Optional.empty());
+            }
+            case Whereabouts.Unknown ignored -> {
+                return new Prepared(new MoveResult.Unavailable(), Optional.empty());
+            }
         }
-        Optional<PresenceEntry> where = this.presence.of(owner);
-        if (where.isEmpty()) {
-            return new Prepared(new MoveResult.OwnerOffline(), Optional.empty());
-        }
-        String server = where.get().server();
         ServerAddress address = this.network.servers().get(server);
         if (address == null) {
             return new Prepared(new MoveResult.UnknownServer(server), Optional.empty());
         }
+        // First, and only then anything else: without it they would arrive at the other server's spawn.
+        if (!this.arrivals.put(mover, new Arrival.ToPlayer(ticketId, owner))) {
+            return new Prepared(new MoveResult.Unavailable(), Optional.empty());
+        }
         remember(mover, from);
-        this.arrivals.put(mover, new Arrival.ToPlayer(ticketId, owner));
         return new Prepared(new MoveResult.Transferring(server), Optional.of(address));
     }
 

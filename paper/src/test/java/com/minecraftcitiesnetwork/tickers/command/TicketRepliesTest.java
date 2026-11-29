@@ -15,6 +15,8 @@ import com.minecraftcitiesnetwork.tickers.duty.DutyResult;
 import com.minecraftcitiesnetwork.tickers.duty.StaffDutyEntry;
 import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
+import com.minecraftcitiesnetwork.tickers.network.FakePresence;
+import com.minecraftcitiesnetwork.tickers.network.Whereabouts;
 import com.minecraftcitiesnetwork.tickers.player.MoveResult;
 import com.minecraftcitiesnetwork.tickers.player.ReturnResult;
 import com.minecraftcitiesnetwork.tickers.ticket.CancelResult;
@@ -213,8 +215,9 @@ class TicketRepliesTest {
 
     @Test
     void theQueueListsAHeaderThenOneRowPerTicketOrSaysItIsEmpty() {
-        QueuePage page = new QueuePage(List.of(new QueueEntry(ticket(TicketStage.WAITING), 1, true, Optional.of("survival")),
-                new QueueEntry(ticket(TicketStage.SUSPENDED), 2, false, Optional.empty())), 1, 1);
+        QueuePage page = new QueuePage(List.of(new QueueEntry(ticket(TicketStage.WAITING), 1,
+                        new Whereabouts.Present(FakePresence.entryOn("survival"))),
+                new QueueEntry(ticket(TicketStage.SUSPENDED), 2, new Whereabouts.Absent())), 1, 1);
 
         List<Component> lines = this.replies.queue(page, this.names);
 
@@ -223,6 +226,19 @@ class TicketRepliesTest {
         Assertions.assertTrue(plain(lines.get(2)).contains("(suspended)"));
         Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.LIST_EMPTY)),
                 this.replies.queue(new QueuePage(List.of(), 1, 1), this.names));
+    }
+
+    @Test
+    void theQueueSaysAnOwnerIsOfflineOnlyWhenPresenceReallySaysSo() {
+        QueuePage page = new QueuePage(List.of(new QueueEntry(ticket(TicketStage.WAITING), 1, new Whereabouts.Unknown()),
+                new QueueEntry(ticket(TicketStage.WAITING), 2, new Whereabouts.Absent())), 1, 1);
+
+        List<Component> lines = this.replies.queue(page, this.names);
+
+        Assertions.assertEquals("#1 21 Nov 10:00 ● Steve on unknown · Question · where is spawn?", plain(lines.get(1)));
+        Assertions.assertTrue(lines.get(1).contains(this.messages.messageFor(MessageKeys.LIST_UNKNOWN), Component.EQUALS));
+        Assertions.assertEquals("#2 21 Nov 10:00 ● Steve on offline · Question · where is spawn?", plain(lines.get(2)));
+        Assertions.assertTrue(lines.get(2).contains(this.messages.messageFor(MessageKeys.LIST_OFFLINE), Component.EQUALS));
     }
 
     @Test
@@ -320,6 +336,8 @@ class TicketRepliesTest {
                 new TransferResult.NotStaff(), MessageKeys.TRANSFER_NOT_STAFF);
         refusals.forEach((result, key) -> Assertions.assertEquals(this.messages.messageFor(key, target),
                 this.replies.transfer(result, "Senior", this.names)));
+        Assertions.assertEquals(this.messages.messageFor(MessageKeys.TRANSFER_UNAVAILABLE),
+                this.replies.transfer(new TransferResult.Unavailable(), "Senior", this.names));
     }
 
     @Test
