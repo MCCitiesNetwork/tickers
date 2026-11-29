@@ -5,9 +5,9 @@ import java.io.Closeable;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.apache.ibatis.datasource.pooled.PooledDataSource;
 import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
@@ -28,8 +28,8 @@ public final class MariaDatabase implements Closeable {
     /** Longer than any query the plugin runs. Migrations run without it. */
     private static final int SOCKET_TIMEOUT_MILLIS = 30_000;
     private static final String DRIVER = "org.mariadb.jdbc.Driver";
-    private static final String CONNECT_TIMEOUT = "connectTimeout=";
-    private static final String SOCKET_TIMEOUT = "socketTimeout=";
+    private static final String CONNECT_TIMEOUT = "connectTimeout";
+    private static final String SOCKET_TIMEOUT = "socketTimeout";
 
     private final PooledDataSource dataSource;
     private final DatabaseSettings settings;
@@ -78,8 +78,8 @@ public final class MariaDatabase implements Closeable {
      * operating system gave up on the connection.
      */
     static @NotNull String jdbcUrl(@NotNull String url) {
-        return withDefaults(url, List.of(CONNECT_TIMEOUT + CONNECT_TIMEOUT_MILLIS,
-                SOCKET_TIMEOUT + SOCKET_TIMEOUT_MILLIS));
+        return "jdbc:" + withDefault(withDefault(url, CONNECT_TIMEOUT, CONNECT_TIMEOUT_MILLIS),
+                SOCKET_TIMEOUT, SOCKET_TIMEOUT_MILLIS);
     }
 
     /**
@@ -89,20 +89,25 @@ public final class MariaDatabase implements Closeable {
      * run a migration that is already partly applied.
      */
     static @NotNull String migrationUrl(@NotNull String url) {
-        String unlimited = url.replaceAll("(?<=[?&])" + SOCKET_TIMEOUT + "[^&]*(&|$)", "").replaceAll("[?&]$", "");
-        return withDefaults(unlimited, List.of(CONNECT_TIMEOUT + CONNECT_TIMEOUT_MILLIS));
+        String unlimited = option(SOCKET_TIMEOUT).matcher(url).replaceAll("").replaceAll("[?&]$", "");
+        return "jdbc:" + withDefault(unlimited, CONNECT_TIMEOUT, CONNECT_TIMEOUT_MILLIS);
     }
 
-    /** @param options {@code name=value} options, each added unless the url already sets it */
-    private static @NotNull String withDefaults(@NotNull String url, @NotNull List<String> options) {
-        StringBuilder withOptions = new StringBuilder("jdbc:").append(url);
-        for (String option : options) {
-            String name = option.substring(0, option.indexOf('=') + 1);
-            if (!url.contains("?" + name) && !url.contains("&" + name)) {
-                withOptions.append(withOptions.indexOf("?") < 0 ? '?' : '&').append(option);
-            }
+    /** The url with the option added, unless the url already sets it. */
+    private static @NotNull String withDefault(@NotNull String url, @NotNull String name, int value) {
+        if (option(name).matcher(url).find()) {
+            return url;
         }
-        return withOptions.toString();
+        return url + (url.contains("?") ? '&' : '?') + name + '=' + value;
+    }
+
+    /**
+     * Finds an option in a url, together with the {@code &} after it. The name is matched without
+     * regard to case because the driver reads it that way: {@code SocketTimeout} and
+     * {@code sockettimeout} both set {@code socketTimeout}.
+     */
+    private static @NotNull Pattern option(@NotNull String name) {
+        return Pattern.compile("(?<=[?&])" + Pattern.quote(name) + "(=[^&]*)?(&|$)", Pattern.CASE_INSENSITIVE);
     }
 
     /** Brings the schema to the plugin's version. Must run before anything reads the database. */
