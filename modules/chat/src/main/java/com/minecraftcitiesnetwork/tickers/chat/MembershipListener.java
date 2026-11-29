@@ -14,6 +14,7 @@ import com.minecraftcitiesnetwork.tickers.api.event.TicketTransferredEvent;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -21,7 +22,10 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.bukkit.event.EventHandler;
@@ -39,33 +43,53 @@ public final class MembershipListener implements Listener {
     /** Far longer than a lookup takes: only one that will never answer runs into it. */
     private static final Duration DEFAULT_LOOKUP_TIMEOUT = Duration.ofSeconds(30);
 
+    /** The wait before a failed lookup is first tried again. It doubles with every failure after that. */
+    private static final Duration FIRST_RETRY = Duration.ofSeconds(1);
+    /** The longest wait between two tries: a database that is back is noticed within this. */
+    private static final Duration LONGEST_RETRY = Duration.ofSeconds(60);
+
     private final Duration lookupTimeout;
     private final MemberLookups lookups;
     private final MembershipCache cache;
     private final ChatSwitcher switcher;
+    private final Predicate<UUID> onThisServer;
     private final Executor mainThread;
+    private final Later later;
     private final Logger logger;
     /** Counts lookups as they are started. Main thread only, like everything here. */
     private long started;
-    /** How many lookups have not answered yet. */
+    /** How many lookups have neither answered nor been dropped yet. One waiting to be tried again counts. */
     private int inTheAir;
     /** For each ticket, the number of its newest lookup that has answered or failed. */
     private final Map<Long, Long> newestBack = new HashMap<>();
+    /** What cancels each lookup that is waiting to be tried again, by the lookup's number. */
+    private final Map<Long, Runnable> retries = new HashMap<>();
+    /** Whether the last lookup to come back had failed, so a run of failures is logged once. */
+    private boolean failing;
+    private boolean closed;
 
+    /**
+     * @param onThisServer whether a player is on this server now
+     * @param later        runs a retry on the main thread when its wait is over
+     */
     public MembershipListener(@NotNull MemberLookups lookups, @NotNull MembershipCache cache,
-                              @NotNull ChatSwitcher switcher, @NotNull Executor mainThread, @NotNull Logger logger) {
-        this(lookups, cache, switcher, mainThread, logger, DEFAULT_LOOKUP_TIMEOUT);
+                              @NotNull ChatSwitcher switcher, @NotNull Predicate<UUID> onThisServer,
+                              @NotNull Executor mainThread, @NotNull Later later, @NotNull Logger logger) {
+        this(lookups, cache, switcher, onThisServer, mainThread, later, logger, DEFAULT_LOOKUP_TIMEOUT);
     }
 
     /** @param lookupTimeout how long a lookup may take before it counts as failed */
     MembershipListener(@NotNull MemberLookups lookups, @NotNull MembershipCache cache,
-                       @NotNull ChatSwitcher switcher, @NotNull Executor mainThread, @NotNull Logger logger,
+                       @NotNull ChatSwitcher switcher, @NotNull Predicate<UUID> onThisServer,
+                       @NotNull Executor mainThread, @NotNull Later later, @NotNull Logger logger,
                        @NotNull Duration lookupTimeout) {
         this.lookupTimeout = lookupTimeout;
         this.lookups = lookups;
         this.cache = cache;
         this.switcher = switcher;
+        this.onThisServer = onThisServer;
         this.mainThread = mainThread;
+        this.later = later;
         this.logger = logger;
     }
 
@@ -123,54 +147,120 @@ public final class MembershipListener implements Listener {
     /** Learns the ticket a player on this server is part of, if any. */
     public void seed(@NotNull UUID player) {
         long number = begin();
-        whenBack(this.lookups.ofPlayer(player),
+        ask(new Lookup(number, () -> this.lookups.ofPlayer(player),
                 answer -> answer.members().ifPresent(found -> applyIfNewest(found.ticketId(), number, answer)),
-                () -> { });
+                () -> { },
+                // Someone who has left is looked up when they join again.
+                () -> this.onThisServer.test(player)), FIRST_RETRY);
     }
 
     private void sync(@NotNull TicketEvent event) {
-        lookUp(event.ticket().id(), true);
-    }
-
-    /** @param again whether to look once more if this lookup fails */
-    private void lookUp(long ticketId, boolean again) {
+        long ticketId = event.ticket().id();
         long number = begin();
-        whenBack(this.lookups.ofTicket(ticketId), answer -> applyIfNewest(ticketId, number, answer), () -> {
-            // An older answer still on its way is older than the change this lookup was for.
-            this.newestBack.merge(ticketId, number, Math::max);
-            if (again) {
-                // What is in force may be out of date, and no other event may come to correct it.
-                lookUp(ticketId, false);
-            }
-        });
+        ask(new Lookup(number, () -> this.lookups.ofTicket(ticketId),
+                answer -> applyIfNewest(ticketId, number, answer),
+                // An older answer still on its way is older than the change this lookup was for.
+                () -> this.newestBack.merge(ticketId, number, Math::max),
+                // A newer lookup that is back has answered for this one, or is being tried again itself.
+                () -> this.newestBack.getOrDefault(ticketId, 0L) <= number), FIRST_RETRY);
     }
 
     /**
-     * Acts on a lookup begun with {@link #begin}, on the main thread, and counts it as back
-     * whatever happens: an answer that cannot be applied, and a lookup that never answers at all,
-     * must not leave it counted as in the air for ever.
+     * One reading of who is on a ticket, from when it is begun until it has answered or been
+     * dropped. However often it is tried it keeps its number: every try reads the database after
+     * the change the lookup was begun for.
      *
-     * @param ifFailed what to do when the lookup failed or did not answer in time
+     * @param ask         starts a try
+     * @param ifFailed    what to do each time a try failed or did not answer in time
+     * @param stillWanted asked before trying again; when it says no, the lookup is dropped
      */
-    private void whenBack(@NotNull CompletableFuture<Optional<TicketMembers>> lookup,
-                          @NotNull Consumer<Answer> apply, @NotNull Runnable ifFailed) {
-        lookup.thenCompose(this::named)
+    private record Lookup(long number, @NotNull Supplier<CompletableFuture<Optional<TicketMembers>>> ask,
+                          @NotNull Consumer<Answer> apply, @NotNull Runnable ifFailed,
+                          @NotNull BooleanSupplier stillWanted) {
+    }
+
+    /**
+     * Tries a lookup begun with {@link #begin} and acts on what comes back, on the main thread.
+     * A try that fails is made again after a wait, for as long as it fails and is still wanted:
+     * what is in force may be out of date, and no other event may come to correct it. A finished
+     * ticket gets none, so giving up would leave its members in its chat for good.
+     *
+     * <p>The lookup is counted as back whatever happens: an answer that cannot be applied, and a
+     * lookup that never answers at all, must not leave it counted as in the air for ever.
+     *
+     * @param retryIn how long to wait before the next try, if this one fails
+     */
+    private void ask(@NotNull Lookup lookup, @NotNull Duration retryIn) {
+        CompletableFuture<Optional<TicketMembers>> asked;
+        try {
+            asked = lookup.ask().get();
+        } catch (RuntimeException ex) {
+            asked = CompletableFuture.failedFuture(ex);
+        }
+        asked.thenCompose(this::named)
                 .orTimeout(this.lookupTimeout.toMillis(), TimeUnit.MILLISECONDS)
                 .whenCompleteAsync((answer, thrown) -> {
+                    boolean waiting = false;
                     try {
                         if (thrown == null) {
-                            apply.accept(answer);
+                            this.failing = false;
+                            lookup.apply().accept(answer);
                         } else {
-                            failed(thrown);
-                            ifFailed.run();
+                            lookupFailed(thrown);
+                            lookup.ifFailed().run();
+                            waiting = retryLater(lookup, retryIn);
                         }
                     } catch (RuntimeException ex) {
                         // Nothing looks at the future this runs in, so it is logged here or nowhere.
                         failed(ex);
                     } finally {
-                        end();
+                        if (!waiting) {
+                            end();
+                        }
                     }
                 }, this.mainThread);
+    }
+
+    /** @return whether the lookup now waits to be tried again; if not, it is over */
+    private boolean retryLater(@NotNull Lookup lookup, @NotNull Duration wait) {
+        if (this.closed) {
+            return false;
+        }
+        Duration next = wait.multipliedBy(2).compareTo(LONGEST_RETRY) < 0 ? wait.multipliedBy(2) : LONGEST_RETRY;
+        this.retries.put(lookup.number(), this.later.run(wait, () -> {
+            // Run although close cancelled it: close has already counted it as back.
+            if (this.retries.remove(lookup.number()) == null) {
+                return;
+            }
+            boolean asking = false;
+            try {
+                if (lookup.stillWanted().getAsBoolean()) {
+                    ask(lookup, next);
+                    asking = true;
+                }
+            } catch (RuntimeException ex) {
+                failed(ex);
+            } finally {
+                if (!asking) {
+                    end();
+                }
+            }
+        }));
+        return true;
+    }
+
+    /**
+     * Drops every lookup waiting to be tried again, for when the module stops. A lookup still on
+     * its way is not tried again either if it then fails.
+     */
+    public void close() {
+        this.closed = true;
+        List<Runnable> cancels = List.copyOf(this.retries.values());
+        this.retries.clear();
+        for (Runnable cancel : cancels) {
+            cancel.run();
+            end();
+        }
     }
 
     private long begin() {
@@ -235,7 +325,7 @@ public final class MembershipListener implements Listener {
                 .thenApply(names -> new Answer(members, names));
     }
 
-    /** How many lookups have not answered yet. */
+    /** How many lookups have neither answered nor been dropped yet. */
     int waiting() {
         return this.inTheAir;
     }
@@ -243,6 +333,23 @@ public final class MembershipListener implements Listener {
     /** How many tickets it is keeping a number for. */
     int remembered() {
         return this.newestBack.size();
+    }
+
+    /** How many lookups are waiting to be tried again. */
+    int retriesWaiting() {
+        return this.retries.size();
+    }
+
+    /**
+     * Logs the first of a run of failed lookups only. While the database is down every try of
+     * every lookup fails, for as long as it stays down.
+     */
+    private void lookupFailed(@NotNull Throwable thrown) {
+        if (!this.failing) {
+            this.failing = true;
+            this.logger.log(Level.WARNING, "Could not look up who is on a ticket, so its chat may be out of date."
+                    + " It is tried again until it works, and not logged again until it has.", thrown);
+        }
     }
 
     private void failed(@NotNull Throwable thrown) {

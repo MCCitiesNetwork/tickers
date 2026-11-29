@@ -25,6 +25,7 @@ import org.jetbrains.annotations.Nullable;
 public final class ChatModule extends SimplePluginModule<TickersPlugin> {
 
     private @Nullable Runnable unregister;
+    private @Nullable Runnable stopRetries;
 
     public ChatModule() {
     }
@@ -68,9 +69,13 @@ public final class ChatModule extends SimplePluginModule<TickersPlugin> {
                     return api.names().namesOf(players);
                 }
             };
+            Later later = (wait, task) -> plugin.getServer().getScheduler()
+                    .runTaskLater(plugin, task, Later.ticks(wait))::cancel;
             MembershipListener listener = new MembershipListener(lookups, cache, new ChatSwitcher(cache, binding,
-                    plugin.api().chatReturn(), texts, mainThread, plugin.getLogger()), mainThread, plugin.getLogger());
+                    plugin.api().chatReturn(), texts, mainThread, plugin.getLogger()), binding::isOnlineHere,
+                    mainThread, later, plugin.getLogger());
             registerListener(listener);
+            this.stopRetries = listener::close;
             // Tickets already being handled when this server started.
             plugin.getServer().getOnlinePlayers().forEach(player -> listener.seed(player.getUniqueId()));
         } catch (LinkageError | IllegalStateException error) {
@@ -92,6 +97,11 @@ public final class ChatModule extends SimplePluginModule<TickersPlugin> {
     @Override
     public void shutdown(@NotNull TickersPlugin plugin) {
         unregisterListeners();
+        if (this.stopRetries != null) {
+            // No event starts a lookup any more; those waiting to be tried again are dropped.
+            this.stopRetries.run();
+            this.stopRetries = null;
+        }
         if (this.unregister != null) {
             this.unregister.run();
             this.unregister = null;

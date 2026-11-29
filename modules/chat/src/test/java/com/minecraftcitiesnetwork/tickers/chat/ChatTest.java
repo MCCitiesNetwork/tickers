@@ -252,6 +252,34 @@ class ChatTest {
 
     private final RecordingLog listenerLog = new RecordingLog();
 
+    /** The retries waiting for their turn. The test runs them itself, so none of them sleeps. */
+    private final List<Runnable> retries = new ArrayList<>();
+    /** How long each retry was asked to wait, in the order they were asked for. */
+    private final List<Duration> retryWaits = new ArrayList<>();
+    private int retriesCancelled;
+    private final Later later = (wait, task) -> {
+        this.retryWaits.add(wait);
+        this.retries.add(task);
+        return () -> {
+            if (this.retries.remove(task)) {
+                this.retriesCancelled++;
+            }
+        };
+    };
+
+    /** The wait is over for the retry that has waited longest. */
+    private void runRetry() {
+        this.retries.removeFirst().run();
+    }
+
+    private @NotNull CompletableFuture<Optional<TicketMembers>> lastLookup() {
+        return this.lookups.getLast();
+    }
+
+    private static @NotNull IllegalStateException down() {
+        return new IllegalStateException("database down");
+    }
+
     private @NotNull MembershipListener listener() {
         return listener(Runnable::run, Duration.ofMinutes(1));
     }
@@ -273,7 +301,8 @@ class ChatTest {
                 ChatTest.this.namesAskedFor.add(Set.copyOf(players));
                 return ChatTest.this.namesLookup.get();
             }
-        }, this.cache, this.switcher, mainThread, this.listenerLog.logger(), lookupTimeout);
+        }, this.cache, this.switcher, this.chat::isOnlineHere, mainThread, this.later, this.listenerLog.logger(),
+                lookupTimeout);
     }
 
     private @NotNull TicketClaimedEvent claimed() {
@@ -337,29 +366,131 @@ class ChatTest {
     }
 
     @Test
-    void aLookupThatFailsIsTriedAgainOnce() {
+    void aLookupThatFailsTwiceAndThenAnswersStillRemovesTheMembersOfAFinishedTicket() {
         MembershipListener listener = listener();
         listener.onClaimed(claimed());
         this.lookups.get(0).complete(members());
 
         listener.onClosed(closed());
-        this.lookups.get(1).completeExceptionally(new IllegalStateException("database down"));
-        // Left as it was, the members would stay in the chat of a finished ticket for good.
-        Assertions.assertEquals(3, this.lookups.size());
-        this.lookups.get(2).complete(Optional.empty());
+        lastLookup().completeExceptionally(down());
+        // Not asked again at once: the database that just failed is given time.
+        Assertions.assertEquals(2, this.lookups.size());
+        runRetry();
+        lastLookup().completeExceptionally(down());
+        runRetry();
+        // No other event comes for a finished ticket: given up on, its members would stay in its chat for good.
+        Assertions.assertEquals(4, this.lookups.size());
+        lastLookup().complete(Optional.empty());
 
         Assertions.assertFalse(this.cache.isMember(this.owner));
+        Assertions.assertFalse(this.cache.isMember(this.lead));
+        Assertions.assertEquals(List.of(Duration.ofSeconds(1), Duration.ofSeconds(2)), this.retryWaits);
+        assertNothingLeftBehind(listener);
+    }
+
+    private void assertNothingLeftBehind(@NotNull MembershipListener listener) {
+        Assertions.assertEquals(0, listener.waiting());
+        Assertions.assertEquals(0, listener.remembered());
+        Assertions.assertEquals(0, listener.retriesWaiting());
+        Assertions.assertTrue(this.retries.isEmpty());
     }
 
     @Test
-    void aLookupThatFailsTwiceIsNotTriedForEver() {
+    void aJoiningPlayersLookupThatFailsIsTriedAgainAndPutsThemBackInTheirTicketChat() {
+        this.chat.here.add(this.owner);
         MembershipListener listener = listener();
 
-        listener.onClosed(closed());
-        this.lookups.get(0).completeExceptionally(new IllegalStateException("database down"));
-        this.lookups.get(1).completeExceptionally(new IllegalStateException("database down"));
+        listener.seed(this.owner);
+        lastLookup().completeExceptionally(down());
+        runRetry();
+        lastLookup().complete(members());
 
         Assertions.assertEquals(2, this.lookups.size());
+        Assertions.assertTrue(this.cache.isMember(this.owner));
+        Assertions.assertEquals(Optional.of(ChatPort.TICKET_CHANNEL), this.chat.currentChannel(this.owner));
+        assertNothingLeftBehind(listener);
+    }
+
+    @Test
+    void aRetryForAPlayerWhoHasLeftDoesNothing() {
+        this.chat.here.add(this.owner);
+        MembershipListener listener = listener();
+        listener.seed(this.owner);
+        lastLookup().completeExceptionally(down());
+
+        this.chat.here.remove(this.owner);
+        runRetry();
+
+        // Not asked again, and not waiting to be.
+        Assertions.assertEquals(1, this.lookups.size());
+        assertNothingLeftBehind(listener);
+    }
+
+    @Test
+    void aRetryIsNotMadeOnceANewerLookupOfTheSameTicketIsBack() {
+        MembershipListener listener = listener();
+        listener.onClaimed(claimed());
+        lastLookup().completeExceptionally(down());
+
+        // The close's lookup is newer than the claim's, and answers while the claim's waits to be tried again.
+        listener.onClosed(closed());
+        lastLookup().complete(Optional.empty());
+        runRetry();
+
+        Assertions.assertEquals(2, this.lookups.size());
+        Assertions.assertFalse(this.cache.isMember(this.owner));
+        assertNothingLeftBehind(listener);
+    }
+
+    @Test
+    void aLookupIsTriedForAsLongAsItFailsWithAWaitThatGrowsToAMinuteAndIsLoggedOnceUntilItWorks() {
+        MembershipListener listener = listener();
+        listener.onClaimed(claimed());
+        lastLookup().complete(members());
+
+        listener.onClosed(closed());
+        for (int failure = 0; failure < 9; failure++) {
+            lastLookup().completeExceptionally(down());
+            runRetry();
+        }
+
+        Assertions.assertEquals(List.of(1L, 2L, 4L, 8L, 16L, 32L, 60L, 60L, 60L),
+                this.retryWaits.stream().map(Duration::toSeconds).toList());
+        // A stall of ten minutes is some twenty failures: the first one says all there is to say.
+        Assertions.assertEquals(1, this.listenerLog.records().size());
+
+        lastLookup().complete(Optional.empty());
+        Assertions.assertFalse(this.cache.isMember(this.owner));
+        assertNothingLeftBehind(listener);
+        // It has worked since, so the next failure is news again, and starts from the shortest wait.
+        listener.onClaimed(claimed());
+        lastLookup().completeExceptionally(down());
+        Assertions.assertEquals(2, this.listenerLog.records().size());
+        Assertions.assertEquals(Duration.ofSeconds(1), this.retryWaits.getLast());
+    }
+
+    @Test
+    void aWaitIsGivenToTheServerInTicks() {
+        Assertions.assertEquals(20, Later.ticks(Duration.ofSeconds(1)));
+        Assertions.assertEquals(1200, Later.ticks(Duration.ofSeconds(60)));
+        Assertions.assertEquals(1, Later.ticks(Duration.ZERO));
+    }
+
+    @Test
+    void closingCancelsEveryRetryAndNoneIsStartedAfterwards() {
+        MembershipListener listener = listener();
+        listener.onClaimed(claimed());
+        listener.onClosed(closed());
+        this.lookups.get(0).completeExceptionally(down());
+        Assertions.assertEquals(1, this.retries.size());
+
+        listener.close();
+
+        Assertions.assertEquals(1, this.retriesCancelled);
+        // A lookup still on its way when the module stopped fails later: it is not tried again either.
+        this.lookups.get(1).completeExceptionally(down());
+        Assertions.assertEquals(2, this.lookups.size());
+        assertNothingLeftBehind(listener);
     }
 
     @Test
@@ -411,16 +542,29 @@ class ChatTest {
     }
 
     @Test
-    void aLookupThatNeverAnswersIsGivenUpOn() throws Exception {
+    void aLookupThatNeverAnswersCountsAsFailedAndIsTriedAgain() throws Exception {
         ExecutorService mainThread = Executors.newSingleThreadExecutor();
         try {
             MembershipListener listener = listener(mainThread, Duration.ofMillis(50));
             mainThread.submit(() -> listener.onClosed(closed())).get(5, TimeUnit.SECONDS);
 
-            // Given up on, tried once more, and given up on again: nothing is left waiting or remembered.
-            Assertions.assertTrue(Await.until(() -> CompletableFuture.supplyAsync(() -> this.lookups.size() == 2
-                    && listener.waiting() == 0 && listener.remembered() == 0, mainThread).join()));
-            Assertions.assertFalse(this.listenerLog.records().isEmpty());
+            // Its time ran out, so it waits to be tried again.
+            Assertions.assertTrue(Await.until(() -> CompletableFuture.supplyAsync(
+                    () -> this.retries.size() == 1, mainThread).join()));
+            mainThread.submit(this::runRetry).get(5, TimeUnit.SECONDS);
+            // The second try's time runs out as well, and it answers on the third.
+            Assertions.assertTrue(Await.until(() -> CompletableFuture.supplyAsync(
+                    () -> this.retries.size() == 1 && this.lookups.size() == 2, mainThread).join()));
+            mainThread.submit(() -> {
+                runRetry();
+                lastLookup().complete(Optional.empty());
+            }).get(5, TimeUnit.SECONDS);
+
+            // Nothing is left waiting or remembered, though two lookups never answered at all.
+            Assertions.assertTrue(CompletableFuture.supplyAsync(() -> this.lookups.size() == 3
+                    && listener.waiting() == 0 && listener.remembered() == 0 && listener.retriesWaiting() == 0,
+                    mainThread).get(5, TimeUnit.SECONDS));
+            Assertions.assertEquals(1, this.listenerLog.records().size());
         } finally {
             mainThread.shutdownNow();
         }
