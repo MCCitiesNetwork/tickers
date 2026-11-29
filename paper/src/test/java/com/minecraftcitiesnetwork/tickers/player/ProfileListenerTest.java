@@ -46,11 +46,14 @@ class ProfileListenerTest {
     private final RecordingLog log = new RecordingLog();
     private int waiting;
     private Optional<Ticket> leading = Optional.empty();
+    private boolean databaseDown;
 
     private @NotNull ProfileListener listener() {
         return new ProfileListener(this.recordProfile, new PresenceWriter(this.presence, "lobby", Runnable::run,
                 this.log.logger()), () -> CompletableFuture.completedFuture(this.waiting),
-                new EventEffects(staff -> CompletableFuture.completedFuture(this.leading), this.mainThread,
+                new EventEffects(staff -> this.databaseDown
+                        ? CompletableFuture.failedFuture(new IllegalStateException("database down"))
+                        : CompletableFuture.completedFuture(this.leading), this.mainThread,
                         (staff, ticket) -> { }, staff -> { }, this.log.logger()),
                 this.effects, this.messages, this.settings,
                 "lobby", Clock.fixed(NOW, ZoneOffset.UTC), this.ioExecutor, this.mainThread, staff -> this.onDuty,
@@ -121,6 +124,31 @@ class ProfileListenerTest {
         listener.joined(this.player, "Steve", true, Optional.empty(), back);
 
         Assertions.assertFalse(back.isInvulnerable());
+    }
+
+    @Test
+    void aStaffMemberTheServerLeftInvulnerableLosesItOnJoinWhenTheDatabaseCannotSayWhatTheyHandle() {
+        // Invulnerable and flying for a ticket when the server crashed. The ticket may have finished since.
+        this.effects.startHandling(this.state);
+        this.effects.toggleFlight(this.state);
+        FakePlayerState back = this.state.nextVisit();
+        this.databaseDown = true;
+
+        listener().joined(this.player, "Steve", true, Optional.empty(), back);
+
+        Assertions.assertFalse(back.isInvulnerable());
+        Assertions.assertFalse(back.isMarked(EffectMark.INVULNERABLE));
+        Assertions.assertFalse(back.isMarked(EffectMark.FLIGHT));
+    }
+
+    @Test
+    void whenTheDatabaseCannotSayInvulnerabilityFromElsewhereIsLeftAloneOnJoin() {
+        this.state.setInvulnerable(true);
+        this.databaseDown = true;
+
+        listener().joined(this.player, "Steve", true, Optional.empty(), this.state);
+
+        Assertions.assertTrue(this.state.isInvulnerable());
     }
 
     @Test

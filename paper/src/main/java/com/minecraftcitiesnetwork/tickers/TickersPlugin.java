@@ -46,6 +46,7 @@ import com.minecraftcitiesnetwork.tickers.network.RedisEventBus;
 import com.minecraftcitiesnetwork.tickers.network.RedisPresence;
 import com.minecraftcitiesnetwork.tickers.player.ArrivalListener;
 import com.minecraftcitiesnetwork.tickers.player.BukkitMoveTarget;
+import com.minecraftcitiesnetwork.tickers.player.BukkitPlayerState;
 import com.minecraftcitiesnetwork.tickers.player.DutyDelivery;
 import com.minecraftcitiesnetwork.tickers.player.EventEffects;
 import com.minecraftcitiesnetwork.tickers.player.Handling;
@@ -130,6 +131,7 @@ public final class TickersPlugin extends JavaPlugin {
     private @Nullable MariaDatabase database;
     private @Nullable RedisConnection redis;
     private @Nullable PresenceWriter presenceWriter;
+    private @Nullable StaffEffects staffEffects;
     private @Nullable ModuleLifecycleManager<TickersPlugin> modules;
     private @Nullable TicketsApi api;
 
@@ -200,6 +202,7 @@ public final class TickersPlugin extends JavaPlugin {
         TicketDetails details = new TicketDetails(repository, types, dbExec, getLogger());
         TicketReplies replies = new TicketReplies(messages.container(), this.settings, this.menu);
         StaffEffects effects = new StaffEffects(this.settings, messages.container());
+        this.staffEffects = effects;
         BukkitMoveTarget moveTarget = new BukkitMoveTarget(getServer(), network.serverId());
         RedisArrivals arrivals = new RedisArrivals(redisConnection, RedisArrivals.DEFAULT_TTL_SECONDS);
         ReturnPointStore returnPoints = new ReturnPointStore(mariaDatabase);
@@ -322,6 +325,17 @@ public final class TickersPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        StaffEffects effects = this.staffEffects;
+        if (effects != null) {
+            // First, and with no IO. A server that stops kicks its players after its plugins are
+            // disabled, so no quit event reaches the plugin: this is what a quit would have done.
+            try {
+                getServer().getOnlinePlayers().forEach(player -> effects.leaving(new BukkitPlayerState(player)));
+            } catch (RuntimeException thrown) {
+                // The rest of the shutdown must still happen. What is left on is undone when they next join.
+                getLogger().log(Level.SEVERE, "Could not undo staff effects as the plugin was disabled.", thrown);
+            }
+        }
         if (this.modules != null) {
             // First: modules may still use everything below.
             this.modules.stop();

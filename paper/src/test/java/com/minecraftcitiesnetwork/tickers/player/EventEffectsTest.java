@@ -143,12 +143,15 @@ class EventEffectsTest {
     }
 
     @Test
-    void whenTheDatabaseCannotSayAJoiningStaffMemberIsLeftAsTheyAre() {
+    void whenTheDatabaseCannotSayAJoiningStaffMemberCountsAsHandlingNothing() {
         this.handlingNow = CompletableFuture.failedFuture(new IllegalStateException("database down"));
 
-        this.effects.joined(this.staff, handling -> this.done.add("joined"));
+        // Left as they are, someone saved invulnerable by a server that crashed would stay so for
+        // the whole visit, though their ticket may have finished. As when ending, a claim gives back
+        // what is taken away on a guess.
+        this.effects.joined(this.staff, handling -> this.done.add("joined, handling: " + handling));
 
-        Assertions.assertTrue(this.done.isEmpty());
+        Assertions.assertEquals(List.of("joined, handling: false"), this.done);
     }
 
     @Test

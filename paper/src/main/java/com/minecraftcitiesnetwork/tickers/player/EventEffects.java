@@ -66,7 +66,7 @@ public final class EventEffects {
      * are handling nothing else, since someone can lead one ticket and help on another.
      */
     public void ended(@NotNull UUID staff) {
-        // If the database cannot say, they are ended: a claim gives them back.
+        // If the database cannot say, they are ended: their next ticket gives them back.
         Runnable end = () -> this.stop.accept(staff);
         inTurn(staff, "end a staff member's handling of a ticket", now -> now.isEmpty() ? end : NOTHING, end);
     }
@@ -76,12 +76,16 @@ public final class EventEffects {
      * with their events, so that what is read here cannot be acted on after an event that came
      * later has ended it.
      *
-     * @param restore main thread: told whether they are handling a ticket. Not called when the
-     *                database cannot say
+     * @param restore main thread: told whether they are handling a ticket. Told that they are not
+     *                when the database cannot say
      */
     public void joined(@NotNull UUID staff, @NotNull Consumer<Boolean> restore) {
+        // If the database cannot say, they count as handling nothing, as in ended: left as they
+        // are, someone a server that crashed saved invulnerable would stay so for the whole visit,
+        // though their ticket may have finished. What is taken away on a guess comes back with
+        // their next join that can be read, or their next ticket.
         inTurn(staff, "restore a staff member's effects when they joined",
-                now -> () -> restore.accept(now.isPresent()), NOTHING);
+                now -> () -> restore.accept(now.isPresent()), () -> restore.accept(false));
     }
 
     /**

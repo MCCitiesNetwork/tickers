@@ -50,9 +50,10 @@ public final class StaffEffects {
     }
 
     /**
-     * Called as a player leaves, before the game saves them. Their effects are undone, so that
-     * nothing is saved switched on: the ticket may be finished by the time they come back. If it
-     * is still theirs, {@link #joined} gives them back.
+     * Called as a player leaves, and for everyone online as the plugin is disabled: both come
+     * before the game saves them. Their effects are undone, so that nothing is saved switched on:
+     * the ticket may be finished by the time they come back. If it is still theirs,
+     * {@link #joined} gives them back. Needs nothing but the player, so it works during shutdown.
      */
     public void leaving(@NotNull PlayerState player) {
         endInvulnerability(player);
@@ -60,8 +61,8 @@ public final class StaffEffects {
     }
 
     /**
-     * Called when a staff member has joined and it is known whether they are handling a ticket.
-     * Anything still noted on them is from a visit the server never saw end. Flight is taken away,
+     * Called when a player has joined, with whether they are handling a ticket. When that could
+     * not be read, they count as handling nothing ({@link EventEffects#joined}). Anything still noted on them is from a visit the server never saw end. Flight is taken away,
      * since it is only ever given on request. Invulnerability is kept while they handle a ticket
      * and taken away otherwise.
      */

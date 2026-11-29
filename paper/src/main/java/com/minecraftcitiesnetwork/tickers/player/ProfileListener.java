@@ -107,7 +107,8 @@ public final class ProfileListener implements Listener {
             return;
         }
         // A staff member who changed server, or whose server restarted, mid-ticket. Does nothing
-        // if they left while it was being looked up.
+        // if they left while it was being looked up. If it cannot be looked up, they are treated
+        // as handling nothing.
         this.handlingEffects.joined(player, handling -> this.effects.joined(state, handling));
         if (this.settings.get().joinNotice()) {
             this.waitingCount.get().thenAcceptAsync(count -> this.tasks.guard(
