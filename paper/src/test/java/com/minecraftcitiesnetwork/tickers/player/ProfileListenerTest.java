@@ -110,6 +110,22 @@ class ProfileListenerTest {
     }
 
     @Test
+    void aStaffMemberOnlineWhenThePluginIsEnabledAgainGetsTheirEffectsBackWithoutBeingTold() {
+        this.leading = Optional.of(TestEvents.waitingTicket(UUID.randomUUID()));
+        ProfileListener listener = listener();
+        listener.joined(this.player, "Steve", true, Optional.empty(), this.state);
+        this.state.received.clear();
+        // The plugin is disabled while the server keeps running, then enabled again.
+        this.effects.leavingAll(List.of(this.state), this.log.logger());
+        Assertions.assertFalse(this.state.isInvulnerable());
+
+        listener().restoreEffects(this.player, true, this.state);
+
+        Assertions.assertTrue(this.state.isInvulnerable());
+        Assertions.assertTrue(this.state.received.isEmpty());
+    }
+
+    @Test
     void aStaffMemberWhoLeavesMidTicketIsNotSavedInvulnerableAndGetsItBackOnlyWhileTheTicketIsTheirs() {
         this.leading = Optional.of(TestEvents.waitingTicket(UUID.randomUUID()));
         ProfileListener listener = listener();

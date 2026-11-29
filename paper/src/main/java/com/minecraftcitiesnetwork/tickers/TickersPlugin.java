@@ -246,10 +246,12 @@ public final class TickersPlugin extends JavaPlugin {
                 new RejectBuilder(messages.container()), service, details, names, replies, handling,
                 messages.container(), this.menu, this.settings, mainThread, getLogger());
 
-        getServer().getPluginManager().registerEvents(new ProfileListener(profiles::upsert, presenceWriter,
+        ProfileListener profileListener = new ProfileListener(profiles::upsert, presenceWriter,
                 service::waitingCount, eventEffects, effects, messages.container(), this.settings,
-                network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers, getLogger()),
-                this);
+                network.serverId(), clock, dbExec, mainThread, dutyCache::isOnDuty, this.tiers, getLogger());
+        getServer().getPluginManager().registerEvents(profileListener, this);
+        // Nobody is online on a normal start. See onDisable, which took their effects away.
+        profileListener.alreadyOnline(getServer().getOnlinePlayers());
         // The heartbeat: on the main thread, where the players are read.
         getServer().getScheduler().runTaskTimer(this,
                 () -> presenceWriter.refresh(localPresence(network.serverId(), dutyCache)),
@@ -329,6 +331,7 @@ public final class TickersPlugin extends JavaPlugin {
         if (effects != null) {
             // First, and with no IO. A server that stops kicks its players after its plugins are
             // disabled, so no quit event reaches the plugin: this is what a quit would have done.
+            // If the server keeps running, onEnable gives them back (ProfileListener.alreadyOnline).
             effects.leavingAll(getServer().getOnlinePlayers().stream().map(BukkitPlayerState::new).toList(),
                     getLogger());
         }

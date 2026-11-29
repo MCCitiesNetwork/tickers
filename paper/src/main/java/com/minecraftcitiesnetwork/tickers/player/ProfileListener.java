@@ -11,6 +11,7 @@ import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
 import com.minecraftcitiesnetwork.tickers.storage.Profile;
 import java.time.Clock;
 import java.time.temporal.ChronoUnit;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -91,6 +92,19 @@ public final class ProfileListener implements Listener {
         left(event.getPlayer().getUniqueId(), new BukkitPlayerState(event.getPlayer()));
     }
 
+    /**
+     * For the players already online when the plugin is enabled, which happens only when it was
+     * disabled while the server kept running. Disabling took their effects away
+     * ({@link StaffEffects#leavingAll}) and no join will come to give them back. Their presence
+     * needs nothing: the next heartbeat writes it.
+     */
+    public void alreadyOnline(@NotNull Collection<? extends Player> players) {
+        for (Player player : players) {
+            restoreEffects(player.getUniqueId(), player.hasPermission(Permissions.STAFF),
+                    new BukkitPlayerState(player));
+        }
+    }
+
     // Plain values in, so a test needs no event and no Player.
     void joined(@NotNull UUID player, @NotNull String name, boolean staff, @NotNull Optional<String> tier,
                 @NotNull PlayerState state) {
@@ -101,6 +115,19 @@ public final class ProfileListener implements Listener {
         // Its own task: a profile that cannot be stored must not cost the player their presence.
         this.tasks.run("store a player's profile", () -> this.recordProfile.accept(profile));
         this.presenceWriter.joined(player, entry);
+        restoreEffects(player, staff, state);
+        if (staff && this.settings.get().joinNotice()) {
+            this.waitingCount.get().thenAcceptAsync(count -> this.tasks.guard(
+                    "tell a staff member what is waiting when they joined", () -> {
+                if (state.isConnected()) {
+                    state.send(joinNotice(count));
+                }
+            }), this.mainThread);
+        }
+    }
+
+    /** Gives a player back what a ticket they are handling gives them, and takes away what is left over. */
+    void restoreEffects(@NotNull UUID player, boolean staff, @NotNull PlayerState state) {
         if (!staff) {
             // Someone who was staff when the server last stopped may still carry what it gave them.
             this.effects.joined(state, false);
@@ -110,14 +137,6 @@ public final class ProfileListener implements Listener {
         // if they left while it was being looked up. If it cannot be looked up, they are treated
         // as handling nothing.
         this.handlingEffects.joined(player, handling -> this.effects.joined(state, handling));
-        if (this.settings.get().joinNotice()) {
-            this.waitingCount.get().thenAcceptAsync(count -> this.tasks.guard(
-                    "tell a staff member what is waiting when they joined", () -> {
-                if (state.isConnected()) {
-                    state.send(joinNotice(count));
-                }
-            }), this.mainThread);
-        }
     }
 
     void left(@NotNull UUID player, @NotNull PlayerState state) {

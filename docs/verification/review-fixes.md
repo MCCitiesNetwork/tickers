@@ -101,3 +101,6 @@ so the plugin never clears them. They need doing once by hand.
       finished during it leave its chat once the database answers, and a player who joined
       during it is put back in theirs.
 - [ ] **A webhook post that fails after the module stopped** logs nothing.
+- [ ] **The plugin disabled and enabled again while the server runs** (unsupported, but it
+  happens): a staff member mid-ticket loses invulnerability on disable and has it back, without
+  a message, once the plugin is enabled.

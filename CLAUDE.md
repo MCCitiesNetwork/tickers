@@ -85,7 +85,8 @@ Network-wide support tickets for Paper servers that share one MariaDB database a
   a player quits and, for everyone online, at the start of `onDisable` (`StaffEffects.leaving`
   both times): a server that stops disables its plugins before it saves its players, and no quit
   reaches the plugin. A server that crashes undoes nothing, so on join the note says what is
-  still the plugin's to remove (`StaffEffects.joined`), staff or not.
+  still the plugin's to remove (`StaffEffects.joined`), staff or not. A plugin enabled again
+  while the server runs gives effects back to whoever is online (`ProfileListener.alreadyOnline`).
 - **When the database cannot say what a staff member handles, they count as handling nothing**,
   on join as well as in `ended`: effects the plugin gave are removed. Only `started` does nothing
   on unknown. What is taken away on a guess comes back with their next join that can be read, or
