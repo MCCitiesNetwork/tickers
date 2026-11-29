@@ -105,6 +105,80 @@ class PresenceWriterTest {
         Assertions.assertEquals(Optional.of(on("lobby")), this.presence.of(this.player));
     }
 
+    /** Makes Redis refuse the next write, and only that one. */
+    private @NotNull IllegalStateException refuseTheNextWrite() {
+        IllegalStateException refused = new IllegalStateException("OOM command not allowed");
+        this.presence.beforeWrite = () -> {
+            this.presence.beforeWrite = () -> { };
+            throw refused;
+        };
+        return refused;
+    }
+
+    @Test
+    void aQuitIsStillWrittenWhenRedisRefusesTheJoinsOfItsBatch() {
+        UUID leaving = UUID.randomUUID();
+        this.presence.online(leaving, "lobby");
+        this.writer.joined(this.player, on("lobby"));
+        this.writer.left(leaving);
+        IllegalStateException refused = refuseTheNextWrite();
+
+        runThePool();
+
+        // Left in presence, they would read as online here, and staff could be sent after them.
+        Assertions.assertTrue(this.presence.of(leaving).isEmpty());
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+        Assertions.assertSame(refused, this.log.records().getFirst().getThrown());
+    }
+
+    @Test
+    void aQuitIsStillWrittenWhenRedisRefusesTheRefreshesOfItsBatch() {
+        UUID leaving = UUID.randomUUID();
+        this.presence.online(leaving, "lobby");
+        this.writer.refresh(Map.of(this.player, on("lobby")));
+        this.writer.left(leaving);
+        IllegalStateException refused = refuseTheNextWrite();
+
+        runThePool();
+
+        Assertions.assertTrue(this.presence.of(leaving).isEmpty());
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+        Assertions.assertSame(refused, this.log.records().getFirst().getThrown());
+    }
+
+    @Test
+    void aRefreshIsStillWrittenWhenRedisRefusesTheJoinsOfItsBatch() {
+        UUID staying = UUID.randomUUID();
+        this.writer.joined(this.player, on("lobby"));
+        this.writer.refresh(Map.of(staying, on("lobby")));
+        refuseTheNextWrite();
+
+        runThePool();
+
+        Assertions.assertEquals(Optional.of(on("lobby")), this.presence.of(staying));
+        // The refused join is kept, and goes out with the next change.
+        Assertions.assertTrue(this.presence.of(this.player).isEmpty());
+        this.writer.refresh(Map.of(staying, on("lobby")));
+        runThePool();
+        Assertions.assertEquals(Optional.of(on("lobby")), this.presence.of(this.player));
+    }
+
+    @Test
+    void aJoinRedisKeepsRefusingIsLoggedOnceThoughTheOtherWritesWork() {
+        UUID staying = UUID.randomUUID();
+        this.writer.joined(this.player, on("lobby"));
+        this.writer.refresh(Map.of(staying, on("lobby")));
+        refuseTheNextWrite();
+        runThePool();
+
+        // The same join again, refused again, in a batch whose refresh works again.
+        this.writer.refresh(Map.of(staying, on("lobby")));
+        refuseTheNextWrite();
+        runThePool();
+
+        Assertions.assertEquals(List.of(Level.SEVERE), this.log.levels());
+    }
+
     @Test
     void aQuitThatCameInWhileAJoinWasFailingIsWrittenWithoutWaitingForAHeartbeat() {
         UUID leaving = UUID.randomUUID();

@@ -30,6 +30,10 @@ import org.jetbrains.annotations.NotNull;
  * heartbeat brings within seconds. If the server the player came from has crashed, its entry
  * would otherwise stand until it ran out, and no heartbeat may replace it.
  *
+ * <p>The joins, the refreshes and the quits of one lot are three writes, and each is tried on its
+ * own. One that Redis refuses is logged and does not hold back the others: a quit left unwritten
+ * would have the player read as online here until their entry ran out.
+ *
  * <p>What it cannot rule out is a join's own write arriving late, after the player has gone on to
  * another server and that server's join has been written: for that the write must be delayed in
  * the network for longer than the player's whole stay. The heartbeat puts it right, which is why
@@ -162,9 +166,7 @@ public final class PresenceWriter {
                 changes = this.pending;
                 this.pending = new HashMap<>();
             }
-            this.joinsWritten = false;
-            // Redis being unreachable is not thrown, so not logged here: the connection reports that itself.
-            this.tasks.guard("write who is on this server", () -> write(changes));
+            write(changes);
             if (this.joinsWritten) {
                 continue;
             }
@@ -172,8 +174,8 @@ public final class PresenceWriter {
                 boolean moreCameIn = !this.pending.isEmpty();
                 // Only joins are kept: a join is the one write that takes a player from another
                 // server, so nothing else makes up for a lost one. A lost refresh is repeated by
-                // the next heartbeat, and a lost quit by the entry running out. They go back under
-                // anything that has come in since, which is newer.
+                // the next heartbeat, and a quit whose own write was lost by the entry running out.
+                // They go back under anything that has come in since, which is newer.
                 changes.forEach((player, change) -> {
                     if (change instanceof Change.Joined) {
                         this.pending.merge(player, change, (newer, failed) -> latest(failed, newer));
@@ -204,25 +206,34 @@ public final class PresenceWriter {
         // Three steps at most, however many players: each can wait for a timeout.
         this.joinsWritten = joined.isEmpty();
         if (!joined.isEmpty()) {
-            step(() -> this.joinsWritten = this.presence.touchAll(joined));
+            step("write who has joined this server", () -> this.joinsWritten = this.presence.touchAll(joined));
         }
         if (!refreshed.isEmpty()) {
-            step(() -> this.presence.refreshAll(this.serverId, refreshed));
+            step("renew who is on this server", () -> this.presence.refreshAll(this.serverId, refreshed));
         }
         if (!left.isEmpty()) {
-            step(() -> this.presence.removeFrom(this.serverId, left));
+            step("remove who has left this server", () -> this.presence.removeFrom(this.serverId, left));
         }
     }
 
-    /** One write, unless the writer has been closed. Closing waits for a step, never for a whole batch. */
-    private void step(@NotNull Runnable write) {
+    /**
+     * One write, unless the writer has been closed. Closing waits for a step, never for a whole batch.
+     *
+     * <p>Each step is guarded by itself, under its own description. What Redis refuses is thrown,
+     * and thrown past the steps after it, it would cost them their turn: no player is in two steps
+     * of one lot, so none of them depends on the one before. Redis being unreachable is not
+     * thrown, so not logged here: the connection reports that itself.
+     *
+     * @param what what the write does, to finish the sentence "Could not …"
+     */
+    private void step(@NotNull String what, @NotNull Runnable write) {
         synchronized (this.writeLock) {
             synchronized (this.stateLock) {
                 if (this.closed) {
                     return;
                 }
             }
-            write.run();
+            this.tasks.guard(what, write);
         }
     }
 }
