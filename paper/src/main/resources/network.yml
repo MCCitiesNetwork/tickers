@@ -5,6 +5,9 @@ server-id: "lobby"
 
 # Redis carries live alerts between servers and records who is online where.
 # Tickets keep working if Redis is down; alerts then reach only this server.
+# If the Redis user is limited by an ACL, it must be allowed to run INFO (+info). A server that
+# starts asks Redis how long it has been running. Without an answer, for its first minute staff who
+# are not listed as online are not counted as away.
 redis-url: "redis://localhost:6379"
 redis-username: ""
 redis-password: ""

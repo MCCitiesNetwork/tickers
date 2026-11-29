@@ -18,6 +18,7 @@ import redis.clients.jedis.JedisPubSub;
 import redis.clients.jedis.RedisClient;
 import redis.clients.jedis.SslOptions;
 import redis.clients.jedis.UnifiedJedis;
+import redis.clients.jedis.exceptions.JedisConnectionException;
 
 /**
  * The Redis client, plus the one long-lived subscription. Redis is optional at runtime: when it
@@ -36,6 +37,7 @@ public final class RedisConnection implements Closeable {
     private final ExecutorService redisExecutor;
     private final Logger logger;
     private final ConnectionHealth health = new ConnectionHealth(System::nanoTime);
+    private final AtomicBoolean uptimeNotToldLogged = new AtomicBoolean();
     private volatile boolean closed;
     private volatile @Nullable JedisPubSub subscription;
 
@@ -132,25 +134,46 @@ public final class RedisConnection implements Closeable {
 
     /** How long Redis has been running; nothing when it will not say. */
     private @NotNull Duration redisUptime() {
+        Optional<Duration> uptime;
         try {
-            return uptimeIn(this.client.info("server"));
-        } catch (RuntimeException ex) {
+            uptime = uptimeIn(this.client.info("server"));
+        } catch (JedisConnectionException ex) {
+            // An outage: the subscription reports it.
             return Duration.ZERO;
+        } catch (RuntimeException ex) {
+            // Redis answered and refused: an ACL without +info, a renamed command, a managed proxy.
+            uptimeNotTold(ex.getMessage());
+            return Duration.ZERO;
+        }
+        if (uptime.isEmpty()) {
+            uptimeNotTold("its answer to INFO has no " + UPTIME_FIELD.replace(":", ""));
+        }
+        return uptime.orElse(Duration.ZERO);
+    }
+
+    /** Says once what it costs the operator, and what to change, when Redis keeps its uptime to itself. */
+    private void uptimeNotTold(@Nullable String why) {
+        if (this.uptimeNotToldLogged.compareAndSet(false, true)) {
+            this.logger.info("Redis did not say how long it has been running (" + why + "). Each time this"
+                    + " server starts, for its first minute staff who are not listed as online are not counted"
+                    + " as away, so tickets are not put on hold and opening one is not refused for want of"
+                    + " staff. To avoid that, let the Redis user run INFO (+info in its ACL).");
         }
     }
 
-    /** Reads {@code uptime_in_seconds} out of what Redis answers to INFO. */
-    static @NotNull Duration uptimeIn(@NotNull String info) {
+    /** Reads {@code uptime_in_seconds} out of what Redis answers to INFO; empty when it is not there. */
+    static @NotNull Optional<Duration> uptimeIn(@NotNull String info) {
         for (String line : info.split("\\R")) {
             if (line.startsWith(UPTIME_FIELD)) {
                 try {
-                    return Duration.ofSeconds(Long.parseLong(line.substring(UPTIME_FIELD.length()).trim()));
+                    return Optional.of(Duration.ofSeconds(
+                            Long.parseLong(line.substring(UPTIME_FIELD.length()).trim())));
                 } catch (NumberFormatException ex) {
-                    return Duration.ZERO;
+                    return Optional.empty();
                 }
             }
         }
-        return Duration.ZERO;
+        return Optional.empty();
     }
 
     /** Whether the subscription is connected, which is the plugin's measure of Redis being up. */

@@ -55,8 +55,8 @@ class RedisPresenceTest extends AbstractRedisTest {
     @Test
     void aServerThatHasJustStartedTrustsAbsenceOnceRedisItselfHasBeenUpForTheSettleTime() {
         Duration settle = Duration.ofSeconds(2);
-        Assertions.assertTrue(Await.until(() ->
-                RedisConnection.uptimeIn(this.connection.client().info("server")).compareTo(settle) >= 0));
+        Assertions.assertTrue(Await.until(() -> RedisConnection.uptimeIn(this.connection.client().info("server"))
+                .orElseThrow().compareTo(settle) >= 0));
 
         this.connection.subscribe("tickers:test", message -> { });
         Assertions.assertTrue(Await.until(this.connection::healthy));
@@ -68,10 +68,12 @@ class RedisPresenceTest extends AbstractRedisTest {
 
     @Test
     void theUptimeIsReadFromWhatRedisSaysAboutItselfAndIsNothingWhenItIsNotThere() {
-        Assertions.assertEquals(Duration.ofSeconds(1234), RedisConnection.uptimeIn(
+        Assertions.assertEquals(Optional.of(Duration.ofSeconds(1234)), RedisConnection.uptimeIn(
                 "# Server\r\nredis_version:7.4.0\r\nuptime_in_seconds:1234\r\nuptime_in_days:0\r\n"));
-        Assertions.assertEquals(Duration.ZERO, RedisConnection.uptimeIn("# Server\r\nredis_version:7.4.0\r\n"));
-        Assertions.assertEquals(Duration.ZERO, RedisConnection.uptimeIn("uptime_in_seconds:soon\r\n"));
+        // A Redis that has only just started says so, which is not the same as saying nothing.
+        Assertions.assertEquals(Optional.of(Duration.ZERO), RedisConnection.uptimeIn("uptime_in_seconds:0\r\n"));
+        Assertions.assertEquals(Optional.empty(), RedisConnection.uptimeIn("# Server\r\nredis_version:7.4.0\r\n"));
+        Assertions.assertEquals(Optional.empty(), RedisConnection.uptimeIn("uptime_in_seconds:soon\r\n"));
     }
 
     @Test
