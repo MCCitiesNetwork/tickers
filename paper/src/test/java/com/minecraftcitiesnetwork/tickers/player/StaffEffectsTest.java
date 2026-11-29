@@ -118,9 +118,13 @@ class StaffEffectsTest {
 
         this.effects.joined(back, true);
         Assertions.assertTrue(back.isInvulnerable());
+        // Not told again: they were told when the ticket became theirs, and it still is.
+        Assertions.assertTrue(back.received.isEmpty());
 
         this.effects.stopHandling(back);
         Assertions.assertFalse(back.isInvulnerable());
+        Assertions.assertEquals(List.of(this.messages.messageFor(MessageKeys.EFFECTS_INVULNERABLE_OFF)),
+                back.received);
     }
 
     @Test

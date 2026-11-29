@@ -19,6 +19,8 @@ public final class FakePlayerState implements PlayerState {
     public boolean connected = true;
     /** Runs as a message is sent, for a test to make sending fail. */
     public Runnable onSend = () -> { };
+    /** Runs as invulnerability is set, for a test to make that fail. */
+    public Runnable onSetInvulnerable = () -> { };
 
     @Override
     public boolean isConnected() {
@@ -32,6 +34,7 @@ public final class FakePlayerState implements PlayerState {
 
     @Override
     public void setInvulnerable(boolean value) {
+        this.onSetInvulnerable.run();
         this.invulnerable = value;
     }
 

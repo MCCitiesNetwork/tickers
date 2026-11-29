@@ -25,16 +25,14 @@ public final class StaffEffects {
         this.messages = messages;
     }
 
-    /** Called when a staff member starts handling a ticket. Nothing is done to a player who has left. */
+    /**
+     * Called when a ticket becomes a staff member's to handle: they claim it, are handed it or
+     * join it as a helper. They are told. Nothing is done to a player who has left.
+     */
     public void startHandling(@NotNull PlayerState player) {
-        // Often called after a lookup, by which time the player may have left. Already invulnerable,
-        // it is either this plugin's from before, and noted, or someone else's, and not to be noted.
-        if (!player.isConnected() || !this.settings.get().invulnerability() || player.isInvulnerable()) {
-            return;
+        if (giveInvulnerability(player)) {
+            player.send(this.messages.messageFor(MessageKeys.EFFECTS_INVULNERABLE_ON));
         }
-        player.setInvulnerable(true);
-        player.mark(EffectMark.INVULNERABLE, true);
-        player.send(this.messages.messageFor(MessageKeys.EFFECTS_INVULNERABLE_ON));
     }
 
     /** Called when a staff member stops handling a ticket, for any reason. */
@@ -65,6 +63,10 @@ public final class StaffEffects {
      * not be read, they count as handling nothing ({@link EventEffects#joined}). Anything still noted on them is from a visit the server never saw end. Flight is taken away,
      * since it is only ever given on request. Invulnerability is kept while they handle a ticket
      * and taken away otherwise.
+     *
+     * <p>Someone handling a ticket gets back the invulnerability that {@link #leaving} undid, and
+     * is not told: they were told when the ticket became theirs, and changing server or joining
+     * again mid-ticket changes nothing for them.
      */
     public void joined(@NotNull PlayerState player, boolean handling) {
         if (!player.isConnected()) {
@@ -72,7 +74,7 @@ public final class StaffEffects {
         }
         endFlight(player);
         if (handling) {
-            startHandling(player);
+            giveInvulnerability(player);
         } else {
             endInvulnerability(player);
         }
@@ -93,6 +95,18 @@ public final class StaffEffects {
         }
         player.setFlying(true);
         player.send(this.messages.messageFor(MessageKeys.EFFECTS_FLY_ON));
+    }
+
+    /** @return whether it was given: not to a player who has left, or who is invulnerable already */
+    private boolean giveInvulnerability(@NotNull PlayerState player) {
+        // Often called after a lookup, by which time the player may have left. Already invulnerable,
+        // it is either this plugin's from before, and noted, or someone else's, and not to be noted.
+        if (!player.isConnected() || !this.settings.get().invulnerability() || player.isInvulnerable()) {
+            return false;
+        }
+        player.setInvulnerable(true);
+        player.mark(EffectMark.INVULNERABLE, true);
+        return true;
     }
 
     /** @return whether there was any of this plugin's to end */

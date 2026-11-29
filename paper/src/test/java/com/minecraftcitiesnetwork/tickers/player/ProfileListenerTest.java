@@ -84,8 +84,9 @@ class ProfileListenerTest {
     }
 
     @Test
-    void aStaffMemberWhoLeftAndCameBackGetsEffectsOnceOnTheirNewVisit() {
+    void aStaffMemberWhoLeftAndCameBackGetsEffectsOnTheirNewVisitWithoutBeingToldAgain() {
         this.leading = Optional.of(TestEvents.waitingTicket(UUID.randomUUID()));
+        this.settings.set(TestSettings.with("join-notice", false));
         List<Runnable> backOnMain = new ArrayList<>();
         this.mainThread = backOnMain::add;
         ProfileListener listener = listener();
@@ -104,9 +105,8 @@ class ProfileListenerTest {
         Assertions.assertFalse(this.state.isInvulnerable());
         Assertions.assertTrue(this.state.received.isEmpty());
         Assertions.assertTrue(rejoined.isInvulnerable());
-        // Told once that they are invulnerable, by the second visit's lookup only.
-        Assertions.assertEquals(1, rejoined.received.stream()
-                .filter(this.messages.messageFor(MessageKeys.EFFECTS_INVULNERABLE_ON)::equals).count());
+        // A server switch or a rejoin mid-ticket changes nothing they need telling about.
+        Assertions.assertTrue(rejoined.received.isEmpty());
     }
 
     @Test
@@ -194,7 +194,7 @@ class ProfileListenerTest {
         this.settings.set(TestSettings.with("join-notice", false));
         IllegalStateException broken = new IllegalStateException("player object in a bad state");
         FakePlayerState failing = new FakePlayerState();
-        failing.onSend = () -> {
+        failing.onSetInvulnerable = () -> {
             throw broken;
         };
 
