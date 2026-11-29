@@ -420,11 +420,10 @@ public final class TicketReplies {
             lines.add(message(key,
                     MessageContainer.value("position", String.valueOf(entry.position())),
                     MessageContainer.value("time", Times.format(ticket.openedTime(), this.settings.get().zone())),
-                    MessageContainer.markup("online",
-                            message(entry.ownerOnline() ? MessageKeys.LIST_ONLINE : MessageKeys.LIST_OFFLINE)),
+                    MessageContainer.markup("online", message(entry.ownerMarkKey())),
                     owner(ticket, names),
                     MessageContainer.value("server", entry.ownerServer()
-                            .orElseGet(() -> this.messages.plaintextMessageFor(MessageKeys.LIST_NO_SERVER))),
+                            .orElseGet(() -> this.messages.plaintextMessageFor(entry.noServerKey()))),
                     MessageContainer.markup("category", this.menu.get().categoryLabel(ticket.category())),
                     MessageContainer.value("description", ticket.description())));
         }

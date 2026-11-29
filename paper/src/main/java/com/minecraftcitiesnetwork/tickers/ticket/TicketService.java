@@ -7,9 +7,9 @@ import com.minecraftcitiesnetwork.tickers.config.TicketSettings;
 import com.minecraftcitiesnetwork.tickers.name.NameResolver;
 import com.minecraftcitiesnetwork.tickers.network.EventBus;
 import com.minecraftcitiesnetwork.tickers.network.Presence;
-import com.minecraftcitiesnetwork.tickers.network.PresenceEntry;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventMessage;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventType;
+import com.minecraftcitiesnetwork.tickers.network.Whereabouts;
 import com.minecraftcitiesnetwork.tickers.storage.TicketRepository;
 import com.minecraftcitiesnetwork.tickers.storage.TicketTransitions;
 import com.minecraftcitiesnetwork.tickers.sweep.HoldInfo;
@@ -159,12 +159,11 @@ public final class TicketService {
             int pages = Math.max(1, (total + pageSize - 1) / pageSize);
             int shown = Math.clamp(page, 1, pages);
             List<Ticket> tickets = this.repository.queue((shown - 1) * pageSize, pageSize, category, type);
-            Map<UUID, PresenceEntry> present = this.presence.ofAll(tickets.stream().map(Ticket::owner).toList());
+            // whereAll: an owner is shown as offline only when presence really says so.
+            Map<UUID, Whereabouts> owners = this.presence.whereAll(tickets.stream().map(Ticket::owner).toList());
             List<QueueEntry> entries = new ArrayList<>();
             for (Ticket ticket : tickets) {
-                Optional<PresenceEntry> owner = Optional.ofNullable(present.get(ticket.owner()));
-                entries.add(new QueueEntry(ticket, this.repository.position(ticket.id()), owner.isPresent(),
-                        owner.map(PresenceEntry::server)));
+                entries.add(new QueueEntry(ticket, this.repository.position(ticket.id()), owners.get(ticket.owner())));
             }
             return new QueuePage(entries, shown, pages);
         });
@@ -172,24 +171,22 @@ public final class TicketService {
 
     /**
      * Claims the oldest waiting ticket this staff member can take: not their own, and with its
-     * owner online. While presence has not settled, an owner it does not list may only not have
-     * been reported yet, so tickets whose owners are known to be online are tried first and the
-     * others after them. When presence cannot be read at all, every owner counts as online.
+     * owner online. Tickets whose owners are known to be online are tried first. Those whose owners
+     * presence cannot answer for are tried after them, oldest first: before presence has settled an
+     * owner it does not list may only not have been reported yet, and when it cannot be read
+     * nothing is known about anyone. Only an owner who really is absent is passed over.
      */
     public @NotNull CompletableFuture<NextResult> next(@NotNull UUID staff, @NotNull String staffName,
                                                        @NotNull Optional<String> category) {
         return this.tasks.supply("take the next ticket", () -> {
-            boolean readable = this.presence.healthy();
-            boolean absenceIsKnown = this.presence.settled();
             boolean sawWaiting = false;
-            List<Long> ownerNotReported = new ArrayList<>();
+            List<Long> ownerUnknown = new ArrayList<>();
             for (int offset = 0; ; offset += NEXT_BATCH) {
                 List<Ticket> batch = this.repository.queue(offset, NEXT_BATCH, category, Optional.empty());
                 if (batch.isEmpty()) {
                     break;
                 }
-                Map<UUID, PresenceEntry> present = readable
-                        ? this.presence.ofAll(batch.stream().map(Ticket::owner).toList()) : Map.of();
+                Map<UUID, Whereabouts> owners = this.presence.whereAll(batch.stream().map(Ticket::owner).toList());
                 for (Ticket ticket : batch) {
                     if (ticket.stage() != TicketStage.WAITING) {
                         continue;
@@ -198,19 +195,21 @@ public final class TicketService {
                     if (ticket.owner().equals(staff)) {
                         continue;
                     }
-                    if (readable && !present.containsKey(ticket.owner())) {
-                        if (!absenceIsKnown) {
-                            ownerNotReported.add(ticket.id());
+                    switch (owners.get(ticket.owner())) {
+                        case Whereabouts.Absent ignored -> {
+                            // Really offline: left for when they are back.
                         }
-                        continue;
-                    }
-                    Optional<NextResult> ended = claimForNext(ticket.id(), staff, staffName);
-                    if (ended.isPresent()) {
-                        return ended.get();
+                        case Whereabouts.Unknown ignored -> ownerUnknown.add(ticket.id());
+                        case Whereabouts.Present ignored -> {
+                            Optional<NextResult> ended = claimForNext(ticket.id(), staff, staffName);
+                            if (ended.isPresent()) {
+                                return ended.get();
+                            }
+                        }
                     }
                 }
             }
-            for (long ticketId : ownerNotReported) {
+            for (long ticketId : ownerUnknown) {
                 Optional<NextResult> ended = claimForNext(ticketId, staff, staffName);
                 if (ended.isPresent()) {
                     return ended.get();

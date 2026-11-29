@@ -5,7 +5,10 @@ import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.config.TestMenus;
 import com.minecraftcitiesnetwork.tickers.config.TestSettings;
+import com.minecraftcitiesnetwork.tickers.message.MessageKeys;
 import com.minecraftcitiesnetwork.tickers.message.TestMessages;
+import com.minecraftcitiesnetwork.tickers.network.FakePresence;
+import com.minecraftcitiesnetwork.tickers.network.Whereabouts;
 import com.minecraftcitiesnetwork.tickers.ticket.QueueEntry;
 import com.minecraftcitiesnetwork.tickers.ticket.QueuePage;
 import java.time.Instant;
@@ -27,7 +30,8 @@ class QueuePageBuilderTest {
 
     @Test
     void aRowShowsThePlaceOwnerCategoryAndItsTooltipTheDescriptionAsTyped() {
-        QueueEntry entry = new QueueEntry(ticket(TicketStage.WAITING, "<red>help"), 3, true, Optional.of("survival"));
+        QueueEntry entry = new QueueEntry(ticket(TicketStage.WAITING, "<red>help"), 3,
+                new Whereabouts.Present(FakePresence.entryOn("survival")));
 
         QueuePageModel model = this.builder.build(new QueuePage(List.of(entry), 1, 1),
                 Map.of(this.owner, Optional.of("Steve")), TestMenus.shipped(), TestSettings.defaults());
@@ -41,8 +45,31 @@ class QueuePageBuilderTest {
     }
 
     @Test
+    void anOwnerPresenceCannotAnswerForIsMarkedAsNotKnownNotAsOffline() {
+        QueuePage page = new QueuePage(List.of(
+                new QueueEntry(ticket(TicketStage.WAITING, "help"), 1, new Whereabouts.Unknown()),
+                new QueueEntry(ticket(TicketStage.WAITING, "help"), 2, new Whereabouts.Absent())), 1, 1);
+
+        QueuePageModel model = this.builder.build(page, Map.of(this.owner, Optional.of("Steve")), TestMenus.shipped(),
+                TestSettings.defaults());
+
+        QueueRow notKnown = model.rows().get(0);
+        QueueRow offline = model.rows().get(1);
+        Assertions.assertTrue(contains(notKnown.label(), this.messages.messageFor(MessageKeys.LIST_UNKNOWN)));
+        Assertions.assertFalse(contains(notKnown.label(), this.messages.messageFor(MessageKeys.LIST_OFFLINE)));
+        Assertions.assertTrue(plain(notKnown.tooltip()).contains("on unknown"), plain(notKnown.tooltip()));
+        Assertions.assertTrue(contains(offline.label(), this.messages.messageFor(MessageKeys.LIST_OFFLINE)));
+        Assertions.assertTrue(plain(offline.tooltip()).contains("on offline"), plain(offline.tooltip()));
+    }
+
+    /** Whether a mark is in a label: the marks differ only in colour, so plain text cannot tell them apart. */
+    private static boolean contains(@NotNull Component label, @NotNull Component mark) {
+        return label.contains(mark, Component.EQUALS);
+    }
+
+    @Test
     void aSuspendedTicketCannotBeClaimedFromTheQueue() {
-        QueueEntry entry = new QueueEntry(ticket(TicketStage.SUSPENDED, ""), 1, false, Optional.empty());
+        QueueEntry entry = new QueueEntry(ticket(TicketStage.SUSPENDED, ""), 1, new Whereabouts.Absent());
 
         QueuePageModel model = this.builder.build(new QueuePage(List.of(entry), 1, 1), Map.of(), TestMenus.shipped(),
                 TestSettings.defaults());

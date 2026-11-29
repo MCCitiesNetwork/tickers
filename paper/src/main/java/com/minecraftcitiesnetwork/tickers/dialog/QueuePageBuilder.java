@@ -37,8 +37,7 @@ public final class QueuePageBuilder {
             boolean suspended = ticket.stage() == TicketStage.SUSPENDED;
             TagResolver[] placeholders = {
                     MessageContainer.value("position", String.valueOf(entry.position())),
-                    MessageContainer.markup("online", this.messages.messageFor(
-                            entry.ownerOnline() ? MessageKeys.LIST_ONLINE : MessageKeys.LIST_OFFLINE)),
+                    MessageContainer.markup("online", this.messages.messageFor(entry.ownerMarkKey())),
                     MessageContainer.value("owner", Names.display(ticket.owner(), names)),
                     MessageContainer.markup("category", menu.categoryLabel(ticket.category()))
             };
@@ -47,7 +46,7 @@ public final class QueuePageBuilder {
             Component tooltip = this.messages.messageFor(MessageKeys.DIALOG_QUEUE_ROW_TOOLTIP,
                     MessageContainer.value("time", Times.format(ticket.openedTime(), settings.zone())),
                     MessageContainer.value("server", entry.ownerServer().orElseGet(
-                            () -> this.messages.plaintextMessageFor(MessageKeys.LIST_NO_SERVER))),
+                            () -> this.messages.plaintextMessageFor(entry.noServerKey()))),
                     // value(): the description is what a player typed, so it is never parsed.
                     MessageContainer.value("description", ticket.description()));
             rows.add(new QueueRow(ticket.id(), label, tooltip, !suspended));

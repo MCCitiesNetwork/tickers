@@ -9,6 +9,7 @@ import com.minecraftcitiesnetwork.tickers.network.FakePresence;
 import com.minecraftcitiesnetwork.tickers.network.LocalEventBus;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventMessage;
 import com.minecraftcitiesnetwork.tickers.network.TicketEventType;
+import com.minecraftcitiesnetwork.tickers.network.Whereabouts;
 import com.minecraftcitiesnetwork.tickers.storage.AbstractDatabaseTest;
 import com.minecraftcitiesnetwork.tickers.storage.Profile;
 import com.minecraftcitiesnetwork.tickers.storage.ProfileStore;
@@ -252,8 +253,57 @@ class TicketServiceTest extends AbstractDatabaseTest {
 
         Assertions.assertEquals(1, page.pages());
         Assertions.assertEquals(List.of(1, 2), page.entries().stream().map(QueueEntry::position).toList());
-        Assertions.assertFalse(page.entries().get(0).ownerOnline());
+        Assertions.assertEquals(new Whereabouts.Absent(), page.entries().get(0).owner());
         Assertions.assertEquals(Optional.of("survival"), page.entries().get(1).ownerServer());
+    }
+
+    @Test
+    void theQueuePageShowsNoOwnerAsOfflineUnlessPresenceReallySaysSo() {
+        UUID reported = UUID.randomUUID();
+        open(UUID.randomUUID());
+        this.clock.advanceSeconds(1);
+        open(reported);
+        this.presence.online(reported, "survival");
+        List<Whereabouts> notKnown = List.of(new Whereabouts.Unknown(), new Whereabouts.Unknown());
+
+        // Just after Redis comes back: an owner who is listed is believed, one who is not may not be reported yet.
+        this.presence.settled = false;
+        Assertions.assertEquals(List.of(new Whereabouts.Unknown(), new Whereabouts.Present(FakePresence.entryOn("survival"))),
+                owners(this.service.queue(1, Optional.empty(), Optional.empty()).join()));
+
+        // Settled, but this read failed.
+        this.presence.settled = true;
+        this.presence.readable = false;
+        Assertions.assertEquals(notKnown, owners(this.service.queue(1, Optional.empty(), Optional.empty()).join()));
+
+        // Redis is down.
+        this.presence.readable = true;
+        this.presence.healthy = false;
+        Assertions.assertEquals(notKnown, owners(this.service.queue(1, Optional.empty(), Optional.empty()).join()));
+    }
+
+    private static @NotNull List<Whereabouts> owners(@NotNull QueuePage page) {
+        return page.entries().stream().map(QueueEntry::owner).toList();
+    }
+
+    @Test
+    void nextPassesOverNobodyWhenPresenceCannotBeRead() {
+        UUID first = UUID.randomUUID();
+        long oldest = ((OpenResult.Opened) open(first)).ticket().id();
+        this.clock.advanceSeconds(1);
+        long newer = ((OpenResult.Opened) open(UUID.randomUUID())).ticket().id();
+        // Settled, and the read fails: nobody is known to be offline, so the queue is taken in order.
+        this.presence.readable = false;
+
+        NextResult.Claimed claimed = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Mod", Optional.empty()).join());
+        this.presence.readable = true;
+        this.presence.healthy = false;
+        NextResult.Claimed whileDown = Assertions.assertInstanceOf(NextResult.Claimed.class,
+                this.service.next(UUID.randomUUID(), "Other", Optional.empty()).join());
+
+        Assertions.assertEquals(oldest, claimed.ticket().id());
+        Assertions.assertEquals(newer, whileDown.ticket().id());
     }
 
     @Test

@@ -135,7 +135,10 @@ list:
   suspended-row: '<white>#<position></white> <gray><time></gray> <online><gold><owner></gold> <gray>(suspended) · <category>'
   online: '<green>● '
   offline: '<dark_gray>● '
+  # Beside an owner while who is online cannot be checked
+  unknown: '<yellow>● '
   no-server: 'offline'
+  unknown-server: 'unknown'
   empty: '<prefix> <gray>No tickets are waiting.'
 
 claim:

@@ -68,7 +68,9 @@ public final class MessageKeys {
     public static final String LIST_SUSPENDED_ROW = "list.suspended-row";
     public static final String LIST_ONLINE = "list.online";
     public static final String LIST_OFFLINE = "list.offline";
+    public static final String LIST_UNKNOWN = "list.unknown";
     public static final String LIST_NO_SERVER = "list.no-server";
+    public static final String LIST_UNKNOWN_SERVER = "list.unknown-server";
     public static final String LIST_EMPTY = "list.empty";
     public static final String CLAIM_CLAIMED = "claim.claimed";
     public static final String CLAIM_ALREADY_CLAIMED = "claim.already-claimed";
