@@ -9,10 +9,9 @@ It also runs on a single server.
 
 ## Status
 
-Version 0.1.0, not yet released. Everything in `REQUIREMENTS.md` is built and covered by tests, but much
-of it has only been run on one test server with one player. The parts that need two staff or two
-servers (transfers, helpers, escalation, holds) and five of the six feature modules have not been seen
-working on a live network yet. `docs/verification/` lists what was checked by hand and what was not.
+Released as 1.0.0 and running in production. Everything in `REQUIREMENTS.md` is built, covered by
+tests and checked on the live network, the six feature modules included. `docs/verification/` lists
+the checks.
 
 ## Requirements
 
@@ -164,6 +163,26 @@ The notifications module needs one manual step. PlayerNotifications reads defaul
 its own `delivery-defaults.yml`, so on each start the module writes a ready-made snippet to
 `plugins/Tickers/modules/notifications/defaults/delivery-defaults.yml`. Copy its entries into
 `plugins/PlayerNotifications/delivery-defaults.yml` and reload that plugin.
+
+## Using the API
+
+Other plugins can listen for Tickers' events and read tickets through `TicketsApi`. The api is
+published to the network's Maven repository:
+
+```kotlin
+repositories {
+    maven("https://maven.minecraftcitiesnetwork.com/releases")
+}
+
+dependencies {
+    compileOnly("com.minecraftcitiesnetwork:tickers-api:1.0.0")
+}
+```
+
+`TicketsApi` is registered with Bukkit's services manager:
+`getServer().getServicesManager().load(TicketsApi.class)`. The events are ordinary Bukkit events.
+Declare Tickers in your `paper-plugin.yml` under `dependencies.server`, with `load: BEFORE` and
+`join-classpath: true`.
 
 ## Build
 

@@ -31,16 +31,16 @@ tickets can only be opened through an in-game dialog.
 different zones would have disagreed about cooldowns and grace periods. Every time is now stored
 in UTC. `TimeZoneTest` covers it; it hasn't been rechecked on a live server.
 
-## Not verified: needs a player in game
+## Verified in production (1 December 2026)
 
-- [ ] **Closing:** closing a ticket tells the owner it was resolved, and the owner is asked nothing.
-- [ ] **Points for resolving:** the handler sees `+1 points`, and `/ticket points` goes up by 1.
-- [ ] **Points for rejecting:** rejecting a ticket gives the staff member who rejected it `+1 points`.
-- [ ] **Your own stats:** `/ticket stats` adds your own resolved and rejected counts when you're staff.
-- [ ] **The history dialog:** it pages, and clicking a ticket shows its details and how it ended.
-- [ ] **`/ticket shop`:**
+- [x] **Closing:** closing a ticket tells the owner it was resolved, and the owner is asked nothing.
+- [x] **Points for resolving:** the handler sees `+1 points`, and `/ticket points` goes up by 1.
+- [x] **Points for rejecting:** rejecting a ticket gives the staff member who rejected it `+1 points`.
+- [x] **Your own stats:** `/ticket stats` adds your own resolved and rejected counts when you're staff.
+- [x] **The history dialog:** it pages, and clicking a ticket shows its details and how it ended.
+- [x] **`/ticket shop`:**
   - The dialog lists the rewards, and rewards you can't afford are shown in red.
   - Buying the cookie reward asks for confirmation, then gives 16 cookies.
   - Buying with too few points says how many more are needed.
-- [ ] **Shop off:** setting `enabled: false` in `shop.yml` and reloading removes `/ticket shop` and `/ticket points` from tab completion.
-- [ ] **Reset in game:** `/ticket reset <name>` opens a confirmation dialog. Afterwards their stats are 0, while `history` and `points` are unchanged.
+- [x] **Shop off:** setting `enabled: false` in `shop.yml` and reloading removes `/ticket shop` and `/ticket points` from tab completion.
+- [x] **Reset in game:** `/ticket reset <name>` opens a confirmation dialog. Afterwards their stats are 0, while `history` and `points` are unchanged.

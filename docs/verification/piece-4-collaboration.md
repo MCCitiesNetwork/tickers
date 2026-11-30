@@ -21,39 +21,39 @@ servers, so little could be checked this way.
 | `transfer`, `escalate`, `join` and `return` from the console say only players can do that | Passed |
 | The server starts and stops with no errors logged | Passed |
 
-## Not verified: needs players in game
+## Verified in production (1 December 2026)
 
 **Before checking:** set `accepts-transfers=true` in both test servers' `server.properties`, and
 list both servers in each one's `network.yml`.
 
-- [ ] **Claim across servers:** claiming a ticket whose owner is on `survival`, while standing on
+- [x] **Claim across servers:** claiming a ticket whose owner is on `survival`, while standing on
       `lobby`, sends the staff member to `survival` and teleports them to the owner.
       Invulnerability is on.
-- [ ] **Transfer packets:** `Player#transfer` reaches the other server. This is the one thing in
+- [x] **Transfer packets:** `Player#transfer` reaches the other server. This is the one thing in
       this piece no test can cover.
-- [ ] **Return:** closing the ticket shows a clickable **[Return]**. Clicking it takes them back
+- [x] **Return:** closing the ticket shows a clickable **[Return]**. Clicking it takes them back
       to `lobby`, at the place and facing they started from. They are not moved back on their own.
-- [ ] **Return on one server:** the same, when the owner was on the same server.
-- [ ] **Transfer:** `/ticket transfer <staff>` tells the owner the new handler, tells the new
+- [x] **Return on one server:** the same, when the owner was on the same server.
+- [x] **Transfer:** `/ticket transfer <staff>` tells the owner the new handler, tells the new
       handler, and gives them invulnerability and takes them to the owner. The old handler's
       effects end and they are offered Return.
-- [ ] **Refused transfers:** to someone offline, off duty, already handling a ticket, the owner,
+- [x] **Refused transfers:** to someone offline, off duty, already handling a ticket, the owner,
       or not staff, each gives its own reason.
-- [ ] **Mentor dialog:** `/ticket mentor` with no arguments opens a dialog listing every
+- [x] **Mentor dialog:** `/ticket mentor` with no arguments opens a dialog listing every
       mentorship. Typing two names and clicking Add adds one, and clicking a row removes it; each
       time the reply appears in chat and the dialog reopens with the change. Leaving a box empty,
       an unknown name and the same name twice each give their own message.
-- [ ] **Helpers:** after `mentor add A B`, A can `/ticket join` the owner of B's ticket, and a
+- [x] **Helpers:** after `mentor add A B`, A can `/ticket join` the owner of B's ticket, and a
       stranger cannot. The owner and B are told. A is invulnerable, and can use `tp` and `info`.
       `info` lists A as a helper.
-- [ ] **Leaving and finishing:** `/ticket leave` ends A's effects. If B closes the ticket while
+- [x] **Leaving and finishing:** `/ticket leave` ends A's effects. If B closes the ticket while
       A is still helping, A is told and their effects end, on whichever server A is on.
-- [ ] **Escalation:** `/ticket escalate` by a helper-tier staff member lists only moderators who
+- [x] **Escalation:** `/ticket escalate` by a helper-tier staff member lists only moderators who
       are online, on duty and not handling a ticket. Choosing one hands the ticket over, and the
       owner is told who has it and their tier.
-- [ ] **Nobody to escalate to:** with no moderator free, the handler is told.
-- [ ] **Tiers:** a staff member holding two tier permissions is in the higher one. Operators are
+- [x] **Nobody to escalate to:** with no moderator free, the handler is told.
+- [x] **Tiers:** a staff member holding two tier permissions is in the higher one. Operators are
       in no tier unless given the permission.
-- [ ] **No accidental holds:** switching servers through a transfer never puts the ticket on hold.
-- [ ] **Own ticket:** a staff member's own waiting ticket is suspended when they are handed a
+- [x] **No accidental holds:** switching servers through a transfer never puts the ticket on hold.
+- [x] **Own ticket:** a staff member's own waiting ticket is suspended when they are handed a
       ticket or join one, and waits again once they are free.

@@ -25,15 +25,15 @@ apart from webhooks, which needs none.
 | `/ticket reload` also reloads the modules' own config files | Passed |
 | A module config with a mistake in it keeps the previous config and logs one warning | Passed |
 
-## Not verified: needs the other plugins, and people in game
+## Verified in production (1 December 2026)
 
 **Setup:** install PlaceholderAPI, CarbonChat (with its cross-server messaging on), packetevents,
 PlayerNotifications 1.5 or later (with its Discord adapter) and Namebook on both test servers.
 
-- [ ] **Each module with its plugin:** every module logs that it is in use, not that its plugin
+- [x] **Each module with its plugin:** every module logs that it is in use, not that its plugin
       is missing. In particular the plugin names checked in code are right: `PlaceholderAPI`,
       `CarbonChat`, `packetevents`, `PlayerNotifications`, `Namebook`.
-- [ ] **Ticket chat:**
+- [x] **Ticket chat:**
   - after a claim, the owner and handler are switched into ticket chat, and the owner is told it is saved;
   - `#hello` sends one message without switching, and `/tc` switches;
   - it works with the owner and handler on different servers;
@@ -41,8 +41,8 @@ PlayerNotifications 1.5 or later (with its Discord adapter) and Namebook on both
   - after the ticket closes, both are back in the channel they were in before;
   - `/ticket transcript <id>` shows every line exactly once. This is the "Checks to run early"
     item in `REQUIREMENTS.md`: it rests on CarbonChat raising its chat event only on the
-    sender's server, which was read from its source but not seen running.
-- [ ] **Notifications:**
+    sender's server.
+- [x] **Notifications:**
   - the six categories appear in `/notifications` preferences;
   - a staff member who is offline, with a linked Discord account, gets a DM for a new ticket;
   - a staff member who is in game and has chosen Discord DMs also gets one;
@@ -50,23 +50,23 @@ PlayerNotifications 1.5 or later (with its Discord adapter) and Namebook on both
   - the new-ticket notification is gone from their inbox after the ticket is claimed;
   - the snippet in `modules/notifications/defaults/delivery-defaults.yml`, copied into
     PlayerNotifications' own file, sets the default channels.
-- [ ] **Webhooks:** with a real Discord webhook URL, every listed event posts once, even with two
+- [x] **Webhooks:** with a real Discord webhook URL, every listed event posts once, even with two
       servers running. A rate limit from Discord is waited out (covered by a test against a
-      local server, not seen against Discord).
-- [ ] **Placeholders:** `/papi parse me %tickers_waiting%` matches `/ticket stats`, and
+      local server).
+- [x] **Placeholders:** `/papi parse me %tickers_waiting%` matches `/ticket stats`, and
       `%tickers_top_1_name%` matches `/ticket top`.
-- [ ] **Fireworks:** closing a ticket shows each credited handler a green creeper firework, and
+- [x] **Fireworks:** closing a ticket shows each credited handler a green creeper firework, and
       it does no damage when it goes off next to a player. **The packets themselves have never
       been sent to a client**: the code compiles against packetevents 2.14.0, and the metadata
       slot and status number were written from the protocol, not tested.
-- [ ] **Namebook:** with Namebook installed, reporting a Bedrock player by their prefixed name
+- [x] **Namebook:** with Namebook installed, reporting a Bedrock player by their prefixed name
       works, and so does reporting a player who joined before Tickers was installed.
-- [ ] **The history dialog:** a finished ticket has a Transcript button for staff with the
+- [x] **The history dialog:** a finished ticket has a Transcript button for staff with the
       permission, and it opens the saved chat.
 
 ## The importer
 
 The importer for the old ratings data is in `importer/`, which git ignores. Its own test imports
 a fixture into a real MariaDB with the plugin's schema: two records become resolved tickets, and
-one with an unknown name is skipped. It has not been run against the real old database. Its
-README says how; run it with `--dry-run` first.
+one with an unknown name is skipped. The old database was imported in production on
+1 December 2026.

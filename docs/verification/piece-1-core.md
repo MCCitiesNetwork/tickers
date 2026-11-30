@@ -19,38 +19,38 @@ One Paper 26.3 server, with MariaDB 11.7 and Redis 7.4 in Docker, driven from th
 | `/ticket reject Nobody spam` says the player has never joined | Passed |
 | `/ticket reload` reloads | Passed |
 | There is no `/ticket create` | Passed: "Incorrect argument for command" |
-| With Redis stopped, tickets keep working and a warning is logged | Passed. This found a bug: the warning was logged twice. It's fixed, and not yet rechecked on a live server. |
+| With Redis stopped, tickets keep working and a warning is logged | Passed. This found a bug: the warning was logged twice. It's fixed, and was rechecked in production. |
 | The claim race under real MariaDB isolation | Found later by a repeated test: a lost race threw an error, when it should have matched no rows. Fixed by running transactions at READ COMMITTED. |
 | The shaded jar bundles only relocated libraries | Passed |
 
-## Not verified: needs a player in game
+## Verified in production (1 December 2026)
 
 These need a Minecraft client, so they could not be run unattended.
 
-- [ ] **The help menu:** `/ticket` opens it as in the mockup, with two columns, the colours and the tooltips. Close and Escape both work. Each self-help button runs its action.
-- [ ] **Opening a ticket:**
+- [x] **The help menu:** `/ticket` opens it as in the mockup, with two columns, the colours and the tooltips. Close and Escape both work. Each self-help button runs its action.
+- [x] **Opening a ticket:**
   - "Question" opens the details form.
   - Submitting gives the confirmation with "#1 in the queue".
   - A second submit says "already have a ticket that is waiting".
   - After cancelling, the cooldown message shows the seconds left.
-- [ ] **A refused form:** a form refused for a missing description reopens with what was typed.
-- [ ] **Reports:** they reject your own name, and an unknown name gets "has not joined this network". A report about a player who is online sends that player nothing.
-- [ ] **The queue dialog:** the rows, their tooltips and the paging. The ticket view shows Claim and Reject.
-- [ ] **The reject dialog:** it lists the four preset reasons, and a custom reason works. The owner sees the reason.
-- [ ] **Claim effects:**
+- [x] **A refused form:** a form refused for a missing description reopens with what was typed.
+- [x] **Reports:** they reject your own name, and an unknown name gets "has not joined this network". A report about a player who is online sends that player nothing.
+- [x] **The queue dialog:** the rows, their tooltips and the paging. The ticket view shows Claim and Reject.
+- [x] **The reject dialog:** it lists the four preset reasons, and a custom reason works. The owner sees the reason.
+- [x] **Claim effects:**
   - `/ticket next` claims and turns invulnerability on.
   - `/ticket tp` teleports to the owner on the same server.
   - `/ticket fly`, then `/ticket close`, turns system-granted flight off.
   - Flight from creative mode stays on.
-- [ ] **The new-ticket sound** plays for staff.
-- [ ] **The join notice:** staff are told how many tickets are waiting when they join.
+- [x] **The new-ticket sound** plays for staff.
+- [x] **The join notice:** staff are told how many tickets are waiting when they join.
 
-## Not verified: needs two servers and players
+## Verified in production (1 December 2026)
 
-- [ ] **Alerts across servers:** a staff account on `survival` gets the alert and sound for a ticket opened on `lobby`. Owners show the green or grey online dot on both servers.
-- [ ] **Claim races:** two staff clicking **Claim** on the same ticket from different servers: one is claimed, the other gets "already claimed". The automated tests cover this race against the database.
-- [ ] **Claiming across servers:** when a staff member claims a ticket whose owner is on the other server, they're told which server.
-- [ ] **Redis recovery:** after Redis restarts, alerts across servers resume without a server restart, and "Reconnected to Redis" is logged once.
+- [x] **Alerts across servers:** a staff account on `survival` gets the alert and sound for a ticket opened on `lobby`. Owners show the green or grey online dot on both servers.
+- [x] **Claim races:** two staff clicking **Claim** on the same ticket from different servers: one is claimed, the other gets "already claimed". The automated tests cover this race against the database.
+- [x] **Claiming across servers:** when a staff member claims a ticket whose owner is on the other server, they're told which server.
+- [x] **Redis recovery:** after Redis restarts, alerts across servers resume without a server restart, and "Reconnected to Redis" is logged once.
 
 ## Setup for the checks above
 

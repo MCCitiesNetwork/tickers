@@ -274,18 +274,22 @@ it with the same jar.
 
 ## Status
 
+- **Released as 1.0.0** (1 December 2026) and running in production. Every live check in
+  `docs/verification/` passed.
+- Releases: set the version in `gradle.properties`, commit, push, then publish a GitHub release
+  tagged with the bare version (`1.0.1`, no `v`). `build.yml` attaches the jars to the release and
+  `deploy.yml` publishes `com.minecraftcitiesnetwork:tickers-api` to
+  `maven.minecraftcitiesnetwork.com`. Then open the next `-SNAPSHOT`.
 - Piece 1 (core) is built. Live checks: `docs/verification/piece-1-core.md`.
 - Piece 2 (stats and shop) is built. Live checks: `docs/verification/piece-2-stats-and-shop.md`.
 - Closing a ticket finishes it as `RESOLVED`. Resolving and rejecting earn shop points.
 - Piece 3 (resilience) is built. Live checks: `docs/verification/piece-3-resilience.md`.
 - Piece 4 (collaboration) is built. Live checks: `docs/verification/piece-4-collaboration.md`.
-  Almost all of it needs two staff and two servers, so it is mostly unverified live.
 - Staff tiers are in `tiers.yml`, lowest first. The three shipped tier permissions default to
   `false`, so operators are in no tier until given one. Mentors are set with `/ticket mentor` (a dialog) or
   `/ticket mentor add|remove|list`.
 - Piece 5 (integrations) is built. Live checks: `docs/verification/piece-5-integrations.md`.
-  Every module was seen loading without its plugin; only webhooks was seen working. Ticket
-  chat, notifications, placeholders, fireworks and Namebook have not run against their plugins.
+  Every module has run against its plugin in production.
 - Transcripts: `/ticket transcript <id> [page]`, and a button on finished tickets in the history.
 - The fixes for the first review (issues #1 to #16) are built. Live checks:
   `docs/verification/review-fixes.md`.

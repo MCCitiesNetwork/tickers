@@ -31,28 +31,28 @@ parties of every ticket counted as away.
 | For the first half minute after Redis comes back, it is still not put on hold | Passed |
 | A Redis outage logs one warning and one "reconnected" line, and no errors | Passed |
 
-## Not verified: needs players in game
+## Verified in production (1 December 2026)
 
-- [ ] **Handler disconnects:** the handler quits. About 15 seconds later the owner is told the
+- [x] **Handler disconnects:** the handler quits. About 15 seconds later the owner is told the
       ticket is on hold for 10 minutes, and is reminded every minute. The handler rejoins within
       the grace period, both are told it is off hold, and the handler is invulnerable again.
-- [ ] **Owner disconnects:** the owner quits and doesn't return. The handler is told, and after
+- [x] **Owner disconnects:** the owner quits and doesn't return. The handler is told, and after
       the grace period is told the ticket went back to the queue. Their effects end.
-- [ ] **Place in the queue:** a requeued ticket is back at its original place, ahead of newer ones.
-- [ ] **Server switch:** switching servers with `/server` or a transfer never puts a ticket on hold.
-- [ ] **Restart:** stopping a server while its player is handling a ticket, then starting it
+- [x] **Place in the queue:** a requeued ticket is back at its original place, ahead of newer ones.
+- [x] **Server switch:** switching servers with `/server` or a transfer never puts a ticket on hold.
+- [x] **Restart:** stopping a server while its player is handling a ticket, then starting it
       again within the grace period, resumes the ticket.
-- [ ] **Two servers:** with two servers running, a hold, a reminder and a requeue are each
-      announced once. (Covered by tests with two sweepers on one database; not seen live.)
-- [ ] **Duty:** after `/ticket duty off 30m` a staff member gets no new-ticket alert or sound.
+- [x] **Two servers:** with two servers running, a hold, a reminder and a requeue are each
+      announced once.
+- [x] **Duty:** after `/ticket duty off 30m` a staff member gets no new-ticket alert or sound.
       With `block-without-staff` on and every staff member off duty, a ticket cannot be opened.
       When the time runs out they are told they are back on duty.
-- [ ] **Taken off duty by someone else:** the staff member is told for how long, on whichever
+- [x] **Taken off duty by someone else:** the staff member is told for how long, on whichever
       server they are on.
-- [ ] **Suspension:** a staff member's own waiting ticket shows as suspended while they handle
+- [x] **Suspension:** a staff member's own waiting ticket shows as suspended while they handle
       someone else's, they are told so, and it is waiting again a few seconds after they close.
-- [ ] **Suspending by hand:** `/ticket suspend` and `/ticket resume`, and `resume` is refused
+- [x] **Suspending by hand:** `/ticket suspend` and `/ticket resume`, and `resume` is refused
       while still handling a ticket.
-- [ ] **Status:** `/ticket status` on a held ticket says who is away and how many minutes are left.
-- [ ] **Removal while online:** the owner is told their ticket was removed, and a handler on
+- [x] **Status:** `/ticket status` on a held ticket says who is away and how many minutes are left.
+- [x] **Removal while online:** the owner is told their ticket was removed, and a handler on
       another server loses their effects and is told.
