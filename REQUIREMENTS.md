@@ -212,11 +212,12 @@ The system sends notifications through the player-notifications plugin. Players 
   - **Escalations** (staff)
 - **R14.3** The ticket system itself must post the following events to Discord channels through webhooks. This doesn't go through the notification system: ticket opened, claimed, transferred, closed, dropped, rejected and escalated. Server owners must be able to choose which events go to which webhook, and must be able to customise the message for each event.
 - **R14.4** These notifications and webhooks replace running server commands on ticket events.
-- **R14.5** Each category must come with sensible default channels for people who haven't chosen their own. For example, new tickets and escalations go in game and by Discord DM for staff. Server owners must be able to change these defaults.
+- **R14.5** Each category must come with sensible default channels for people who haven't chosen their own. For example, new tickets go by Discord DM for staff, on top of the live alert in game. Server owners must be able to change these defaults.
 - **R14.6** Player preferences must always be respected. The system must not override someone's mute or silence settings.
 - **R14.7** Each server runs its own notification system, with its own preferences, Discord links and inbox. These are not shared across the network. So:
   - **Live alerts:** live in-game alerts to staff on other servers (R12.3) must come from the ticket system itself, not from the notification system.
   - **Online recipients:** a notification for someone who is online must be sent from the server they are on.
+  - **No double messages:** someone who is online and was told by a live message must not also be pushed a notification for it. New tickets are the exception: staff can still get a Discord DM (R14.10).
   - **Offline recipients:** a notification for someone who is offline must be sent from the server they were last on.
   - **Known limit:** someone who rejoins on a different server won't see that notification in their inbox there. They still get it by Discord DM, if that's in their preferences.
 - **R14.8** Alerts that stop mattering once someone acts on them must not pile up in inboxes. A "new ticket" alert is the main example: once the ticket is claimed, it no longer needs action. Such alerts must either be push-only or expire when the ticket moves on. Notifications the recipient still needs later, such as a ticket closed or rejected, must be kept in the inbox.
@@ -224,7 +225,7 @@ The system sends notifications through the player-notifications plugin. Players 
   - each alert must be sent from the server the staff member is on, or was last on if they're offline;
   - it must use that server's Discord link and preferences;
   - no other server may also send it to them.
-- **R14.10** Discord DMs must go to staff who have chosen them even while they are in game. The DM is meant as a nudge for staff who are online but tabbed away.
+- **R14.10** Discord DMs for new tickets must go to staff who have chosen them even while they are in game. The DM is meant as a nudge for staff who are online but tabbed away.
 
 ## 15. Commands, dialogs and permissions
 

@@ -61,6 +61,10 @@ public final class TicketNotifier implements Listener {
     private record Sending(@NotNull CompletableFuture<Void> stored, @NotNull CompletableFuture<Void> waited) {
     }
 
+    /** @param toldLive whether they are online, and so have the ticket system's own live message */
+    private record Recipient(@NotNull UUID player, boolean toldLive) {
+    }
+
     public TicketNotifier(@NotNull Directory directory, @NotNull NotificationPort port,
                           @NotNull AtomicReference<NoticeTexts> texts, @NotNull Clock clock, @NotNull Logger logger) {
         this(directory, port, texts, clock, logger, DEFAULT_SEND_TIMEOUT);
@@ -225,7 +229,9 @@ public final class TicketNotifier implements Listener {
     }
 
     /**
-     * To particular people, each only if this server is the one responsible for them.
+     * To particular people, each only if this server is the one responsible for them. Whoever is
+     * online has just been told by the ticket system's own live message, so nothing is pushed to
+     * them: how a ticket ended is put in their inbox, and the rest is left out.
      *
      * @param people placeholder values that are players, shown by their current names
      */
@@ -234,23 +240,41 @@ public final class TicketNotifier implements Listener {
                           @NotNull Map<String, UUID> people) {
         Set<UUID> candidates = new HashSet<>(wanted);
         event.actor().ifPresent(candidates::remove);
-        List<CompletableFuture<Optional<UUID>>> checks = candidates.stream().map(this::ifOurs).toList();
+        List<CompletableFuture<Optional<Recipient>>> checks = candidates.stream().map(this::ifOurs).toList();
         CompletableFuture.allOf(checks.toArray(CompletableFuture[]::new)).thenCompose(done -> {
-            Set<UUID> recipients = new HashSet<>();
-            checks.forEach(check -> check.join().ifPresent(recipients::add));
-            if (recipients.isEmpty()) {
+            Set<UUID> toPush = new HashSet<>();
+            Set<UUID> toKeep = new HashSet<>();
+            checks.forEach(check -> check.join().ifPresent(recipient -> {
+                if (!recipient.toldLive()) {
+                    toPush.add(recipient.player());
+                } else if (kind.keptInInbox()) {
+                    toKeep.add(recipient.player());
+                }
+            }));
+            if (toPush.isEmpty() && toKeep.isEmpty()) {
                 return CompletableFuture.completedFuture(null);
             }
-            return values(event, extra, people).thenAccept(values -> this.port.send(kind,
-                    uniqueKey(kind, event.ticket()), Optional.empty(), new TicketNotice(text, values), recipients));
+            return values(event, extra, people).thenAccept(values -> {
+                TicketNotice notice = new TicketNotice(text, values);
+                String key = uniqueKey(kind, event.ticket());
+                if (!toPush.isEmpty()) {
+                    this.port.send(kind, key, Optional.empty(), notice, toPush);
+                }
+                if (!toKeep.isEmpty()) {
+                    this.port.keep(kind, key, notice, toKeep);
+                }
+            });
         }).exceptionally(thrown -> failed(text, thrown));
     }
 
-    /** The player, if this server is the one that sends to them. */
-    private @NotNull CompletableFuture<Optional<UUID>> ifOurs(@NotNull UUID player) {
+    /**
+     * The player, if this server is the one that sends to them. When presence cannot say where they
+     * are they count as offline: better told twice than not at all.
+     */
+    private @NotNull CompletableFuture<Optional<Recipient>> ifOurs(@NotNull UUID player) {
         return this.directory.serverOf(player).thenCombine(this.directory.profile(player),
                 (server, profile) -> RecipientRouter.sendsTo(this.directory.serverId(), server, profile)
-                        ? Optional.of(player) : Optional.empty());
+                        ? Optional.of(new Recipient(player, server.isPresent())) : Optional.empty());
     }
 
     private @NotNull String uniqueKey(@NotNull NoticeKind kind, @NotNull Ticket ticket) {

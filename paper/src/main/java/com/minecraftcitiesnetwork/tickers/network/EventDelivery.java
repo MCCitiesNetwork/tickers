@@ -58,6 +58,9 @@ import org.jetbrains.annotations.Nullable;
  * players, so every player is told once wherever they are.
  *
  * <p>The player a ticket is about, such as a reported player, is never sent anything.
+ *
+ * <p>The notifications module relies on the messages sent here: when one tells an owner or handler
+ * something, it does not also push them a notification while they are online.
  */
 public final class EventDelivery {
 
@@ -328,8 +331,9 @@ public final class EventDelivery {
                 this.firer.accept(joined ? new TicketHelperJoinedEvent(ticket, message.actor(), local, helper)
                         : new TicketHelperLeftEvent(ticket, message.actor(), local, helper));
             }
-            // The lead has the reply to their own command. Staff of that tier who are offline are
-            // reached through the notification system, which listens for this event.
+            // The lead has the reply to their own command. Staff of that tier, online or not, are reached
+            // through the notification system, which listens for this event: a live message here would
+            // tell those online twice.
             case ESCALATION_UNAVAILABLE -> this.firer.accept(new TicketEscalationUnavailableEvent(ticket,
                     message.actor(), local, message.data().getOrDefault(TicketEventMessage.TIER, "")));
             case HELD -> {

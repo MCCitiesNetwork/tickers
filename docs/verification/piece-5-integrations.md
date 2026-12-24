@@ -70,3 +70,10 @@ The importer for the old ratings data is in `importer/`, which git ignores. Its 
 a fixture into a real MariaDB with the plugin's schema: two records become resolved tickets, and
 one with an unknown name is skipped. The old database was imported in production on
 1 December 2026.
+
+## No double notifications (1.0.1): not yet checked live
+
+- [ ] With `tickers-new` set to `discord-dm` only, a new ticket shows one message in a staff member's chat.
+- [ ] Claiming, closing, dropping and rejecting each show the online owner one message.
+- [ ] After a close or a rejection, the notification is in the online owner's inbox, already read.
+- [ ] An owner who was offline when their ticket was closed is still told when they next join.

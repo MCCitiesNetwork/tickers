@@ -21,6 +21,13 @@ public interface NotificationPort {
                                           @NotNull Optional<Instant> expiry, @NotNull TicketNotice notice,
                                           @NotNull Set<UUID> recipients);
 
+    /**
+     * Puts a notification in the recipients' inboxes as already read, in the background, without
+     * pushing it: for people the ticket system has just told itself.
+     */
+    void keep(@NotNull NoticeKind kind, @NotNull String key, @NotNull TicketNotice notice,
+              @NotNull Set<UUID> recipients);
+
     /** Removes a notification from every inbox on this server, in the background. */
     void clear(@NotNull String key);
 }

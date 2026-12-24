@@ -3,6 +3,9 @@
 #
 # Each server sends only to the people it is responsible for: those who are on it, and those who
 # are offline and were last on it. Between them the servers reach everyone exactly once.
+#
+# Someone who is online sees the plugin's own live message about their ticket, so they are not sent
+# a notification as well. How a ticket ended is still put in their inbox.
 
 # A "new ticket" notification stops mattering once the ticket is claimed. It is removed then, and
 # otherwise expires after this many seconds.
