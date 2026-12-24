@@ -175,7 +175,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly("com.minecraftcitiesnetwork:tickers-api:1.0.0")
+    compileOnly("com.minecraftcitiesnetwork:tickers-api:1.0.1")
 }
 ```
 
