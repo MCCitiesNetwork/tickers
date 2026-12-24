@@ -224,6 +224,11 @@ Rules for modules:
   must pick one server to do it: the one the event happened on (`isLocalOrigin()`, used by
   webhooks), the one each recipient is on or was last on (`RecipientRouter`, notifications), or
   the one the sender is on (transcripts).
+- **Nobody online is pushed a notification for what a live message just told them.**
+  `EventDelivery` already writes to their chat. `TicketNotifier.toPeople` pushes only to people who
+  are offline, and puts how a ticket ended in an online owner's inbox as read (`NotificationPort.keep`).
+  New tickets still go to online staff, for the Discord DM, so `chat` stays out of the suggested
+  `tickers-new` channels. "Escalation needed" has no live message, so it is pushed to everyone.
 - **The chat module's member lookups are retried until they work** (`MembershipListener`, after
   1 second, doubling to 60). A retry stays conditional (the player is still here, no newer lookup
   is back), and `ChatModule.shutdown` must call `close()`, which cancels those waiting.
@@ -232,8 +237,8 @@ Rules for modules:
 
 **Notification defaults.** PlayerNotifications reads default channels only from its own
 `delivery-defaults.yml`. On every start the notifications module writes a ready-made snippet to
-`plugins/Tickers/modules/notifications/defaults/delivery-defaults.yml` (chat and Discord DM for
-new tickets and escalations, chat for the rest). Copy its entries into
+`plugins/Tickers/modules/notifications/defaults/delivery-defaults.yml` (Discord DM for
+new tickets, chat and Discord DM for escalations, chat for the rest). Copy its entries into
 `plugins/PlayerNotifications/delivery-defaults.yml` and reload that plugin.
 
 **The importer** for the old ratings data is in `importer/`, which git ignores. Never commit it.

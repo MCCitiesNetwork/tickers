@@ -76,8 +76,7 @@ public final class PnBinding implements NotificationPort {
     public @NotNull CompletableFuture<Void> send(@NotNull NoticeKind kind, @NotNull String key,
                                                  @NotNull Optional<Instant> expiry, @NotNull TicketNotice notice,
                                                  @NotNull Set<UUID> recipients) {
-        TypedNotification<TicketNotice> notification = new TypedNotification<>(key, this.clock.instant(),
-                expiry.orElse(null), new NotificationTarget(List.copyOf(recipients)), kind.key(), notice, 0);
+        TypedNotification<TicketNotice> notification = notification(kind, key, expiry, notice, recipients);
         // Stored, then pushed at once by whatever each recipient chose, even while they are in game.
         return this.service.enqueueAndDeliver(notification, false).exceptionally(thrown -> {
             this.logger.log(Level.WARNING, "Could not send a ticket notification.", thrown);
@@ -86,19 +85,47 @@ public final class PnBinding implements NotificationPort {
     }
 
     @Override
+    public void keep(@NotNull NoticeKind kind, @NotNull String key, @NotNull TicketNotice notice,
+                     @NotNull Set<UUID> recipients) {
+        TypedNotification<TicketNotice> notification = notification(kind, key, Optional.empty(), notice, recipients);
+        // Marked read, or it would be pushed on their next join.
+        inBackground("Could not keep a ticket notification.", () -> {
+            this.service.enqueueNotification(notification, false);
+            recipients.forEach(recipient -> this.service.markSeen(key, recipient));
+        });
+    }
+
+    @Override
     public void clear(@NotNull String key) {
-        // clearNotification deletes and commits on the calling thread, and ticket events arrive on the
-        // main thread of every server.
+        inBackground("Could not clear a ticket notification.", () -> this.service.clearNotification(key));
+    }
+
+    private @NotNull TypedNotification<TicketNotice> notification(@NotNull NoticeKind kind, @NotNull String key,
+                                                                  @NotNull Optional<Instant> expiry,
+                                                                  @NotNull TicketNotice notice,
+                                                                  @NotNull Set<UUID> recipients) {
+        return new TypedNotification<>(key, this.clock.instant(), expiry.orElse(null),
+                new NotificationTarget(List.copyOf(recipients)), kind.key(), notice, 0);
+    }
+
+    /**
+     * For calls that block on player-notifications' database: ticket events arrive on the main
+     * thread of every server.
+     *
+     * @param failure what to log if it fails
+     */
+    private void inBackground(@NotNull String failure, @NotNull Runnable work) {
         try {
             this.background.execute(() -> {
                 try {
-                    this.service.clearNotification(key);
+                    work.run();
                 } catch (RuntimeException ex) {
-                    this.logger.log(Level.WARNING, "Could not clear a ticket notification.", ex);
+                    this.logger.log(Level.WARNING, failure, ex);
                 }
             });
         } catch (RejectedExecutionException ex) {
-            // The module is stopping. A notification left behind expires or is read.
+            // The module is stopping. An inbox copy may be missing, or one left behind until it
+            // expires or is read.
         }
     }
 }

@@ -731,7 +731,7 @@ Every module has its own `module-manifest.yml` with `expected-plugin-class: com.
   - dropped or rejected;
   - escalations.
 - **Default channels (R14.5):** player-notifications reads default channels per notification type only from its own `delivery-defaults.yml`, which the server owner owns, and it has no API for a plugin to set them.
-  - So on every start, the module writes a ready-to-copy snippet to `modules/notifications/defaults/delivery-defaults.yml`, overwriting it each time. It suggests `chat` and `discord-dm` for new tickets and escalations, and `chat` for everything else.
+  - So on every start, the module writes a ready-to-copy snippet to `modules/notifications/defaults/delivery-defaults.yml`, overwriting it each time. It suggests `discord-dm` for new tickets (the live alert is already in chat), `chat` and `discord-dm` for escalations, and `chat` for everything else.
   - The module's README section in `CLAUDE.md` tells server owners to merge the snippet into player-notifications' file.
   - Until they do, player-notifications' global `default-media` applies.
   - *Why not write player-notifications' file ourselves:* that file belongs to the server owner, and player-notifications never rewrites it either.
@@ -740,8 +740,9 @@ Every module has its own `module-manifest.yml` with `expected-plugin-class: com.
   - recipients who are offline and whose `PlayerProfile.lastServer` is this server.
 
   Offline staff lists come from `PlayerProfile.isStaff` and `staffTier`. Each recipient is therefore notified by exactly one server.
+- **No double messages:** an owner or handler who is online already has the live message, so nothing is pushed to them. How a ticket ended (closed, dropped, rejected, removed) is stored in their inbox as read.
 - **Sending:** uses `enqueueAndDeliver` with an explicit player list, so delivery is immediate (R2.10). Mutes and silences always apply, and there's no bypass (R14.6).
-- **Discord DMs (R14.10):** they reach staff who are in game too, if that's their preference.
+- **Discord DMs (R14.10):** for new tickets, they reach staff who are in game too, if that's their preference.
 - **Stale alerts (R14.8):**
   - New-ticket alerts use the key `tickers:new:<ticketId>` and expire after 1 hour.
   - On the claim, reject, cancel or remove event, every server calls `clearNotification` for that key on its own player-notifications.

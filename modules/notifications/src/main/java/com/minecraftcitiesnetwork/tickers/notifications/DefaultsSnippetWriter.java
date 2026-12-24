@@ -4,8 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.EnumSet;
-import java.util.Set;
+import java.util.List;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -15,9 +14,6 @@ import org.jetbrains.annotations.NotNull;
  * start so it always matches this version.
  */
 public final class DefaultsSnippetWriter {
-
-    /** The kinds staff should be nudged about even when tabbed away. */
-    private static final Set<NoticeKind> URGENT = EnumSet.of(NoticeKind.NEW, NoticeKind.ESCALATION);
 
     private DefaultsSnippetWriter() {
     }
@@ -31,12 +27,20 @@ public final class DefaultsSnippetWriter {
                 # themselves. This file is rewritten every time the server starts: edit the copy.
                 """);
         for (NoticeKind kind : NoticeKind.values()) {
-            snippet.append("\n# ").append(kind.label()).append('\n').append(kind.key()).append(":\n  - chat\n");
-            if (URGENT.contains(kind)) {
-                snippet.append("  - discord-dm\n");
-            }
+            snippet.append("\n# ").append(kind.label()).append('\n').append(kind.key()).append(":\n");
+            channels(kind).forEach(channel -> snippet.append("  - ").append(channel).append('\n'));
         }
         return snippet.toString();
+    }
+
+    /** Discord DMs are for what staff should be nudged about even when tabbed away. */
+    private static @NotNull List<String> channels(@NotNull NoticeKind kind) {
+        return switch (kind) {
+            // Staff in game already have the live alert, and those who join are told what is waiting.
+            case NEW -> List.of("discord-dm");
+            case ESCALATION -> List.of("chat", "discord-dm");
+            case CLAIMED, HOLD, CLOSED, ENDED -> List.of("chat");
+        };
     }
 
     /** @return the file that was written */

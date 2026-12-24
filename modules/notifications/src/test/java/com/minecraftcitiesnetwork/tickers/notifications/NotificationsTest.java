@@ -8,8 +8,15 @@ import com.minecraftcitiesnetwork.tickers.api.Ticket;
 import com.minecraftcitiesnetwork.tickers.api.TicketStage;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClaimedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketClosedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketDroppedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketEscalatedEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketEscalationUnavailableEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketHeldEvent;
 import com.minecraftcitiesnetwork.tickers.api.event.TicketOpenedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketRejectedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketRemovedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketRequeuedEvent;
+import com.minecraftcitiesnetwork.tickers.api.event.TicketTransferredEvent;
 import io.github.md5sha256.playernotifications.api.NotificationDataTypeRegistry;
 import io.github.md5sha256.playernotifications.api.NotificationService;
 import io.github.md5sha256.playernotifications.api.TypedNotification;
@@ -18,6 +25,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -62,6 +70,8 @@ class NotificationsTest {
     private static final class FakePort implements NotificationPort {
 
         private final List<Sent> sent = new CopyOnWriteArrayList<>();
+        /** Put in the inbox without being pushed. */
+        private final List<Sent> kept = new CopyOnWriteArrayList<>();
         private final List<String> cleared = new CopyOnWriteArrayList<>();
         /** Sends and clears in the order they were asked for. */
         private final List<String> asked = new CopyOnWriteArrayList<>();
@@ -75,6 +85,12 @@ class NotificationsTest {
             this.sent.add(new Sent(kind, key, expiry, notice, recipients));
             this.asked.add("send " + key);
             return this.stored;
+        }
+
+        @Override
+        public void keep(@NotNull NoticeKind kind, @NotNull String key, @NotNull TicketNotice notice,
+                         @NotNull Set<UUID> recipients) {
+            this.kept.add(new Sent(kind, key, Optional.empty(), notice, recipients));
         }
 
         @Override
@@ -312,20 +328,21 @@ class NotificationsTest {
     }
 
     @Test
-    void aClaimClearsTheNewTicketNotificationAndTellsTheOwnerFromTheirServerOnly() {
+    void aClaimClearsTheNewTicketNotificationAndTellsAnOfflineOwnerFromTheirLastServerOnly() {
         FakeDirectory survival = new FakeDirectory("survival");
         FakePort survivalPort = new FakePort();
         TicketNotifier other = new TicketNotifier(survival, survivalPort, this.texts,
                 Clock.fixed(NOW, ZoneOffset.UTC), Logger.getLogger("test"));
-        this.lobby.online.put(this.owner, "survival");
-        survival.online.put(this.owner, "survival");
+        ProfileView lastOnSurvival = new ProfileView(this.owner, "Steve", "survival", false, Optional.empty());
+        this.lobby.profiles.put(this.owner, lastOnSurvival);
+        survival.profiles.put(this.owner, lastOnSurvival);
         TicketClaimedEvent event = new TicketClaimedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(this.staff)),
                 Optional.of(this.staff), true);
 
         this.notifier.onClaimed(event);
         other.onClaimed(event);
 
-        // Every server clears its own copy; only the owner's server tells them.
+        // Every server clears its own copy; only the server the owner was last on tells them.
         Assertions.assertEquals(List.of("tickers:new:7"), this.port.cleared);
         Assertions.assertEquals(List.of("tickers:new:7"), survivalPort.cleared);
         Assertions.assertTrue(this.port.sent.isEmpty());
@@ -346,6 +363,61 @@ class NotificationsTest {
         Assertions.assertEquals(NoticeKind.CLOSED, sent.kind());
         Assertions.assertEquals(Set.of(this.owner), sent.recipients());
         Assertions.assertEquals("Mod", sent.notice().values().get("staff"));
+    }
+
+    @Test
+    void anOnlineOwnerIsNotPushedWhatTheLiveMessageAlreadyToldThem() {
+        this.lobby.online.put(this.owner, "lobby");
+        Ticket ticket = ticket(TicketStage.IN_PROGRESS, Optional.of(this.staff));
+        Optional<UUID> actor = Optional.of(this.staff);
+
+        this.notifier.onClaimed(new TicketClaimedEvent(ticket, actor, true));
+        this.notifier.onTransferred(new TicketTransferredEvent(ticket, actor, true, this.staff, UUID.randomUUID()));
+        this.notifier.onRequeued(new TicketRequeuedEvent(ticket, Optional.empty(), true, 1));
+
+        Assertions.assertTrue(this.port.sent.isEmpty());
+        // They stop mattering once read, so there is nothing to keep.
+        Assertions.assertTrue(this.port.kept.isEmpty());
+    }
+
+    @Test
+    void howATicketEndedIsKeptInTheInboxOfAnOnlineOwnerWithoutBeingPushed() {
+        this.lobby.online.put(this.owner, "lobby");
+        Ticket ticket = ticket(TicketStage.FINISHED, Optional.empty());
+        Optional<UUID> actor = Optional.of(this.staff);
+
+        this.notifier.onClosed(new TicketClosedEvent(ticket, actor, true, List.of(this.staff)));
+        this.notifier.onDropped(new TicketDroppedEvent(ticket, actor, true));
+        this.notifier.onRejected(new TicketRejectedEvent(ticket, actor, true, "spam"));
+        this.notifier.onRemoved(new TicketRemovedEvent(ticket, actor, true));
+
+        Assertions.assertTrue(this.port.sent.isEmpty());
+        Assertions.assertEquals(List.of("closed", "dropped", "rejected", "removed"),
+                this.port.kept.stream().map(kept -> kept.notice().text()).toList());
+        Assertions.assertEquals(Set.of(this.owner), this.port.kept.getFirst().recipients());
+    }
+
+    @Test
+    void onlyWhoeverIsAwayIsNotifiedOfAHoldBecauseTheOtherWasToldLive() {
+        this.lobby.online.put(this.staff, "lobby");
+        this.lobby.profiles.put(this.owner, new ProfileView(this.owner, "Steve", "lobby", false, Optional.empty()));
+
+        this.notifier.onHeld(new TicketHeldEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(this.staff)),
+                Optional.empty(), true, false, NOW.plusSeconds(300)));
+
+        Assertions.assertEquals(1, this.port.sent.size());
+        Assertions.assertEquals(Set.of(this.owner), this.port.sent.getFirst().recipients());
+    }
+
+    @Test
+    void whoeverATicketIsEscalatedToIsNotPushedItBecauseTheyWereToldLive() {
+        UUID senior = UUID.randomUUID();
+        this.lobby.online.put(senior, "lobby");
+
+        this.notifier.onEscalated(new TicketEscalatedEvent(ticket(TicketStage.IN_PROGRESS, Optional.of(senior)),
+                Optional.of(this.staff), true, this.staff, senior, "moderator"));
+
+        Assertions.assertTrue(this.port.sent.isEmpty());
     }
 
     @Test
@@ -383,7 +455,7 @@ class NotificationsTest {
     // --- the snippet and the binding
 
     @Test
-    void theSnippetListsChatAndDiscordForNewTicketsAndEscalationsAndChatForTheRest(@TempDir Path folder)
+    void theSnippetLeavesChatOutForNewTicketsBecauseTheLiveAlertIsAlreadyThere(@TempDir Path folder)
             throws IOException {
         Path file = DefaultsSnippetWriter.write(folder);
 
@@ -391,7 +463,7 @@ class NotificationsTest {
         Assertions.assertEquals(folder.resolve("defaults").resolve("delivery-defaults.yml"), file);
         Assertions.assertEquals(NoticeKind.values().length, parsed.size());
         String text = Files.readString(file);
-        Assertions.assertTrue(text.contains("tickers-new:\n  - chat\n  - discord-dm\n"), text);
+        Assertions.assertTrue(text.contains("tickers-new:\n  - discord-dm\n"), text);
         Assertions.assertTrue(text.contains("tickers-escalation:\n  - chat\n  - discord-dm\n"), text);
         Assertions.assertTrue(text.contains("tickers-closed:\n  - chat\n\n"), text);
     }
@@ -407,25 +479,24 @@ class NotificationsTest {
                     return null;
                 });
         NotificationDataTypeRegistry dataTypes = new NotificationDataTypeRegistry();
-        NotificationService service = (NotificationService) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{NotificationService.class}, (proxy, method, arguments) -> switch (method.getName()) {
-                    case "categoryRegistry" -> categories;
-                    case "dataTypeRegistry" -> dataTypes;
-                    case "registerJsonRenderable" -> {
-                        dataTypes.registerPayloadMapping((String) arguments[0], (Class<?>) arguments[1]);
-                        yield null;
-                    }
-                    case "enqueueAndDeliver" -> {
-                        delivered.add((TypedNotification<?>) arguments[0]);
-                        Assertions.assertEquals(false, arguments[arguments.length - 1]);
-                        yield CompletableFuture.completedFuture(null);
-                    }
-                    case "clearNotification" -> {
-                        calls.add("clear " + arguments[0]);
-                        yield null;
-                    }
-                    default -> throw new AssertionError("unexpected call: " + method.getName());
-                });
+        NotificationService service = service((proxy, method, arguments) -> switch (method.getName()) {
+            case "categoryRegistry" -> categories;
+            case "dataTypeRegistry" -> dataTypes;
+            case "registerJsonRenderable" -> {
+                dataTypes.registerPayloadMapping((String) arguments[0], (Class<?>) arguments[1]);
+                yield null;
+            }
+            case "enqueueAndDeliver" -> {
+                delivered.add((TypedNotification<?>) arguments[0]);
+                Assertions.assertEquals(false, arguments[arguments.length - 1]);
+                yield CompletableFuture.completedFuture(null);
+            }
+            case "clearNotification" -> {
+                calls.add("clear " + arguments[0]);
+                yield null;
+            }
+            default -> throw new AssertionError("unexpected call: " + method.getName());
+        });
         PnBinding binding = new PnBinding(service, Clock.fixed(NOW, ZoneOffset.UTC), Runnable::run,
                 Logger.getLogger("test"));
 
@@ -449,16 +520,40 @@ class NotificationsTest {
         Assertions.assertTrue(calls.contains("unclaimDataType tickers-escalation"));
     }
 
+    @Test
+    void aKeptNotificationIsStoredAsReadInTheBackgroundAndNeverPushed() {
+        List<String> calls = new ArrayList<>();
+        List<Runnable> background = new ArrayList<>();
+        NotificationService service = service((proxy, method, arguments) -> {
+            calls.add(method.getName());
+            return null;
+        });
+        PnBinding binding = new PnBinding(service, Clock.fixed(NOW, ZoneOffset.UTC), background::add,
+                Logger.getLogger("test"));
+
+        binding.keep(NoticeKind.CLOSED, "key", new TicketNotice("closed", Map.of()), Set.of(this.owner));
+        Assertions.assertTrue(calls.isEmpty());
+
+        background.removeFirst().run();
+        // Left unread, it would be pushed the next time they join.
+        Assertions.assertEquals(List.of("enqueueNotification", "markSeen"), calls);
+    }
+
+    /** A notification service that does what the test says. */
+    private static @NotNull NotificationService service(@NotNull InvocationHandler handler) {
+        return (NotificationService) Proxy.newProxyInstance(NotificationsTest.class.getClassLoader(),
+                new Class<?>[]{NotificationService.class}, handler);
+    }
+
     /** A notification service that only clears, by doing what the test says. */
     private @NotNull NotificationService clearingService(@NotNull Consumer<String> onClear) {
-        return (NotificationService) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{NotificationService.class}, (proxy, method, arguments) -> {
-                    if (!method.getName().equals("clearNotification")) {
-                        throw new AssertionError("unexpected call: " + method.getName());
-                    }
-                    onClear.accept((String) arguments[0]);
-                    return null;
-                });
+        return service((proxy, method, arguments) -> {
+            if (!method.getName().equals("clearNotification")) {
+                throw new AssertionError("unexpected call: " + method.getName());
+            }
+            onClear.accept((String) arguments[0]);
+            return null;
+        });
     }
 
     @Test

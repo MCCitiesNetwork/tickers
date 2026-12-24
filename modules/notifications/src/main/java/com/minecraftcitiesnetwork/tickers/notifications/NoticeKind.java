@@ -24,6 +24,11 @@ public enum NoticeKind {
         this.description = description;
     }
 
+    /** Whether it is worth finding in the inbox later, even for someone who was told at the time. */
+    public boolean keptInInbox() {
+        return this == CLOSED || this == ENDED;
+    }
+
     /** The category key, which is also the notification type. */
     public @NotNull String key() {
         return this.key;
